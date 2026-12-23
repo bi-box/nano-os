@@ -15,6 +15,7 @@ import (
 	"nano/internal/dl"
 	"nano/internal/notify"
 	"nano/internal/runner"
+	"nano/internal/s3"
 	"nano/internal/store"
 )
 
@@ -22,6 +23,8 @@ type Service struct {
 	store *store.Store
 	dlSvc *dl.Service
 
+	wgMu       sync.Mutex // serializes wg.Add against Shutdown's wg.Wait (WaitGroup contract)
+	closing    bool
 	mu         sync.Mutex
 	queue      []string
 	active     int
@@ -52,14 +55,29 @@ func New(st *store.Store, dlSvc *dl.Service) *Service {
 	}
 }
 
-func (s *Service) Start() {
-	s.ReloadSchedule()
-	go s.loop()
-
-	// Fire @reboot tasks once shortly after startup.
+// startTracked registers a new goroutine with s.wg, but only if Shutdown has not
+// started. Per the sync.WaitGroup contract, positive Add calls from counter 0 must
+// never race with Wait; serializing on wgMu guarantees that.
+func (s *Service) startTracked(fn func()) bool {
+	s.wgMu.Lock()
+	defer s.wgMu.Unlock()
+	if s.closing {
+		return false
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		fn()
+	}()
+	return true
+}
+
+func (s *Service) Start() {
+	s.ReloadSchedule()
+	s.startTracked(s.loop)
+
+	// Fire @reboot tasks once shortly after startup.
+	s.startTracked(func() {
 		select {
 		case <-time.After(1500 * time.Millisecond):
 		case <-s.stopCh:
@@ -78,11 +96,15 @@ func (s *Service) Start() {
 				fmt.Fprintf(os.Stderr, "[nano] @reboot trigger %s: %v\n", id, err)
 			}
 		}
-	}()
+	})
 }
 
 func (s *Service) Shutdown() {
 	s.stopOnce.Do(func() { close(s.stopCh) })
+	// Stop accepting new tracked goroutines BEFORE waiting on the WaitGroup.
+	s.wgMu.Lock()
+	s.closing = true
+	s.wgMu.Unlock()
 	s.mu.Lock()
 	handles := make([]*runner.Handle, 0, len(s.handles))
 	for _, h := range s.handles {
@@ -287,7 +309,7 @@ func (s *Service) Trigger(idOrName, triggerBy string) (string, error) {
 			}
 		})
 	}
-	if strings.TrimSpace(command) == "" && kind != "sub" {
+	if strings.TrimSpace(command) == "" && kind != "sub" && kind != "s3backup" {
 		return "", errors.New("task command is empty")
 	}
 
@@ -474,11 +496,28 @@ func (s *Service) kick() {
 		s.active++
 		s.mu.Unlock()
 
-		s.wg.Add(1)
-		go func(id string) {
-			defer s.wg.Done()
-			s.execute(id)
-		}(runID)
+		id := runID
+		if !s.startTracked(func() { s.execute(id) }) {
+			// Shutting down concurrently: release both concurrency slot and
+			// per-task active counter (normally done by execute's defer releaseSlot)
+			// and mark the run interrupted so state stays consistent.
+			var taskID string
+			s.store.View(func(d *store.Data) {
+				if r, ok := d.Runs[id]; ok {
+					taskID = r.TaskID
+				}
+			})
+			s.releaseSlot(taskID)
+			_ = s.store.Update(func(d *store.Data) error {
+				if r, ok := d.Runs[id]; ok && r.Status == "queued" {
+					r.Status = "interrupted"
+					r.Message = "daemon shutting down"
+					r.EndedAt = core.NowMS()
+				}
+				return nil
+			})
+			return
+		}
 	}
 }
 
@@ -651,6 +690,23 @@ func (s *Service) execute(runID string) {
 		ro.Workdir = s.store.ScriptDir()
 		ro.Timeout = time.Duration(timeoutSec) * time.Second
 		ro.MemLimitMB = memMB
+	case "s3backup":
+		if memMB <= 0 {
+			memMB = 32
+		}
+		args := []string{selfExe, "backup", "--data", s.store.Dir()}
+		if tgt, err := s3.LoadTarget(s.store.Dir()); err == nil && tgt != nil {
+			args = append(args, "--endpoint", tgt.Endpoint, "--bucket", tgt.Bucket)
+			if strings.TrimSpace(run.Command) != "" {
+				args = append(args, "--key", strings.TrimSpace(run.Command))
+			} else if tgt.Prefix != "" {
+				args = append(args, "--key", tgt.Prefix+"/backup.tar.gz")
+			}
+		}
+		ro.Args = args
+		ro.Workdir = s.store.ScriptDir()
+		ro.Timeout = time.Duration(timeoutSec) * time.Second
+		ro.MemLimitMB = memMB
 	default:
 		ro.Command = run.Command
 		ro.Timeout = time.Duration(timeoutSec) * time.Second
@@ -799,6 +855,15 @@ func (s *Service) buildChildEnv(run *store.Run, settings store.Settings) []strin
 			base = append(base, "NANO_DOWNLOAD_PROXY="+settings.DownloadProxy)
 		}
 	}
+	// S3 backup credentials only for `s3backup` tasks (passed via env, never argv).
+	if kindDefault(run.Kind) == "s3backup" {
+		if tgt, err := s3.LoadTarget(s.store.Dir()); err == nil && tgt != nil {
+			base = append(base, "NANO_S3_ACCESS_KEY="+tgt.AccessKey, "NANO_S3_SECRET_KEY="+tgt.SecretKey)
+			if tgt.Region != "" {
+				base = append(base, "NANO_S3_REGION="+tgt.Region)
+			}
+		}
+	}
 	return base
 }
 
@@ -837,15 +902,13 @@ func (s *Service) maybeNotify(run *store.Run, settings store.Settings, res runne
 	title := fmt.Sprintf("[Nano] %s: %s", res.Status, run.TaskName)
 	body := fmt.Sprintf("状态: %s (exit=%d)\n耗时: %d ms  峰值RSS: %d MiB\n触发方式: %s\n%s", res.Status, res.ExitCode, durMS, res.PeakRSSKB/1024, run.Trigger, res.Message)
 	target := settings.NotifyURL
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.startTracked(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		if err := notify.Send(ctx, target, title, body); err != nil {
 			fmt.Fprintf(os.Stderr, "[nano] notify failed: %v\n", err)
 		}
-	}()
+	})
 }
 
 func (s *Service) StopRun(runID string) error {

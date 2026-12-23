@@ -96,3 +96,9 @@ ls -lh build/nano-linux-amd64
 
 6. **Python 测试脚本禁止在 `finally:` 中无条件 `sys.exit(...)`**
    - 会吞掉正在抛出的异常并伪造“全过”退出码 0。异常必须在 `try/except BaseException` 捕获记为失败，清理放 `finally`（不写 `sys.exit`），`sys.exit` 放在 `finally` 块之后。
+
+7. **`sync.WaitGroup` 的 `Add` 与 `Wait` 并发会导致不可恢复的 runtime panic（2026-12-24 新增实测）**
+   - 症状：`sync: WaitGroup is reused before previous Wait has returned`。`recover()` 抓不到（属于 runtime throw，不是普通 panic），直接杀掉整个守护进程（在 64MB 小鸡上意味着面板 + SSH 守护 + memguard 全停）。
+   - 根因：`Shutdown` 调 `wg.Wait()` 的同时，HTTP 手动触发任务（`Trigger`/`kick`）或异步通知（`maybeNotify`）还在调 `wg.Add(1)`，且 `Add` 发生在 counter=0 的瞬间。
+   - 正确修法（已在 `internal/sched/service.go` 实现）：`startTracked(fn)` 在 `wgMu` 互斥锁下检查 `closing` 再 `wg.Add(1)`；`Shutdown` 先在 `wgMu` 下置 `closing=true` 再 `wg.Wait()`；关闭期间的派生请求必须回滚并发计数与 `taskActive`（走 `releaseSlot`）并把 run 标为 `interrupted`。
+   - 教训：**任何对 `sync.WaitGroup` 计数后派生 goroutine 的包装函数，严禁在闭包内再 `defer wg.Done()`**（会重复 Done 导致负计数 panic）。

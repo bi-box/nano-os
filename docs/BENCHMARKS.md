@@ -225,3 +225,19 @@ python scripts/dev/smoke_remote.py
 - 5 个单测全过：`TestSignAWSOfficialGetObjectVector`、`TestRFC3986Encode`、`TestPutObjectStreamsBodyAndSigns`、`TestPutObjectUnsignedPayloadAndError`、`TestCreateArchiveAndUploadBackup`。
 - `go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全过。
 - **后续接力**：把备份接入面板 Cron（配置项 + API + 定时自动执行）、加密后上传（AES-GCM，复用 `crypto/aes`）、以及定时清理远端旧备份保留 N 份。
+
+## 14. S3 备份接入面板定时任务 + 并发关闭竞态修复（2026-12-24 07:21 CST，接力第 4 轮）
+
+1. **内置任务类型 `kind: "s3backup"`**：完全复用现有 Cron/队列/运行日志/沙箱 RSS 限额/通知机制，不另造定时器。
+   - 凭证存 `data/backup_target.json`（0600，原子写），**不放进 `store.Settings`**（否则会被 `/api/settings` 与 `/api/backup` JSON 导出明文带出）。
+   - 凭证只通过 `buildChildEnv` 以 `NANO_S3_ACCESS_KEY`/`NANO_S3_SECRET_KEY` 环境变量注入给 `s3backup` 类型子进程，绝不入 argv；普通 `shell`/`download`/`sub` 任务一律拿不到。
+   - 新增 API：`GET/PUT /api/backup/target`（返回打码 secret，`****` 或留空表示沿用旧密钥，CSRF/鉴权全部复用）、`POST /api/backup/s3/run`（立即备份，自动复用或创建一个专用任务）；面板「备份与恢复」新增「异机备份到对象存储」卡片，支持填 Cron 一键建定时任务。任务编辑弹窗新增 `s3backup` 类型选项。
+2. **修复守护进程关闭期 `sync.WaitGroup` 致命 panic（实测复现）**：
+   - 复现：新写 `TestS3BackupTaskTriggerAllowsEmptyCommand` 首次运行即触发 `panic: sync: WaitGroup is reused before previous Wait has returned`（runtime throw，非 recoverable，会杀掉整个守护进程）。
+   - 根因：`Shutdown` 的 `wg.Wait()` 与 HTTP 触发/通知发送的 `wg.Add(1)` 并发（原代码 61、478、867 三处 `wg.Add` 均无关闭保护），在 counter=0 瞬间触发 WaitGroup misuse。
+   - 修复：`startTracked` + `wgMu`/`closing` 串行化 `Add` 与 `Wait`，`loop()` 也纳入计数，关闭期间入队的新 run 回滚计数并标 `interrupted`。
+   - 压测：`TestConcurrentTriggerDuringShutdownRaces`（12 轮 × 4 goroutine × 20 次触发与 Shutdown 并发），`-count=3` 共 36 轮全过，0 panic（修复前必现）。开发机无 gcc 故 `-race` 不可用，Go 运行时自带 WaitGroup 状态检查已充当验证器。
+3. **安全与回归测试**：
+   - `TestS3CredentialsScopedToS3BackupKind`：验证凭证只给 `s3backup`，其他类型 `NANO_S3_*` 全空；未配置目标时也不注入。
+   - `TestS3BackupTargetAPIMasksSecretAndNeverLeaksInLogs`：验证 GET 不返回明文 secret、跨源 PUT 403、未登录 401、真实拉起 `nano backup` 子进程执行后**运行日志不含明文 secret**。
+   - 静态二进制体积：**8,577,150 bytes（8.18 MiB）**（较 S3 初版 +25.4 KiB，含内嵌 UI gzip 21,120 字节）。`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`、交叉编译全过。

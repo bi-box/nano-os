@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"os"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -208,4 +209,65 @@ func mustStore(t *testing.T) *store.Store {
 		t.Fatal(err)
 	}
 	return st
+}
+
+func TestS3BackupTargetAPIMasksSecretAndNeverLeaksInLogs(t *testing.T) {
+	ts, st, _ := testServer(t)
+	client := &http.Client{Timeout: 15 * time.Second}
+
+	code, _, ck := doReq(t, client, "POST", ts.URL+"/api/login", `{"password":"test-admin-pass-123"}`, nil, "")
+	if code != http.StatusOK || ck == nil {
+		t.Fatalf("login failed code=%d ck=%+v", code, ck)
+	}
+
+	const secret = "S3-TopSecret-Value-987654321"
+	putBody := `{"endpoint":"http://127.0.0.1:1","bucket":"bk","region":"auto","access_key":"AKTEST1234","secret_key":"` + secret + `","prefix":"nano"}`
+	code, _, _ = doReq(t, client, "PUT", ts.URL+"/api/backup/target", putBody, ck, ts.URL)
+	if code != http.StatusOK {
+		t.Fatalf("PUT target status=%d", code)
+	}
+	_, got, _ := doReq(t, client, "GET", ts.URL+"/api/backup/target", "", ck, "")
+	if b, _ := json.Marshal(got); strings.Contains(string(b), secret) {
+		t.Fatalf("API returned plaintext secret: %s", string(b))
+	}
+
+	// Cross-origin mutating request must be rejected (CSRF applies to new routes too).
+	code, _, _ = doReq(t, client, "PUT", ts.URL+"/api/backup/target", putBody, ck, "https://evil.example")
+	if code != http.StatusForbidden {
+		t.Fatalf("cross-origin PUT status=%d want 403", code)
+	}
+
+	// Unauthenticated access rejected.
+	code, _, _ = doReq(t, client, "GET", ts.URL+"/api/backup/target", "", nil, "")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET status=%d want 401", code)
+	}
+
+	// Trigger a backup run; connection to 127.0.0.1:1 fails, but the run log must
+	// never contain the secret key (it travels via env, never argv).
+	code, res, _ := doReq(t, client, "POST", ts.URL+"/api/backup/s3/run", `{}`, ck, ts.URL)
+	if code != http.StatusOK {
+		t.Fatalf("run trigger status=%d body=%v", code, res)
+	}
+	runID, _ := res["run_id"].(string)
+	if runID == "" {
+		t.Fatal("missing run_id")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var status string
+		st.View(func(d *store.Data) {
+			if r := d.Runs[runID]; r != nil {
+				status = r.Status
+			}
+		})
+		if status != "" && status != "queued" && status != "running" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	lb, _ := os.ReadFile(st.LogPath(runID))
+	if strings.Contains(string(lb), secret) {
+		t.Fatalf("secret leaked into run log://n%s", string(lb))
+	}
 }

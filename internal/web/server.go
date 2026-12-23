@@ -24,6 +24,7 @@ import (
 	"nano/internal/cron"
 	"nano/internal/dl"
 	"nano/internal/runner"
+	"nano/internal/s3"
 	"nano/internal/sched"
 	"nano/internal/store"
 	"nano/internal/tools"
@@ -183,6 +184,9 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/backup", s.handleBackup)
 	mux.HandleFunc("POST /api/backup/restore", s.handleRestore)
+	mux.HandleFunc("GET /api/backup/target", s.handleGetBackupTarget)
+	mux.HandleFunc("PUT /api/backup/target", s.handlePutBackupTarget)
+	mux.HandleFunc("POST /api/backup/s3/run", s.handleRunS3Backup)
 	mux.HandleFunc("GET /api/tunnel", s.handleTunnelStatus)
 	mux.HandleFunc("POST /api/tunnel/start", s.handleTunnelStart)
 	mux.HandleFunc("POST /api/tunnel/stop", s.handleTunnelStop)
@@ -388,11 +392,18 @@ func (in *taskInput) apply(t *store.Task, loc *time.Location, defSettings store.
 	if (t.Kind == "shell" || t.Kind == "download") && strings.TrimSpace(t.Command) == "" {
 		return errors.New("命令或下载 URL 不能为空")
 	}
+	if t.Kind != "shell" && t.Kind != "download" && t.Kind != "sub" && t.Kind != "s3backup" {
+		return fmt.Errorf("不支持的任务类型 %q", t.Kind)
+	}
 	t.OptionID = strings.TrimSpace(in.OptionID)
 	t.SubID = strings.TrimSpace(in.SubID)
 	t.Name = strings.TrimSpace(in.Name)
 	if t.Name == "" {
-		t.Name = shortDisplay(t.Command, 28)
+		if t.Kind == "s3backup" {
+			t.Name = "S3 备份"
+		} else {
+			t.Name = shortDisplay(t.Command, 28)
+		}
 	}
 	t.Cron = strings.TrimSpace(in.Cron)
 	if t.Cron != "" {
@@ -1474,6 +1485,85 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 }
 
 // Settings endpoints (timezone, limits, cookies, notification webhook) piggyback on store.Update safely.
+func (s *Server) handleGetBackupTarget(w http.ResponseWriter, r *http.Request) {
+	tgt, err := s3.LoadTarget(s.store.Dir())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取备份目标失败: "+err.Error())
+		return
+	}
+	if tgt == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "target": nil})
+		return
+	}
+	m := tgt.Masked()
+	writeJSON(w, http.StatusOK, map[string]any{"configured": true, "target": m})
+}
+
+func (s *Server) handlePutBackupTarget(w http.ResponseWriter, r *http.Request) {
+	var in s3.Target
+	if err := decodeBody(w, r, &in, 64<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体无效: "+err.Error())
+		return
+	}
+	// If the secret key is masked or empty, keep the previously saved one so the
+	// UI can edit endpoint/bucket without retyping the secret every time.
+	existing, err := s3.LoadTarget(s.store.Dir())
+	if err == nil && existing != nil {
+		if in.SecretKey == "" || strings.Contains(in.SecretKey, "****") {
+			in.SecretKey = existing.SecretKey
+		}
+		if in.AccessKey == "" || strings.Contains(in.AccessKey, "****") {
+			in.AccessKey = existing.AccessKey
+		}
+	}
+	if err := s3.SaveTarget(s.store.Dir(), &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m := in.Masked()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": m})
+}
+
+// handleRunS3Backup triggers an immediate off-site backup. It reuses (or creates)
+// a single dedicated built-in `s3backup` task so the run gets full Cron/queue/log
+// history/sandbox/notifications integration without duplicating any machinery.
+func (s *Server) handleRunS3Backup(w http.ResponseWriter, r *http.Request) {
+	if tgt, err := s3.LoadTarget(s.store.Dir()); err != nil || tgt == nil {
+		writeErr(w, http.StatusBadRequest, "请先配置 S3 备份目标（PUT /api/backup/target）")
+		return
+	}
+	taskID := ""
+	s.store.View(func(d *store.Data) {
+		for id, t := range d.Tasks {
+			if t.Kind == "s3backup" {
+				taskID = id
+				break
+			}
+		}
+	})
+	if taskID == "" {
+		taskID = core.NewID("t")
+		t := &store.Task{
+			ID: taskID, Name: "S3 对象存储备份", Kind: "s3backup",
+			Enabled: true, InheritEnv: false, CreatedAt: core.NowMS(),
+		}
+		if err := s.store.Update(func(d *store.Data) error {
+			d.Tasks[taskID] = t
+			return nil
+		}); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.sched.ReloadSchedule()
+	}
+	runID, err := s.sched.Trigger(taskID, "manual")
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run_id": runID, "task_id": taskID})
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	var st store.Settings
 	s.store.View(func(d *store.Data) { st = d.Settings })

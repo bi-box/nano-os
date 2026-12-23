@@ -338,6 +338,29 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
           <button class="danger" onclick="restoreBackup()">从所选文件恢复</button>
         </div>
       </div>
+      <div class="card">
+        <h3 style="margin-top:0">☁ 异机备份到对象存储（S3 / Cloudflare R2 / Backblaze B2）</h3>
+        <p class="muted">把 <code>state.json + env.sh + scripts/</code> 打包成 tar.gz 流式上传到你的对象存储桶（防小鸡整机挂掉）。上传不占用本地长期磁盘、峰值内存恒定，凭证只存本机 <code>backup_target.json</code>（0600），不会进入面板 JSON 备份导出。建议开启 R2 的免费桶。</p>
+        <div class="row">
+          <div class="col"><label>Endpoint URL</label><input id="s3Endpoint" placeholder="https://&lt;accountid&gt;.r2.cloudflarestorage.com"></div>
+          <div class="col"><label>Bucket</label><input id="s3Bucket" placeholder="nano-backups"></div>
+        </div>
+        <div class="row">
+          <div class="col"><label>Region</label><input id="s3Region" value="auto" placeholder="auto（R2）/ us-east-1（AWS）"></div>
+          <div class="col"><label>对象前缀</label><input id="s3Prefix" value="nano" placeholder="nano"></div>
+        </div>
+        <div class="row">
+          <div class="col"><label>Access Key</label><input id="s3AK" autocomplete="off" placeholder="Access Key ID"></div>
+          <div class="col"><label>Secret Key</label><input id="s3SK" type="password" autocomplete="new-password" placeholder="留空表示沿用已保存的密钥"></div>
+        </div>
+        <div class="row" style="align-items:center">
+          <button class="primary" onclick="saveS3Target(false)">保存备份配置</button>
+          <button onclick="saveS3Target(true)">保存并立即备份一次</button>
+          <input id="s3Cron" style="max-width:200px" value="0 4 * * *" placeholder="Cron 如 0 4 * * *">
+          <button class="primary" onclick="setupS3Cron()">启用定时备份（填 Cron）</button>
+        </div>
+        <p class="muted" id="s3TargetHint" style="margin-bottom:0"></p>
+      </div>
     </section>
   </main>
 </div>
@@ -561,6 +584,7 @@ function openTaskModal(t) {
       <div class="col"><label>任务类型</label><select id="tKind">
         <option value="shell" ${kind==='shell'?'selected':''}>Shell 脚本/命令</option>
         <option value="download" ${kind==='download'?'selected':''}>后台落盘下载 (URL)</option>
+        <option value="s3backup" ${kind==='s3backup'?'selected':''}>S3 对象存储备份（需先在设置里配目标）</option>
       </select></div>
     </div>
     <div style="margin-bottom:8px">
@@ -986,6 +1010,72 @@ async function loadSettings() {
   el('setDlProxy').value = s.download_proxy || '';
   el('setNotifyFail').checked = !!s.notify_on_failure;
   el('setNotifyOK').checked = !!s.notify_on_success;
+  loadS3Target();
+}
+
+async function loadS3Target() {
+  try {
+    const r = await api('/api/backup/target');
+    if (!r.configured) { el('s3TargetHint').textContent = '尚未配置对象存储备份目标。'; return; }
+    const t = r.target;
+    el('s3Endpoint').value = t.endpoint || '';
+    el('s3Bucket').value = t.bucket || '';
+    el('s3Region').value = t.region || 'auto';
+    el('s3Prefix').value = t.prefix || 'nano';
+    el('s3TargetHint').textContent = '已配置目标：桶 ' + t.bucket + '，Access Key ' + t.access_key + '（密钥已保存，留空不改）';
+  } catch (e) { el('s3TargetHint').textContent = '读取配置失败：' + e.message; }
+}
+
+async function saveS3Target(runNow) {
+  try {
+    await api('/api/backup/target', {method:'PUT', body: JSON.stringify({
+      endpoint: el('s3Endpoint').value.trim(),
+      bucket: el('s3Bucket').value.trim(),
+      region: el('s3Region').value.trim() || 'auto',
+      prefix: el('s3Prefix').value.trim() || 'nano',
+      access_key: el('s3AK').value.trim(),
+      secret_key: el('s3SK').value
+    })});
+    el('s3AK').value = '';
+    el('s3SK').value = '';
+    toast('备份配置已保存');
+    await loadS3Target();
+    if (runNow) {
+      const r = await api('/api/backup/s3/run', {method:'POST', body: '{}'});
+      toast('已触发备份任务，运行 ID：' + r.run_id + '（可到「定时任务」查看运行日志）');
+    }
+  } catch (e) { toast('保存失败：' + e.message, 'err'); }
+}
+
+async function setupS3Cron() {
+  const cronExpr = el('s3Cron').value.trim();
+  if (!cronExpr) return toast('请填写 Cron 表达式，例如 0 4 * * * 表示每天 04:00', 'err');
+  try {
+    await api('/api/backup/target', {method:'PUT', body: JSON.stringify({
+      endpoint: el('s3Endpoint').value.trim(),
+      bucket: el('s3Bucket').value.trim(),
+      region: el('s3Region').value.trim() || 'auto',
+      prefix: el('s3Prefix').value.trim() || 'nano',
+      access_key: el('s3AK').value.trim(),
+      secret_key: el('s3SK').value
+    })});
+    el('s3AK').value = '';
+    el('s3SK').value = '';
+    const list = await api('/api/tasks');
+    const tasks = list.tasks || list || [];
+    const exist = (Array.isArray(tasks) ? tasks : []).find(t => t.kind === 's3backup');
+    if (exist) {
+      await api('/api/tasks/' + encodeURIComponent(exist.id), {method:'PUT', body: JSON.stringify({
+        name: exist.name, kind: 's3backup', command: exist.command || '', cron: cronExpr, enabled: true, inherit_env: false
+      })});
+    } else {
+      await api('/api/tasks', {method:'POST', body: JSON.stringify({
+        name: 'S3 对象存储备份', kind: 's3backup', command: '', cron: cronExpr, enabled: true, inherit_env: false
+      })});
+    }
+    toast('定时备份已启用：' + cronExpr + '（在「定时任务」中可看到和管理）');
+    await loadS3Target();
+  } catch (e) { toast('设置定时失败：' + e.message, 'err'); }
 }
 async function saveSettings() {
   try {
