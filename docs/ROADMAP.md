@@ -46,7 +46,7 @@
 10. **定时备份到对象存储（S3 兼容 PUT）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。
 11. **内网穿透客户端（纯 Go WebSocket/TCP 反向隧道 `tunnel`）**：小鸡在 NAT 后，用 `tunnel` 连到任何有公网的服务器暴露本地端口（替代 frpc ~15MB RSS）。
 12. **网络诊断箱**：MTR/Traceroute 纯 UDP/TCP 探测（无需 raw socket CAP_NET_RAW）、端口连通矩阵、`whois` 到期提醒（域名到期监控，TCP 43 查询即可）。
-13. **Telegram Bot 控制端 `bot`**：在 Telegram 里直接给面板发指令“跑任务 xx / 看状态 / 发链接帮我解析视频并回传或给直链”（long polling 零公网回调需求，不占 80 端口！）。** killer feature，强烈推荐 M2/M3 做**。
+13. **✅ Telegram Bot 控制端（已内置进面板，2026-12-24 实现）**：`internal/tgbot` + `nano` 守护进程内置 long polling（无需 `nano bot` 单独进程、零公网回调、不占 80 端口）。支持 `/status` `/tasks` `/runs` `/run` `/stop` `/dl` `/save` `/help`；严格 `chat_id` 白名单鉴权（陌生人一律静默忽略，仅 `/id` 回显其自身 Chat ID 便于首次配置）；启动 `offset=-1` 跳过积压防重启重放；token 存 `data/tgbot.json`(0600) 打码显示，面板支持一键测试连接并发送测试消息。
 
 ## 开源化清单（冲向 GitHub Star 的硬指标）
 - [x] MIT License、`go.mod` 零依赖、`go vet` / 单元测试覆盖核心包

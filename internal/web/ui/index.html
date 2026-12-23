@@ -361,6 +361,20 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
         </div>
         <p class="muted" id="s3TargetHint" style="margin-bottom:0"></p>
       </div>
+      <div class="card">
+        <h3 style="margin-top:0">🤖 Telegram Bot 远程控制</h3>
+        <p class="muted">用小鸡本机主动 Long Polling 连接 Telegram（不需要公网回调、不需要 IPv6、不装任何依赖，闲置约 1MB 内存）。支持指令：<code>/status</code> 看内存磁盘、<code>/tasks</code> 看任务、<code>/run &lt;任务名&gt;</code> 跑任务、<code>/runs</code> 看进度、<code>/stop &lt;运行ID&gt;</code> 停止、<code>/dl &lt;URL&gt;</code> 解析视频、<code>/save &lt;URL&gt; &lt;选项ID&gt;</code> 后台下载。<br><strong>安全机制</strong>：只认你填写的 Chat ID，其他人发的指令一律静默忽略；开启/重启时自动跳过历史积压消息，绝不会重放旧命令。</p>
+        <div class="row" style="align-items:center">
+          <label style="margin:0"><input type="checkbox" id="tgEnabled" style="width:auto"> 启用 Telegram Bot</label>
+          <div class="col"><label>Chat ID（必填，白名单）</label><input id="tgChat" placeholder="你的数字 Chat ID，如 123456789"></div>
+          <div class="col"><label>Bot Token（来自 @BotFather）</label><input id="tgToken" type="password" autocomplete="new-password" placeholder="留空表示沿用已保存 Token"></div>
+        </div>
+        <div class="row">
+          <button class="primary" onclick="saveTgBot()">保存配置</button>
+          <button onclick="testTgBot()">测试连接并发送测试消息</button>
+        </div>
+        <p class="muted" id="tgHint" style="margin-bottom:0">快速开始：1）在 @BotFather 用 /newbot 建一个 Bot 拿到 Token；2）先别急着启用，填 Token 保存后点「测试连接」，或直接给 Bot 发 <code>/id</code>，它会回给你一串数字 Chat ID；3）把 Chat ID 填进来勾选「启用」再保存即可。</p>
+      </div>
     </section>
   </main>
 </div>
@@ -1011,6 +1025,48 @@ async function loadSettings() {
   el('setNotifyFail').checked = !!s.notify_on_failure;
   el('setNotifyOK').checked = !!s.notify_on_success;
   loadS3Target();
+  loadTgBot();
+}
+
+async function loadTgBot() {
+  try {
+    const r = await api('/api/tgbot');
+    const c = r.config || {};
+    el('tgEnabled').checked = !!c.enabled;
+    el('tgChat').value = c.chat_id || '';
+    el('tgToken').value = '';
+    el('tgToken').placeholder = c.token ? ('已保存 ' + c.token + '（留空不修改）') : '从 @BotFather 获取的 Token';
+  } catch (e) { el('tgHint').textContent = '读取 Bot 配置失败：' + e.message; }
+}
+
+async function saveTgBot() {
+  try {
+    await api('/api/tgbot', {method:'PUT', body: JSON.stringify({
+      enabled: el('tgEnabled').checked,
+      chat_id: el('tgChat').value.trim(),
+      token: el('tgToken').value
+    })});
+    el('tgToken').value = '';
+    toast('Telegram Bot 配置已保存' + (el('tgEnabled').checked ? '（15 秒内生效）' : ''));
+    await loadTgBot();
+  } catch (e) { toast('保存失败：' + e.message, 'err'); }
+}
+
+async function testTgBot() {
+  try {
+    if (el('tgToken').value.trim()) {
+      await api('/api/tgbot', {method:'PUT', body: JSON.stringify({
+        enabled: el('tgEnabled').checked,
+        chat_id: el('tgChat').value.trim(),
+        token: el('tgToken').value
+      })});
+      el('tgToken').value = '';
+      await loadTgBot();
+    }
+    const r = await api('/api/tgbot/test', {method:'POST', body: '{}'});
+    el('tgHint').textContent = '✅ ' + r.message;
+    toast('Telegram 连接成功');
+  } catch (e) { toast('测试失败：' + e.message, 'err'); el('tgHint').textContent = '测试失败：' + e.message; }
 }
 
 async function loadS3Target() {

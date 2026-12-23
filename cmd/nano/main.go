@@ -148,6 +148,8 @@ func cmdServe(args []string) {
 	guardCtx, cancelGuards := context.WithCancel(context.Background())
 	defer cancelGuards()
 	sysmon.StartSSHDGuard(guardCtx)
+	// Telegram Bot long-polling control (only active when configured & enabled).
+	go srv.StartTGBot(guardCtx)
 
 	sc.Start()
 	go func() {

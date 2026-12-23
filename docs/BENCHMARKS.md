@@ -241,3 +241,15 @@ python scripts/dev/smoke_remote.py
    - `TestS3CredentialsScopedToS3BackupKind`：验证凭证只给 `s3backup`，其他类型 `NANO_S3_*` 全空；未配置目标时也不注入。
    - `TestS3BackupTargetAPIMasksSecretAndNeverLeaksInLogs`：验证 GET 不返回明文 secret、跨源 PUT 403、未登录 401、真实拉起 `nano backup` 子进程执行后**运行日志不含明文 secret**。
    - 静态二进制体积：**8,577,150 bytes（8.18 MiB）**（较 S3 初版 +25.4 KiB，含内嵌 UI gzip 21,120 字节）。`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`、交叉编译全过。
+
+## 15. M3 killer feature：Telegram Bot 远程控制端（2026-12-24 07:24 CST，接力第 5 轮）
+
+- **架构**：直接内嵌进 `nano serve`（不另起子进程，长期挂着一个 Python/Go 子进程反而多吃 10MB+ RSS），long polling 走 HTTP 且 `DisableKeepAlives: true`（避免空闲连接池长期挂住连接缓冲），响应头超时 35s，失败退避 3s→30s 翻倍。
+- **安全设计**：
+  - 严格 `chat_id` 白名单，非主人指令一律**静默丢弃**（不回复，防陌生人探测到控制 Bot）；唯一公开指令 `/id` 只回显发送者自己的 Chat ID（方便首次配置），不含任何面板信息。
+  - 启动 `getUpdates(offset=-1)` **跳过全部历史积压消息**，防止小鸡重启后重放几小时前的 `/run`、`/save` 指令；offset 单调递增防重复处理。
+  - Token 存 `data/tgbot.json`（0600 原子写），不进 `Settings` 与 JSON 备份；API 返回打码 Token；CSRF/登录鉴权复用面板中间件。
+  - 配置热加载：每 15s 检查 `tgbot.json` 是否变更，面板改配置无需重启进程。
+- **支持指令**：`/status`（cgroup 内存/磁盘/运行中进程数/队列）、`/tasks`、`/runs`、`/run <名或ID>`、`/stop <运行ID>`、`/dl <URL>`（调 `dl.Parse` 列出选项 ID）、`/save <URL> [选项ID]`（走 `TriggerDownloadNow` 后台落盘）。指令支持 `/cmd@botname` 形式。
+- **测试与体积**：`httptest` 模拟 Telegram API 3 个单测全过（陌生人零动作、启动跳过积压且 offset 正确推进到 102、Token 打码与参数校验）。**说明：本轮未使用真实 Telegram Bot Token 联测，故不虚报 RSS 数字；开启后属于常驻守护进程内一个 goroutine，内存增量可在后续会话用真机 `/proc/<pid>/status` 实测补充。**
+- 静态二进制：**8,675,454 bytes（8.27 MiB）**（较上轮 +96 KiB）；`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`、交叉编译全过。
