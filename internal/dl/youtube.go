@@ -1,0 +1,357 @@
+package dl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type ytClientProfile struct {
+	Name       string
+	Version    string
+	SDK        int
+	UA         string
+	IsAndroid  bool
+	DeviceName string
+}
+
+// Ordered candidates. Verified 2026-12-23 on Dallas target: ANDROID_VR 1.60.19 returns plain URLs (no signatureCipher).
+var ytProfiles = []ytClientProfile{
+	{
+		Name: "ANDROID_VR", Version: "1.60.19", SDK: 30,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 11) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID_VR", Version: "1.60.19", SDK: 32,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L) gzip",
+		IsAndroid: true,
+	},
+}
+
+type ytFormat struct {
+	Itag             int    `json:"itag"`
+	URL              string `json:"url"`
+	MimeType         string `json:"mimeType"`
+	Bitrate          int64  `json:"bitrate"`
+	AverageBitrate   int64  `json:"averageBitrate"`
+	ContentLength    string `json:"contentLength"`
+	ApproxDurationMs string `json:"approxDurationMs"`
+	QualityLabel     string `json:"qualityLabel"`
+	Width            int    `json:"width"`
+	Height           int    `json:"height"`
+	FPS              int    `json:"fps"`
+}
+
+func (f ytFormat) lengthBytes() int64 {
+	n, _ := strconv.ParseInt(f.ContentLength, 10, 64)
+	return n
+}
+
+type ytPlayerResp struct {
+	PlayabilityStatus struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	} `json:"playabilityStatus"`
+	VideoDetails struct {
+		VideoID       string `json:"videoId"`
+		Title         string `json:"title"`
+		Author        string `json:"author"`
+		LengthSeconds string `json:"lengthSeconds"`
+		Thumbnail     struct {
+			Thumbnails []struct {
+				URL    string `json:"url"`
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
+			} `json:"thumbnails"`
+		} `json:"thumbnail"`
+	} `json:"videoDetails"`
+	StreamingData struct {
+		ExpiresInSeconds string     `json:"expiresInSeconds"`
+		Formats          []ytFormat `json:"formats"`
+		AdaptiveFormats  []ytFormat `json:"adaptiveFormats"`
+	} `json:"streamingData"`
+}
+
+func (s *Service) youtubeInnertubeURL() string {
+	if base := s.cfg().APIBase; base != "" {
+		return strings.TrimRight(base, "/") + "/youtubei/v1/player?prettyPrint=false"
+	}
+	return "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+}
+
+func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid string, prof ytClientProfile) (*ytPlayerResp, error) {
+	c := map[string]any{
+		"clientName":    prof.Name,
+		"clientVersion": prof.Version,
+		"hl":            "en",
+		"gl":            "US",
+	}
+	if prof.IsAndroid {
+		c["androidSdkVersion"] = prof.SDK
+		c["osName"] = "Android"
+	}
+	bodyMap := map[string]any{
+		"context":        map[string]any{"client": c},
+		"videoId":        vid,
+		"contentCheckOk": true,
+		"racyCheckOk":    true,
+	}
+	if pt := strings.TrimSpace(s.cfg().YouTubePoToken); pt != "" {
+		bodyMap["serviceIntegrityDimensions"] = map[string]any{"poToken": pt}
+	}
+	b, err := json.Marshal(bodyMap)
+	if err != nil {
+		return nil, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodPost, s.youtubeInnertubeURL(), bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", prof.UA)
+	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return nil, fmt.Errorf("YouTube player API HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	var out ytPlayerResp
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode YouTube player response: %w", err)
+	}
+	return &out, nil
+}
+
+func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, error) {
+	vid := ExtractYouTubeID(rawURL)
+	if vid == "" {
+		return nil, fmt.Errorf("cannot extract YouTube video ID from: %s", rawURL)
+	}
+	client, err := s.client(false)
+	if err != nil {
+		return nil, err
+	}
+
+	var chosen *ytPlayerResp
+	var chosenProf ytClientProfile
+	var reasons []string
+	for _, prof := range ytProfiles {
+		r, err := s.requestYouTube(ctx, client, vid, prof)
+		if err != nil {
+			reasons = append(reasons, prof.Name+": "+err.Error())
+			continue
+		}
+		usable := 0
+		for _, f := range append(append([]ytFormat(nil), r.StreamingData.Formats...), r.StreamingData.AdaptiveFormats...) {
+			if f.URL != "" {
+				usable++
+			}
+		}
+		if r.PlayabilityStatus.Status == "OK" && usable > 0 {
+			chosen = r
+			chosenProf = prof
+			break
+		}
+		rsn := r.PlayabilityStatus.Status
+		if r.PlayabilityStatus.Reason != "" {
+			rsn += ": " + r.PlayabilityStatus.Reason
+		}
+		reasons = append(reasons, fmt.Sprintf("%s(%s, 可用直链%d)", prof.Name, rsn, usable))
+	}
+	if chosen == nil {
+		return nil, fmt.Errorf("YouTube 当前所有解析客户端均未返回明文流: %s。可在设置中填写 YouTube Cookie 或 PO Token 后重试。", strings.Join(reasons, "; "))
+	}
+
+	durSec, _ := strconv.ParseInt(chosen.VideoDetails.LengthSeconds, 10, 64)
+	info := &MediaInfo{
+		Site:        "youtube",
+		ID:          vid,
+		PageURL:     "https://www.youtube.com/watch?v=" + vid,
+		Title:       chosen.VideoDetails.Title,
+		Uploader:    chosen.VideoDetails.Author,
+		DurationSec: durSec,
+		plans:       map[string]optionPlan{},
+	}
+	thumbs := chosen.VideoDetails.Thumbnail.Thumbnails
+	if len(thumbs) > 0 {
+		info.Cover = thumbs[len(thumbs)-1].URL
+	}
+
+	headers := http.Header{}
+	headers.Set("User-Agent", chosenProf.UA)
+	headers.Set("Accept-Encoding", "identity")
+	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
+		headers.Set("Cookie", ck)
+	}
+
+	// Best audio for mux: prefer audio/mp4 (AAC), highest bitrate.
+	var allFmts []ytFormat
+	allFmts = append(allFmts, chosen.StreamingData.Formats...)
+	allFmts = append(allFmts, chosen.StreamingData.AdaptiveFormats...)
+
+	var bestAAC *ytFormat
+	for i := range chosen.StreamingData.AdaptiveFormats {
+		f := &chosen.StreamingData.AdaptiveFormats[i]
+		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
+			if bestAAC == nil || f.Bitrate > bestAAC.Bitrate {
+				bestAAC = f
+			}
+		}
+	}
+
+	var options []Option
+	addOpt := func(o Option, p optionPlan) {
+		info.plans[o.ID] = p
+		options = append(options, o)
+	}
+
+	// Progressive formats (have audio built in).
+	for _, f := range chosen.StreamingData.Formats {
+		if f.URL == "" {
+			continue
+		}
+		ql := f.QualityLabel
+		if ql == "" {
+			ql = fmt.Sprintf("%dp", f.Height)
+		}
+		id := fmt.Sprintf("prog:%d", f.Itag)
+		addOpt(Option{
+			ID:        id,
+			Label:     fmt.Sprintf("%s · 单文件 MP4 (自带声音)", ql),
+			Kind:      "prog",
+			Ext:       "mp4",
+			Quality:   f.Height,
+			Codec:     "H.264",
+			SizeBytes: f.lengthBytes(),
+			Note:      "无需合并，进度条可直接拖动",
+		}, optionPlan{
+			directURLs:  []string{f.URL},
+			headers:     headers,
+			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s]", info.Title, ql), "mp4"),
+			ext:         "mp4",
+			contentType: "video/mp4",
+			sizeHint:    f.lengthBytes(),
+		})
+	}
+
+	// Collect H.264 MP4 adaptive video formats sorted by resolution/fps/bitrate desc.
+	var avcVideos []ytFormat
+	for _, f := range chosen.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "video/mp4") && strings.Contains(f.MimeType, "avc1") {
+			avcVideos = append(avcVideos, f)
+		}
+	}
+	sort.Slice(avcVideos, func(i, j int) bool {
+		if avcVideos[i].Height != avcVideos[j].Height {
+			return avcVideos[i].Height > avcVideos[j].Height
+		}
+		if avcVideos[i].FPS != avcVideos[j].FPS {
+			return avcVideos[i].FPS > avcVideos[j].FPS
+		}
+		return avcVideos[i].Bitrate > avcVideos[j].Bitrate
+	})
+
+	for _, f := range avcVideos {
+		ql := f.QualityLabel
+		if ql == "" {
+			ql = fmt.Sprintf("%dp", f.Height)
+		}
+		if f.FPS > 30 {
+			ql = fmt.Sprintf("%dp%d", f.Height, f.FPS)
+		}
+		// Muxed with best AAC audio (only offer mux if we have AAC audio).
+		if bestAAC != nil {
+			size := f.lengthBytes()
+			if size > 0 {
+				size += bestAAC.lengthBytes()
+			}
+			id := fmt.Sprintf("mux:%d", f.Itag)
+			addOpt(Option{
+				ID:        id,
+				Label:     fmt.Sprintf("%s · H.264+AAC MP4 实时合并", ql),
+				Kind:      "mux",
+				Ext:       "mp4",
+				Quality:   f.Height*1000 + f.FPS,
+				Codec:     "H.264+AAC",
+				SizeBytes: size,
+				Note:      "边下边封装，不占服务器硬盘",
+			}, optionPlan{
+				videoURLs: []string{f.URL},
+				audioURLs: []string{bestAAC.URL},
+				headers:   headers,
+				filename:  sanitizeTitleExt(fmt.Sprintf("%s [%s]", info.Title, ql), "mp4"),
+				ext:       "mp4",
+			})
+		}
+		// Video-only stream option (for external editors).
+		idV := fmt.Sprintf("vonly:%d", f.Itag)
+		addOpt(Option{
+			ID:        idV,
+			Label:     fmt.Sprintf("%s · 纯视频流 (无声)", ql),
+			Kind:      "vonly",
+			Ext:       "mp4",
+			Quality:   f.Height,
+			Codec:     "H.264",
+			SizeBytes: f.lengthBytes(),
+			Note:      "不含音轨",
+		}, optionPlan{
+			directURLs:  []string{f.URL},
+			headers:     headers,
+			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s] 纯视频", info.Title, ql), "mp4"),
+			ext:         "mp4",
+			contentType: "video/mp4",
+			sizeHint:    f.lengthBytes(),
+		})
+	}
+
+	// Audio-only m4a formats.
+	var audios []ytFormat
+	for _, f := range chosen.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
+			audios = append(audios, f)
+		}
+	}
+	sort.Slice(audios, func(i, j int) bool { return audios[i].Bitrate > audios[j].Bitrate })
+	for _, f := range audios {
+		id := fmt.Sprintf("aonly:%d", f.Itag)
+		addOpt(Option{
+			ID:        id,
+			Label:     fmt.Sprintf("纯音频 · AAC %d kbps (m4a)", f.Bitrate/1000),
+			Kind:      "aonly",
+			Ext:       "m4a",
+			Codec:     "AAC",
+			SizeBytes: f.lengthBytes(),
+		}, optionPlan{
+			directURLs:  []string{f.URL},
+			headers:     headers,
+			filename:    sanitizeTitleExt(info.Title, "m4a"),
+			ext:         "m4a",
+			contentType: "audio/mp4",
+			sizeHint:    f.lengthBytes(),
+		})
+	}
+
+	if len(options) == 0 {
+		return nil, errors.New("YouTube 返回了播放状态但没有可直连的 H.264/MP4 格式")
+	}
+	info.Options = options
+	return info, nil
+}

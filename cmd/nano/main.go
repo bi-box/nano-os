@@ -1,0 +1,491 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"nano/internal/core"
+	"nano/internal/dl"
+	"nano/internal/runner"
+	"nano/internal/sched"
+	"nano/internal/store"
+	"nano/internal/sub"
+	"nano/internal/sysmon"
+	"nano/internal/tools"
+	"nano/internal/tunnel"
+	"nano/internal/web"
+
+	_ "time/tzdata"
+)
+
+func main() {
+	args := os.Args[1:]
+	// Multicall convenience: symlink binary as `nanod` or `nanodl` if desired.
+	cmd := "help"
+	if len(args) > 0 {
+		cmd = args[0]
+		args = args[1:]
+	}
+
+	switch cmd {
+	case "serve", "server", "daemon":
+		cmdServe(args)
+	case "dl", "download":
+		cmdDL(args)
+	case "sub-sync":
+		cmdSubSync(args)
+	case "speed", "speedtest":
+		cmdSpeed(args)
+	case "probe":
+		cmdProbe(args)
+	case "sys":
+		cmdSys(args)
+	case "api":
+		cmdAPI(args)
+	case "__run":
+		cmdSandboxRun(args)
+	case "version", "--version", "-v":
+		fmt.Printf("%s %s (%s, go %s)\n", core.Name, core.Version, core.Codename, runtime.Version())
+	case "help", "--help", "-h":
+		printHelp()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n\n", cmd)
+		printHelp()
+		os.Exit(2)
+	}
+}
+
+func printHelp() {
+	fmt.Printf(`NanoEngine (纳米工程) %s — 为 1C/64MB 极限机器而生的单文件工具中枢
+
+用法: nano <子命令> [参数]
+
+服务与管理:
+  serve [--addr :80] [--data ./data]    启动 Web 控制面板 + Cron 调度器 (环境变量 NANO_LISTEN / NANO_DATA_DIR / NANO_ADMIN_PASSWORD)
+  api <METHOD> </api/path> [JSON]       调用本机运行中的面板 API（自动从环境或 /etc/nano.env 读取管理员密码登录）
+  sys                                  查看当前内存(cgroup/进程RSS)、磁盘与 Go 运行时指标
+
+视频与下载:
+  dl <URL> --info                      解析 B站/YouTube/直链，列出可用清晰度
+  dl <URL> -o <目录或文件路径>          落盘下载（支持断点续传 .part 与磁盘水位保护，默认合并最优 avc1+AAC）
+      [--opt <选项ID>] [--filename <名>] [--min-free-mb N]
+  dl <URL> --stream [--opt <选项ID>]    实时流输出到标准输出（例如: nano dl URL --stream --opt mux:137 > out.mp4）
+  sub-sync --url <URL> --dest <目录>     拉取 GitHub 仓库 zip / zip 直链 / 单脚本到指定目录（带安全校验）
+
+原生小工具:
+  speed [--sec 4]                      Cloudflare 上下行带宽测速
+  probe <https://... | host:port | 域名> HTTP / TLS 证书到期 / TCP / DNS 探测
+
+内部沙箱入口（由守护进程调用）:
+  __run --fsize-mb N --cpu-sec N -- <命令...>
+`, core.Version)
+}
+
+func cmdServe(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	addr := fs.String("addr", envOr("NANO_LISTEN", ":80"), "listen address, e.g. :80 or 127.0.0.1:8080")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "data directory on real disk (NOT /tmp)")
+	fs.Parse(args)
+
+	core.TuneRuntime(16 << 20)
+	absData, err := filepath.Abs(*dataDir)
+	if err != nil {
+		fatal("data dir: %v", err)
+	}
+	// Redirect Go's own os.TempDir() away from tmpfs /tmp too.
+	_ = os.MkdirAll(filepath.Join(absData, "tmp"), 0o700)
+	_ = os.Setenv("TMPDIR", filepath.Join(absData, "tmp"))
+
+	st, err := store.Open(absData)
+	if err != nil {
+		fatal("open store: %v", err)
+	}
+	dlSvc := dl.NewService(func() dl.Config {
+		var s store.Settings
+		st.View(func(d *store.Data) { s = d.Settings })
+		return dl.Config{
+			BilibiliCookie: s.BilibiliCookie,
+			YouTubeCookie:  s.YouTubeCookie,
+			YouTubePoToken: s.YouTubePoToken,
+			ProxyURL:       s.DownloadProxy,
+		}
+	})
+	sc := sched.New(st, dlSvc)
+	srv, initialPw, err := web.NewServer(st, sc, dlSvc, *addr, os.Getenv("NANO_ADMIN_PASSWORD"))
+	if err != nil {
+		fatal("init web server: %v", err)
+	}
+
+	fmt.Fprintf(os.Stderr, "[nano] %s %s (%s) starting on %s, data=%s\n", core.Name, core.Version, core.Codename, *addr, absData)
+	if initialPw != "" {
+		fmt.Fprintf(os.Stderr, "[nano] INITIAL ADMIN PASSWORD (save it now): %s\n", initialPw)
+	}
+
+	tm := tunnel.NewManager(absData)
+	srv.SetTunnelManager(tm)
+	defer tm.ShutdownChild()
+
+	guardCtx, cancelGuards := context.WithCancel(context.Background())
+	defer cancelGuards()
+	sysmon.StartSSHDGuard(guardCtx)
+
+	sc.Start()
+	go func() {
+		time.Sleep(1 * time.Second)
+		tm.RestoreOnBoot()
+	}()
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			fatal("http server: %v", err)
+		}
+	case s := <-sigCh:
+		fmt.Fprintf(os.Stderr, "[nano] received %s, shutting down gracefully...\n", s)
+		cancelGuards()
+		tm.ShutdownChild()
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+		sc.Shutdown()
+	}
+}
+
+func dlConfigFromEnv() dl.Config {
+	return dl.Config{
+		BilibiliCookie: os.Getenv("NANO_BILIBILI_COOKIE"),
+		YouTubeCookie:  os.Getenv("NANO_YOUTUBE_COOKIE"),
+		YouTubePoToken: os.Getenv("NANO_YOUTUBE_POTOKEN"),
+		ProxyURL:       envOr("NANO_DOWNLOAD_PROXY", os.Getenv("NANO_DL_PROXY")),
+	}
+}
+
+func cmdDL(args []string) {
+	// Support both `nano dl [flags] <url>` and `nano dl <url> [flags]` via flags-first normalization.
+	fs := flag.NewFlagSet("dl", flag.ExitOnError)
+	_ = fs.Bool("info", false, "print format options and exit (default when no -o/--stream)")
+	jsonOut := fs.Bool("json", false, "with --info: print raw JSON")
+	outPath := fs.String("o", "", "output file or directory")
+	saveDir := fs.String("save-dir", "", "directory to save into (used by panel tasks)")
+	optID := fs.String("opt", "", "format option ID from --info (default best mux/prog)")
+	filename := fs.String("filename", "", "override output filename")
+	minFreeMB := fs.Int("min-free-mb", 128, "minimum free disk space in MiB to preserve")
+	streamStdout := fs.Bool("stream", false, "stream media directly to stdout")
+	sessdata := fs.String("sessdata", "", "Bilibili SESSDATA cookie")
+	proxy := fs.String("proxy", "", "http:// or socks5:// proxy for downloads")
+	quiet := fs.Bool("quiet-banner", false, "suppress extra banner")
+
+	norm := normalizeFlagsFirst(args, map[string]bool{
+		"o": true, "save-dir": true, "opt": true, "filename": true,
+		"min-free-mb": true, "sessdata": true, "proxy": true,
+	})
+	fs.Parse(norm)
+
+	cfg := dlConfigFromEnv()
+	if *sessdata != "" {
+		cfg.BilibiliCookie = *sessdata
+	}
+	if *proxy != "" {
+		cfg.ProxyURL = *proxy
+	}
+	svc := dl.NewService(func() dl.Config { return cfg })
+
+	urls := fs.Args()
+	if len(urls) == 0 {
+		fatal("请提供 URL，例如: nano dl https://www.bilibili.com/video/BVxxxx --info")
+	}
+	rawURL := urls[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if *streamStdout {
+		sp, err := svc.OpenStream(ctx, rawURL, *optID, "")
+		if err != nil {
+			fatal("open stream: %v", err)
+		}
+		defer sp.Close()
+		if _, err := sp.Stream(ctx, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "\n[nano] stream error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	dir := *saveDir
+	explicitFile := ""
+	if *outPath != "" {
+		if strings.HasSuffix(*outPath, string(os.PathSeparator)) || strings.HasSuffix(*outPath, "/") {
+			dir = *outPath
+		} else if ext := filepath.Ext(*outPath); ext != "" {
+			dir = filepath.Dir(*outPath)
+			explicitFile = filepath.Base(*outPath)
+		} else {
+			dir = *outPath
+		}
+	}
+
+	if dir != "" || *outPath != "" {
+		logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
+		p, err := svc.SaveToFile(ctx, rawURL, *optID, dir, firstNonEmpty(explicitFile, *filename), *minFreeMB, logf)
+		if err != nil {
+			fatal("download failed: %v", err)
+		}
+		fmt.Println(p)
+		return
+	}
+
+	// Info mode (default when no -o / --stream).
+	cctx, ccancel := context.WithTimeout(ctx, 30*time.Second)
+	defer ccancel()
+	info, err := svc.Parse(cctx, rawURL)
+	if err != nil {
+		fatal("解析失败: %v", err)
+	}
+	if *jsonOut {
+		b, _ := json.MarshalIndent(info, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	fmt.Printf("站点: %s  ID: %s\n标题: %s\nUP主: %s  时长: %ds\n链接: %s\n", info.Site, info.ID, info.Title, info.Uploader, info.DurationSec, info.PageURL)
+	if info.Warning != "" {
+		fmt.Printf("提示: %s\n", info.Warning)
+	}
+	fmt.Println("\n可选格式（--opt 指定 ID）:")
+	for _, o := range info.Options {
+		sz := "未知大小"
+		if o.SizeBytes > 0 {
+			sz = core.FormatBytes(uint64(o.SizeBytes))
+		}
+		fmt.Printf("  %-18s %-36s %-10s %s\n", o.ID, shortRunes(o.Label, 34), sz, o.Note)
+	}
+	if !*quiet {
+		fmt.Printf("\n用法示例:\n  nano dl %s -o . --opt <ID>\n  nano dl %s --stream --opt <ID> > out.mp4\n", rawURL, rawURL)
+	}
+}
+
+func cmdSubSync(args []string) {
+	fs := flag.NewFlagSet("sub-sync", flag.ExitOnError)
+	u := fs.String("url", "", "repository / zip / script URL")
+	dest := fs.String("dest", "", "destination directory on real disk")
+	branch := fs.String("branch", "", "branch (default main then master)")
+	include := fs.String("include", "", "regex for relative file paths")
+	minFree := fs.Int("min-free-mb", 128, "minimum free disk MiB")
+	fs.Parse(args)
+	if *u == "" || *dest == "" {
+		fatal("sub-sync requires --url and --dest")
+	}
+	res, err := sub.Sync(context.Background(), sub.Options{
+		URL: *u, Branch: *branch, Include: *include, DestDir: *dest, MinFreeDiskMB: *minFree,
+	}, func(format string, a ...any) { fmt.Printf(format, a...) })
+	if err != nil {
+		fatal("sub sync failed: %v", err)
+	}
+	fmt.Printf("订阅同步成功: %d 个文件，共 %s -> %s\n", res.Files, core.FormatBytes(uint64(res.Bytes)), res.TargetDir)
+}
+
+func cmdSpeed(args []string) {
+	fs := flag.NewFlagSet("speed", flag.ExitOnError)
+	sec := fs.Int("sec", 4, "download sample seconds")
+	fs.Parse(args)
+	r, err := tools.SpeedTest(context.Background(), *sec)
+	if err != nil {
+		fatal("speedtest: %v", err)
+	}
+	fmt.Printf("下行: %.1f Mbps (%.2f MB/s) | 上行: %.1f Mbps (%.2f MB/s)\n", r.DownMbps, r.DownMBps, r.UpMbps, r.UpMBps)
+}
+
+func cmdProbe(args []string) {
+	if len(args) < 1 {
+		fatal("usage: nano probe <target>")
+	}
+	r := tools.Probe(context.Background(), args[0])
+	b, _ := json.Marshal(r)
+	fmt.Println(string(b))
+	if !r.OK {
+		os.Exit(1)
+	}
+}
+
+func cmdSys(args []string) {
+	ms := &runtime.MemStats{}
+	runtime.ReadMemStats(ms)
+	fmt.Printf("GOMAXPROCS=%d  HeapAlloc=%s\n", runtime.GOMAXPROCS(0), core.FormatBytes(ms.HeapAlloc))
+	fmt.Printf("disk tmp=%s\n", os.TempDir())
+}
+
+func cmdSandboxRun(args []string) {
+	fs := flag.NewFlagSet("__run", flag.ExitOnError)
+	fsize := fs.Int("fsize-mb", 0, "RLIMIT_FSIZE in MiB")
+	cpuSec := fs.Int("cpu-sec", 0, "RLIMIT_CPU seconds")
+	nofile := fs.Int("nofile", 1024, "RLIMIT_NOFILE")
+	// Find separator "--" to handle inner command flags cleanly.
+	dashIdx := -1
+	for i, a := range args {
+		if a == "--" {
+			dashIdx = i
+			break
+		}
+	}
+	if dashIdx >= 0 {
+		_ = fs.Parse(args[:dashIdx])
+		args = args[dashIdx+1:]
+	} else {
+		_ = fs.Parse(args)
+		args = fs.Args()
+	}
+	if len(args) == 0 {
+		fatal("__run requires command after --")
+	}
+	if err := runner.SandboxExec(args, *fsize, *cpuSec, *nofile); err != nil {
+		fmt.Fprintf(os.Stderr, "exec failed: %v\n", err)
+		os.Exit(127)
+	}
+}
+
+// cmdAPI talks to the local running daemon over loopback HTTP.
+func cmdAPI(args []string) {
+	if len(args) < 2 {
+		fatal("usage: nano api <METHOD> </api/path> [jsonBody] (env NANO_API_ADDR default http://127.0.0.1:80)")
+	}
+	method := strings.ToUpper(args[0])
+	path := args[1]
+	base := envOr("NANO_API_ADDR", "http://127.0.0.1:80")
+	pw := os.Getenv("NANO_ADMIN_PASSWORD")
+	if pw == "" {
+		pw = readPasswordFromEnvFile("/etc/nano.env")
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	cookieVal := ""
+	if path != "/api/login" && path != "/api/health" && pw != "" {
+		body, _ := json.Marshal(map[string]string{"password": pw})
+		lr, err := client.Post(base+"/api/login", "application/json", bytes.NewReader(body))
+		if err != nil {
+			fatal("login connect failed: %v", err)
+		}
+		io.Copy(io.Discard, io.LimitReader(lr.Body, 4096))
+		lr.Body.Close()
+		if lr.StatusCode != 200 {
+			fatal("login failed: HTTP %d (check NANO_ADMIN_PASSWORD)", lr.StatusCode)
+		}
+		for _, c := range lr.Cookies() {
+			if c.Name == "nano_sess" {
+				cookieVal = c.Value
+			}
+		}
+	}
+	var bodyReader io.Reader
+	if len(args) >= 3 {
+		bodyReader = strings.NewReader(args[2])
+	}
+	req, err := http.NewRequest(method, base+path, bodyReader)
+	if err != nil {
+		fatal("request build: %v", err)
+	}
+	if bodyReader != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookieVal != "" {
+		req.Header.Set("Cookie", "nano_sess="+cookieVal)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fatal("api request: %v", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, b, "", "  ") == nil {
+		os.Stdout.Write(pretty.Bytes())
+		fmt.Println()
+	} else {
+		os.Stdout.Write(b)
+	}
+	if resp.StatusCode >= 400 {
+		os.Exit(1)
+	}
+}
+
+func readPasswordFromEnvFile(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "export ") {
+			line = strings.TrimSpace(line[7:])
+		}
+		if strings.HasPrefix(line, "NANO_ADMIN_PASSWORD=") {
+			v := strings.TrimSpace(line[len("NANO_ADMIN_PASSWORD="):])
+			v = strings.Trim(v, `"'`)
+			return v
+		}
+	}
+	return ""
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func normalizeFlagsFirst(args []string, valueFlags map[string]bool) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		t := args[i]
+		if strings.HasPrefix(t, "-") && t != "-" && t != "--" {
+			flags = append(flags, t)
+			name := strings.TrimLeft(t, "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name = name[:eq]
+			}
+			if !strings.Contains(t, "=") && valueFlags[name] && i+1 < len(args) {
+				flags = append(flags, args[i+1])
+				i++
+			}
+		} else {
+			pos = append(pos, t)
+		}
+	}
+	return append(flags, pos...)
+}
+
+func shortRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+func fatal(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "nano: "+format+"\n", a...)
+	os.Exit(1)
+}

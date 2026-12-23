@@ -1,0 +1,17 @@
+[Unit]
+Description=NanoEngine ultra-light task scheduler and stream engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/nano
+EnvironmentFile=-/etc/nano.env
+ExecStart=/opt/nano/nano serve
+Restart=on-failure
+RestartSec=3
+# Do NOT hardcode MemoryMax=64M on systemd boxes with more RAM; tune via NANO settings instead.
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

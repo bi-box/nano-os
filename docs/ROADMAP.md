@@ -1,0 +1,56 @@
+# 路线图与多会话 Backlog — 纳米工程
+
+目标：用单个 ~6–10MB 的静态二进制（以及按需的子进程/脚本生态），在 1C64M 机器上覆盖传统需要几百 MB 甚至几 GB 内存的工具栈。
+
+## 阶段规划
+
+### ✅ M0 — 极限环境勘察与立项（已完成，2026-12-23）
+- 实测容器真实边界：Podman 内嵌 Alpine 3.24、OpenRC、cgroup2 64MiB 硬顶、无 CAP_SYS_ADMIN/RESOURCE、`/tmp` tmpfs 陷阱、无嵌套 cgroup memory 委派。
+- 找到真实入口 `ssh root@2602:fdb7:0:aa3::2c -p 42821`，打通密钥 + SOCKS5 ProxyCommand。
+- 实测 YouTube `ANDROID_VR 1.60.19` 明文直链 ~26MB/s、B站 WBI + 未登录 720p ~6–10MB/s。
+- 锁定 Go 纯标准库技术栈。
+
+### ✅ M1 — 纳米核心面板（青龙-lite）+ 视频流引擎 v1（首个会话完成编码与初轮实测；加固回归待容器重启后执行）
+- 原子 JSON 存储、5/6 位 Cron + `@every`、并发队列（默认 1）、进程组隔离沙箱（RSS 看门狗 + RLIMIT_FSIZE/CPU/NOFILE + Pdeathsig + TMPDIR 重定向）。
+- REST API + 内嵌 Web SPA：仪表盘、定时任务 CRUD/手动跑/停止、实时日志、环境变量（支持遮罩/单任务授权）、脚本文件在线编辑、订阅拉库（GitHub zip 流式落盘解压 + Zip Slip 防护）、备份/恢复。
+- 安全：PBKDF2-HMAC-SHA256 密码哈希、HMAC 会话 Cookie、登录限流、Origin/CSRF 校验、安全响应头。
+- 下载引擎 v1：B站（b23 解析、WBI、SESSDATA 支持、DASH/单文件）+ YouTube（ANDROID_VR 明文 URL、144p–1080p、Cookie 透传）+ 通用 HTTP 直链；实时 fMP4 双流合并边下边播到浏览器（不占盘）+ 后台落盘下载任务（断点续传、磁盘水位保护）；内置 tg/企微/钉钉通知。
+- 原生小工具首批：Cloudflare 上下行测速、HTTP/TCP/TLS 证书到期探测、DNS 查询。
+- OpenRC 托管开机自启，实测体积、RSS、cgroup 内存曲线并记录 `docs/BENCHMARKS.md`。
+- **超额提前交付的自愈与无 IPv6 访问能力**（源于实测脏页 OOM 复盘）：
+  - `memguard` 用户态 `memory.high`（SIGSTOP/sync/SIGCONT/Kill 分层节流）+ 单测
+  - `sshd` 自愈守护 + OpenRC `respawn_max=0` 无限重试
+  - 公网 HTTPS 隧道管理器（`localhost.run` / 自有 VPS SSH `-R`）+ 网页终端（无需 SSH/IPv6 自救）
+  - 状态：本地 `go vet`（Windows/Linux）与全部 `go test` 通过；待目标机面板重启恢复 SSH 后执行 `go run scripts/deploy.go && python scripts/dev/smoke_remote.py` 做加固版真机回归。
+
+### 📋 M2 — 稳定性、分发与下载体验进阶（下一个会话优先）
+- YouTube 抗风控与签名兜底：
+  - 多客户端自动回退矩阵（`ANDROID_VR`、`IOS`、`ANDROID`、`TVHTML5_SIMPLY_EMBEDDED_PLAYER`），定期 CI/远程探针验证可用性。
+  - `n` 参数限速检测（监控前 5s 吞吐量，若低于阈值告警）+ 纯 Go 微型 `n` 变换器（从 `base.js` 定位 `n` 函数，用小 DSL 解释器执行字符串置换而非内嵌完整 JS 引擎；避免 goja 的 10MB+ 堆）。
+  - 支持用户填 PO Token / visitorData 解锁更高清晰度与受限视频。
+- Web 流播放器内嵌预览（浏览器直接播合并流）、HLS/m3u8 直播流录制与切片任务。
+- 下载增强：分块并发 Range 下载器（通用 HTTP，可指定线程数，32KB 粒度调度）、断点续传校验、WebDAV/SFTP/本地目录挂载上传（下载完自动推走再删本地文件——**解决 1GB 硬盘看 4K 的终极方案：边下边传 rclone 式搬运，缓冲区 2MB 封顶**）。
+- 存储优化：`state.json` 增量 WAL 或 SQLite 取舍重评（仅当任务数 > 2000 时）。
+
+### 🌱 M3 — “无数个牛到炸的小工具”候选池（按价值/内存比排序，每个做成 `nano <tool>` + 面板一键入口）
+1. **文件闪传 / 临时分享 `drop`**（替代 transfer.sh / 文件快递柜）：浏览器拖拽上传 → 落盘配额检查 → 生成一次性/限时下载链接；支持从 URL 拉取后分享。预估 RSS 增量 < 2MB。
+2. **UPnP/DDNS + IPv6 入口管家 `ddns`**（替代 50MB 的 ddns-go 部分场景）：支持 Cloudflare / 阿里云 DNS API，IPv6 变动自动改 AAAA 记录（小鸡 IPv6 价值极高！）。预估 RSS < 1MB。
+3. **超轻 Uptime Kuma 替代 `monitor`**：HTTP/TCP/Ping(ICMP 不可用时 TCP)/TLS 证书到期巡检 + 状态页公开页 + 异常 Webhook/TG 告警 + 连续失败防抖。预估 RSS 增量 < 2MB。
+4. **批量图片压缩/缩略图 `img`**（纯 Go `image/jpeg` + `image/png`，WebP 需无 CGO 编码方案评估）：证件照改尺寸、HEIC/相机大图压缩（限制并发 1、解码像素上限防内存爆）。注意：大图解码需严格 `RLIMIT` 子进程化。
+5. **Markdown → 静态站点 / 文档生成器 `site`**（纯 Go Markdown 子集渲染 + 模板，替代 Hugo/Node）：博客一键发布到内置静态目录。
+6. **RSS/订阅聚合与全文抓取 `rss`**（`encoding/xml` 流式解析 + HTML 正文提取）：低内存 RSS 阅读器 API + 定时摘要推 Telegram，替代 Miniflux+Postgres（~100MB）。
+7. **密码库 / 机密令牌保险柜 `vault`**（AES-GCM + Argon2/PBKDF2，纯标准库 `crypto/aes`/`crypto/cipher`）：替代 Vaultwarden 的一半场景（单人/小团队加密记事与 TOTP 动态口令生成！TOTP 仅 `crypto/hmac` 20 行）。
+8. **短链接 + 访问统计 `s`**：带过期、密码、点击统计（内存环形计数 + 定期刷盘）。
+9. **Git 轻量同步器（无 git 二进制）**：直接调 GitHub/GitLab tarball API（已实现基础）+ 增量 diff 对比，替代 git pull（git 在 64MB 上 clone 大库会 OOM）。
+10. **定时备份到对象存储（S3 兼容 PUT）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。
+11. **内网穿透客户端（纯 Go WebSocket/TCP 反向隧道 `tunnel`）**：小鸡在 NAT 后，用 `tunnel` 连到任何有公网的服务器暴露本地端口（替代 frpc ~15MB RSS）。
+12. **网络诊断箱**：MTR/Traceroute 纯 UDP/TCP 探测（无需 raw socket CAP_NET_RAW）、端口连通矩阵、`whois` 到期提醒（域名到期监控，TCP 43 查询即可）。
+13. **Telegram Bot 控制端 `bot`**：在 Telegram 里直接给面板发指令“跑任务 xx / 看状态 / 发链接帮我解析视频并回传或给直链”（long polling 零公网回调需求，不占 80 端口！）。** killer feature，强烈推荐 M2/M3 做**。
+
+## 开源化清单（冲向 GitHub Star 的硬指标）
+- [x] MIT License、`go.mod` 零依赖、`go vet` / 单元测试覆盖核心包
+- [ ] GitHub Actions CI（`go vet` + `go test -race ./...` + 多架构静态编译 `linux/amd64`、`linux/arm64` 附 sha256）
+- [ ] 每次 Release 附实测内存/体积对比表（对比 Qinglong 官方镜像、yt-dlp+ffmpeg、Vaultwarden/Uptime-Kuma 等）
+- [ ] `curl ... | sh` 一键安装脚本（自动检测 Alpine/OpenRC、Debian/systemd、OpenWrt/procd、内存限制，安全生成初始密码）
+- [ ] 英文 README + 演示 GIF + Docker 极小镜像（`FROM scratch` + `nano` 单文件，< 10MB，拉满传播力）
+- [ ] 插件生态：不必上 WASM 运行时（wasmtime 本身 20MB+），采用 **`nano` CLI 契约的外部子进程插件 + JSON manifest**（任何语言写的可执行文件都能成为面板工具，且享受统一沙箱）

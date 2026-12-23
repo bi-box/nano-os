@@ -1,0 +1,23 @@
+# Binaries and build outputs
+/build/
+/dist/
+/nano.exe
+/nano
+
+# Runtime state and secrets (NEVER commit)
+/data/
+*.env
+!.env.example
+*.pem
+*.key
+secrets.local.json
+deploy/local/
+
+# Generated test artifacts
+docs/smoke_result.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
