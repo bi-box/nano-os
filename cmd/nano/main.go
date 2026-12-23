@@ -19,6 +19,7 @@ import (
 	"nano/internal/core"
 	"nano/internal/dl"
 	"nano/internal/runner"
+	"nano/internal/s3"
 	"nano/internal/sched"
 	"nano/internal/store"
 	"nano/internal/sub"
@@ -50,6 +51,8 @@ func main() {
 		cmdSpeed(args)
 	case "probe":
 		cmdProbe(args)
+	case "backup":
+		cmdBackup(args)
 	case "sys":
 		cmdSys(args)
 	case "api":
@@ -87,6 +90,11 @@ func printHelp() {
 原生小工具:
   speed [--sec 4]                      Cloudflare 上下行带宽测速
   probe <https://... | host:port | 域名> HTTP / TLS 证书到期 / TCP / DNS 探测
+
+备份到对象存储 (S3 / Cloudflare R2 / Backblaze B2):
+  backup --endpoint <URL> --bucket <桶> [--key <对象键>] [--data <目录>]
+         凭证走环境变量 NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY / NANO_S3_REGION
+         将 state.json + env.sh + scripts/ 打包 tar.gz 流式上传（内存恒定、不落 /tmp）
 
 内部沙箱入口（由守护进程调用）:
   __run --fsize-mb N --cpu-sec N -- <命令...>
@@ -323,6 +331,43 @@ func cmdProbe(args []string) {
 	if !r.OK {
 		os.Exit(1)
 	}
+}
+
+func cmdBackup(args []string) {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	endpoint := fs.String("endpoint", "", "S3-compatible endpoint URL, e.g. https://<acct>.r2.cloudflarestorage.com")
+	bucket := fs.String("bucket", "", "bucket name")
+	key := fs.String("key", "", "object key (default: nano/backup-<unix>.tar.gz)")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "nano data directory")
+	region := fs.String("region", envOr("NANO_S3_REGION", "auto"), "S3 region (R2: auto)")
+	fs.Parse(args)
+
+	access := os.Getenv("NANO_S3_ACCESS_KEY")
+	secret := os.Getenv("NANO_S3_SECRET_KEY")
+	if *endpoint == "" || *bucket == "" || access == "" || secret == "" {
+		fatal("usage: nano backup --endpoint <URL> --bucket <桶> with NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY set")
+	}
+	absData, err := filepath.Abs(*dataDir)
+	if err != nil {
+		fatal("data dir: %v", err)
+	}
+	// Archive goes to <data>/tmp on real disk (never tmpfs /tmp), removed after upload.
+	_ = os.MkdirAll(filepath.Join(absData, "tmp"), 0o700)
+	archive := filepath.Join(absData, "tmp", "nano-backup.tar.gz")
+	size, err := s3.CreateArchive(absData, archive)
+	if err != nil {
+		fatal("create archive: %v", err)
+	}
+	defer os.Remove(archive)
+	objKey := *key
+	if objKey == "" {
+		objKey = fmt.Sprintf("nano/backup-%d.tar.gz", time.Now().Unix())
+	}
+	cred := s3.Credentials{AccessKey: access, SecretKey: secret, Region: *region}
+	if err := s3.UploadBackup(nil, *endpoint, cred, *bucket, objKey, archive); err != nil {
+		fatal("upload backup: %v", err)
+	}
+	fmt.Printf("备份成功: %s -> %s/%s (%s)\n", core.FormatBytes(uint64(size)), *bucket, objKey, *endpoint)
 }
 
 func cmdSys(args []string) {

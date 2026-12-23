@@ -208,3 +208,20 @@ python scripts/dev/smoke_remote.py
 - **裸 IP 字面量先于 host:port 判定**：`net.ParseIP` 命中则直接返回，避免裸 IPv6（如 `2602:fdb7:0:aa3::2c` 多冒号）被误判为 host:port 再当主机名送去 DNS；`[::1]:1` 等带括号 IPv6:port 仍走 TCP 路径。
 - 新增 `internal/tools/tools_test.go`（此前该包无测试）：`TestProbeIPLiteralIPv4AndIPv6`、`TestProbeDNSBoundedTimeout`、`TestRepeatReaderAndLimitedRepeat`。
 - 静态二进制体积不变：**8,454,270 bytes（8.06 MiB）**；`go vet ./...`、`go test -count=1 ./...`、`GOOS=linux` 交叉编译全过。
+
+## 13. M3 新功能落地：S3/R2/B2 对象存储备份（2026-12-24 07:06 CST，接力第 3 轮）
+
+三个功能实测已到较优区间后，按 ROADMAP M3 第 10 项（标注"极推荐优先做"）落地新功能 `nano backup`：
+
+| 指标 | 实测值 |
+| --- | --- |
+| 新增静态二进制体积 | **+98,304 bytes（96 KiB）**，总计 8,552,574 bytes（8.16 MiB），纯 Go 标准库零依赖 |
+| SigV4 正确性 | **AWS 官方 "Example: GET Object" 测试向量精确匹配**（`f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41`），含 `X-Amz-Date`、`SignedHeaders` |
+| 上传内存 | 两遍读本地 tar.gz：第一遍 64KiB 块算 SHA-256，第二遍 `*os.File` 流式 PUT 带已知 `Content-Length` 与完整 payload hash 签名，峰值 O(64KiB)，与备份大小无关 |
+| 磁盘安全 | 归档落 `<data>/tmp/nano-backup.tar.gz`（overlay 磁盘，非 tmpfs `/tmp`），上传后 `defer os.Remove`；仅打包 `state.json`/`env.sh`/`scripts/`，排除 `logs`/`tmp`/`downloads` |
+| 凭证安全 | 只从 `NANO_S3_ACCESS_KEY`/`NANO_S3_SECRET_KEY`/`NANO_S3_REGION` 环境变量读，绝不入 argv（防 `ps` 泄露） |
+
+- 覆盖 AWS S3 / Cloudflare R2（`region=auto`）/ Backblaze B2 / MinIO（path-style URL，无需通配符 DNS）。
+- 5 个单测全过：`TestSignAWSOfficialGetObjectVector`、`TestRFC3986Encode`、`TestPutObjectStreamsBodyAndSigns`、`TestPutObjectUnsignedPayloadAndError`、`TestCreateArchiveAndUploadBackup`。
+- `go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全过。
+- **后续接力**：把备份接入面板 Cron（配置项 + API + 定时自动执行）、加密后上传（AES-GCM，复用 `crypto/aes`）、以及定时清理远端旧备份保留 N 份。
