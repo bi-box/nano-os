@@ -285,3 +285,18 @@ python scripts/dev/smoke_remote.py
 
 - 正确性：`TestPruneRunsOverflowAndPoolReuse` 验证多任务超限清理、`running` 任务不被删、池化 map 第二次调用无残留状态；原有 `TestPruneAndRestore` 通过。
 - 静态二进制：**8,679,550 bytes**（+4 KiB）；`go vet`（win/linux）、全量 `go test -count=1 ./...` 全过。
+
+## 18. `/api/runs` 接口零浪费限长检索（2026-12-24 07:29 CST，接力第 8 轮）
+
+- **问题**：`handleListRuns` 默认只返回前 60 条运行记录，旧实现却把 `d.Runs` 全量（上限 6000 条）逐一 `cp := *run` 复制并分配 `*Run`，再全量 `sort.Slice` 后截断。用户打开面板运行记录页定时轮询时，单次请求产生 ~1.6 MB 临时堆，吃 GC 预算与 `memory.current`。
+- **优化**：新增 `internal/web/runs_top.go` `topRuns`：固定容量 `limit` 的小顶堆（O(N log limit)，仅对新记录替换堆顶），最后只为 ≤ `limit` 条记录分配结构体副本并做小规模插入排序；排序键 `StartedAt desc, ID desc` 保证同秒并列时输出确定性。在 `store.View` 读锁内完成复制，并发安全。
+- **实测基准**（6000 条 Run，limit=60，`BenchmarkTopRuns6000` vs 旧算法参考 `BenchmarkRefFullCopySort6000`）：
+
+| 指标 | 旧全量复制+排序 | 新小顶堆 topRuns | 变化 |
+| --- | --- | --- | --- |
+| 堆分配字节 | **1,594,803 B/op（1.52 MiB）** | **15,360 B/op（15 KiB）** | **-99.0%** |
+| 分配次数 | **6,018 allocs/op** | **62 allocs/op** | **-99.0%** |
+| 耗时 | **1,111,980 ns/op** | **81,507 ns/op** | **-92.7%（快 13.6 倍）** |
+
+- 正确性：`TestTopRunsMatchesReference` 用 3000 条含大量同 `StartedAt` 并列值的随机数据，对 4 种 `taskFilter` × 4 种 `limit`（1/5/60/500）与全量排序参考实现逐一比对 ID 序列，100% 一致。
+- 静态二进制：**8,683,646 bytes（8.28 MiB）**；`go vet`（win/linux）、全量 `go test -count=1 ./...`、交叉编译全过。

@@ -625,21 +625,8 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	var list []*store.Run
 	s.store.View(func(d *store.Data) {
-		for _, run := range d.Runs {
-			if taskFilter != "" && run.TaskID != taskFilter {
-				continue
-			}
-			cp := *run
-			list = append(list, &cp)
-		}
+		list = topRuns(d.Runs, taskFilter, limit)
 	})
-	sort.Slice(list, func(i, j int) bool { return list[i].StartedAt > list[j].StartedAt })
-	if len(list) > limit {
-		list = list[:limit]
-	}
-	if list == nil {
-		list = []*store.Run{}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": list, "active_jobs": s.sched.ActiveHandlesCount(), "queue_len": s.sched.QueueLen()})
 }
 
