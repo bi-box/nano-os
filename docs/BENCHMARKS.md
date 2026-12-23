@@ -200,3 +200,11 @@ python scripts/dev/smoke_remote.py
 - 新增 `TestYouTubeProfileFallback`（首档 `UNPLAYABLE` 时自动切到次档并断言后续媒体请求头使用次档 UA）与 `TestYouTubeProfilesMatrixGuard`（≥4 个独立版本、UA 与版本号一致）。
 - 静态二进制体积：**8,454,270 bytes（8.06 MiB）**，较上轮 8,446,078 bytes 仅 +8,192 bytes（8 KiB）；`go vet ./...`、`go test -count=1 ./...`、`GOOS=linux` vet 与交叉编译全部通过。
 - 部署新二进制到目标机后重跑 `scripts/dev/e2e_media_test.py`：**7/7 PASS**（B站 360P 合并流 8,746,488 bytes / 4.89 MB/s / 80 组 `moof+mdat`；YouTube 144p 5,506,566 bytes / 3.24 MB/s / 60 组；1080p 抽样 2.67s 拉 12.59 MB；后台子进程峰值 RSS 12,464 kB），结果写入 `docs/media_e2e_result.json`。
+
+## 12. 功能③小工具健壮性加固（2026-12-24 07:03 CST，接力第 3 轮）
+
+`internal/tools/tools.go` `Probe`：
+- **DNS 分支补 8s 超时**：此前 HTTP(10s)、TCP(8s) 均有超时，唯独 `LookupHost` 直接用调用方 ctx，而 CLI `cmdProbe` 传 `context.Background()`，DNS 黑洞时无限挂起；现加 `context.WithTimeout(ctx, 8s)`，取消/超时立即返回。
+- **裸 IP 字面量先于 host:port 判定**：`net.ParseIP` 命中则直接返回，避免裸 IPv6（如 `2602:fdb7:0:aa3::2c` 多冒号）被误判为 host:port 再当主机名送去 DNS；`[::1]:1` 等带括号 IPv6:port 仍走 TCP 路径。
+- 新增 `internal/tools/tools_test.go`（此前该包无测试）：`TestProbeIPLiteralIPv4AndIPv6`、`TestProbeDNSBoundedTimeout`、`TestRepeatReaderAndLimitedRepeat`。
+- 静态二进制体积不变：**8,454,270 bytes（8.06 MiB）**；`go vet ./...`、`go test -count=1 ./...`、`GOOS=linux` 交叉编译全过。

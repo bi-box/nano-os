@@ -206,25 +206,32 @@ func Probe(ctx context.Context, target string) ProbeResult {
 		return res
 	}
 
-	// TCP host:port or bare host DNS lookup.
-	if strings.Contains(target, ":") && !strings.HasPrefix(target, "[") || strings.HasPrefix(target, "[") && strings.Contains(target, "]:") {
-		host, portStr, err := net.SplitHostPort(target)
-		if err == nil {
-			if _, err := strconv.Atoi(portStr); err == nil {
-				cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				defer cancel()
-				d := net.Dialer{}
-				conn, err := d.DialContext(cctx, "tcp", net.JoinHostPort(host, portStr))
-				res.LatencyMS = time.Since(start).Milliseconds()
-				if err != nil {
-					res.Message = "TCP unreachable: " + err.Error()
-					return res
-				}
-				conn.Close()
-				res.OK = true
-				res.Message = fmt.Sprintf("TCP %s open in %d ms", target, res.LatencyMS)
+	// Bare IP literal (IPv4 or IPv6): already resolved, no DNS query needed.
+	// Checking this before host:port avoids misparsing a bare IPv6 address like "2602:db8::1"
+	// as host:port and sending it to LookupHost as a hostname.
+	if ip := net.ParseIP(target); ip != nil {
+		res.OK = true
+		res.LatencyMS = time.Since(start).Milliseconds()
+		res.Message = ip.String() + fmt.Sprintf(" (%d ms)", res.LatencyMS)
+		return res
+	}
+
+	// TCP host:port (covers bracketed IPv6 like [2602:db8::1]:443).
+	if host, portStr, err := net.SplitHostPort(target); err == nil {
+		if _, err := strconv.Atoi(portStr); err == nil {
+			cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			d := net.Dialer{}
+			conn, err := d.DialContext(cctx, "tcp", net.JoinHostPort(host, portStr))
+			res.LatencyMS = time.Since(start).Milliseconds()
+			if err != nil {
+				res.Message = "TCP unreachable: " + err.Error()
 				return res
 			}
+			conn.Close()
+			res.OK = true
+			res.Message = fmt.Sprintf("TCP %s open in %d ms", target, res.LatencyMS)
+			return res
 		}
 	}
 	u := target
@@ -233,7 +240,11 @@ func Probe(ctx context.Context, target string) ProbeResult {
 			u = parsed.Hostname()
 		}
 	}
-	ips, err := net.DefaultResolver.LookupHost(ctx, u)
+	// Bound DNS lookup so a blackholed resolver cannot hang the CLI (which passes
+	// context.Background()) or a web request indefinitely.
+	dctx, dcancel := context.WithTimeout(ctx, 8*time.Second)
+	defer dcancel()
+	ips, err := net.DefaultResolver.LookupHost(dctx, u)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		res.Message = "DNS failed: " + err.Error()
