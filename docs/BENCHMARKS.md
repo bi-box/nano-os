@@ -268,3 +268,20 @@ python scripts/dev/smoke_remote.py
 
 - **等价性证明**：`TestNextEquivalenceWithReference` 以优化前算法原样复制为参考实现，覆盖 6 个时区（UTC、Asia/Shanghai、America/New_York、Europe/Berlin、Australia/Lord_Howe（30 分钟 DST）、Pacific/Auckland）× 11 个表达式（含秒级、跨午夜、闰日 2/29）× 7 个 DST 边界日期 × 连续 25 次 `Next` 步进（共 **11,550 次调用对照**），结果**100% 完全一致**（0 mismatch）。
 - 静态二进制：**8,675,454 bytes（8.27 MiB）**（纯算法优化，体积不变）。
+
+## 17. Store 运行记录清理热路径零分配优化（2026-12-24 07:27 CST，接力第 7 轮）
+
+- **问题**：`Store.Update` 每次状态流转都会调用 `pruneRunsLocked`。旧实现每次无条件分配 `all`（O(全部 Runs) 的切片）+ 每个任务一个 `[]item` 切片 + `byTask` map + `removed` map，即使 99% 的调用根本不需要清理任何记录。
+- **优化**：
+  1. 鸽巢快速短路：总 Runs ≤ `keepPerTask` 时直接返回。
+  2. 单遍计数（复用 `sync.Pool` 中的 `map[string]int`，用完 `clear` 归还），只给真正超过 `keepPerTask` 的任务建 `overTasks` 与切片；仅当 `len(Runs) > globalCap(6000)` 才分配全局 `all`；`removed` 仅在真删记录时分配。
+- **实测基准**（`BenchmarkPruneRunsNoop`：50 个任务 × 20 条 Run = 1000 条，`KeepRunsPerTask=30`，无需清理）：
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | --- | --- | --- |
+| 每次 Update 清理分配的堆字节 | **181,864 B/op** | **0 B/op** | **-100%（稳态零分配）** |
+| 每次分配次数 | **308 allocs/op** | **0 allocs/op** | **-100%** |
+| 耗时 | 82,661 ns/op | 32,651 ns/op | **-60.5%** |
+
+- 正确性：`TestPruneRunsOverflowAndPoolReuse` 验证多任务超限清理、`running` 任务不被删、池化 map 第二次调用无残留状态；原有 `TestPruneAndRestore` 通过。
+- 静态二进制：**8,679,550 bytes**（+4 KiB）；`go vet`（win/linux）、全量 `go test -count=1 ./...` 全过。

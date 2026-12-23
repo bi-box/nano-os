@@ -129,6 +129,7 @@ type Store struct {
 	data    Data
 	envHash    uint64 // content hash of the last-written env.sh; avoids redundant disk writes/dirty pages
 	envWritten bool   // distinguishes "never written" from a legitimate zero hash
+	countsPool sync.Pool // reusable task->count maps for pruneRunsLocked (steady-state zero allocs)
 }
 
 var safeIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -341,47 +342,91 @@ func (s *Store) saveLocked() error {
 	return nil
 }
 
+// pruneRunsLocked removes run records beyond KeepRunsPerTask per task and the
+// global ceiling. Most Update calls have nothing to prune, so it does a cheap
+// counting pass first and allocates zero slices/maps for items in the common case.
 func (s *Store) pruneRunsLocked() []string {
-	type item struct {
-		id  string
-		st  int64
-		tid string
-	}
-	byTask := map[string][]item{}
-	all := make([]item, 0, len(s.data.Runs))
-	for id, r := range s.data.Runs {
-		byTask[r.TaskID] = append(byTask[r.TaskID], item{id, r.StartedAt, r.TaskID})
-		all = append(all, item{id, r.StartedAt, r.TaskID})
-	}
+	const globalCap = 6000
 	keepPerTask := s.data.Settings.KeepRunsPerTask
-	var toRemove []string
-	removed := map[string]bool{}
-	for _, list := range byTask {
-		if len(list) <= keepPerTask {
-			continue
+	if keepPerTask <= 0 {
+		keepPerTask = 30
+	}
+	// Pigeonhole: if total runs fit within one task's allowance, no task can exceed it.
+	if len(s.data.Runs) <= keepPerTask && len(s.data.Runs) <= globalCap {
+		return nil
+	}
+
+	counts, ok := s.countsPool.Get().(map[string]int)
+	if !ok || counts == nil {
+		counts = make(map[string]int, 128)
+	}
+	defer func() {
+		clear(counts)
+		s.countsPool.Put(counts)
+	}()
+	var overTasks map[string]bool
+	overGlobal := len(s.data.Runs) > globalCap
+	for _, r := range s.data.Runs {
+		n := counts[r.TaskID] + 1
+		counts[r.TaskID] = n
+		if n > keepPerTask {
+			if overTasks == nil {
+				overTasks = make(map[string]bool, 8)
+			}
+			overTasks[r.TaskID] = true
 		}
+	}
+	if len(overTasks) == 0 && !overGlobal {
+		return nil
+	}
+
+	type item struct {
+		id string
+		st int64
+	}
+	var removed map[string]bool
+	removeRun := func(id string) {
+		r := s.data.Runs[id]
+		if r == nil || r.Status == "running" || r.Status == "queued" {
+			return
+		}
+		delete(s.data.Runs, id)
+		if removed == nil {
+			removed = make(map[string]bool)
+		}
+		removed[id] = true
+	}
+
+	// Only materialize slices for tasks that actually exceed keepPerTask.
+	byTask := map[string][]item{}
+	var all []item
+	if overGlobal {
+		all = make([]item, 0, len(s.data.Runs))
+	}
+	for id, r := range s.data.Runs {
+		if overTasks[r.TaskID] {
+			byTask[r.TaskID] = append(byTask[r.TaskID], item{id, r.StartedAt})
+		}
+		if overGlobal {
+			all = append(all, item{id, r.StartedAt})
+		}
+	}
+	for _, list := range byTask {
 		sort.Slice(list, func(i, j int) bool { return list[i].st > list[j].st })
 		for _, it := range list[keepPerTask:] {
-			if s.data.Runs[it.id].Status == "running" || s.data.Runs[it.id].Status == "queued" {
-				continue
-			}
-			delete(s.data.Runs, it.id)
-			removed[it.id] = true
+			removeRun(it.id)
 		}
 	}
-	// Global ceiling so huge histories never grow state.json unboundedly.
-	const globalCap = 6000
-	if len(s.data.Runs) > globalCap {
+	if overGlobal {
 		sort.Slice(all, func(i, j int) bool { return all[i].st > all[j].st })
 		for _, it := range all[globalCap:] {
-			r := s.data.Runs[it.id]
-			if r == nil || r.Status == "running" || r.Status == "queued" || removed[it.id] {
-				continue
-			}
-			delete(s.data.Runs, it.id)
-			removed[it.id] = true
+			removeRun(it.id)
 		}
 	}
+	if len(removed) == 0 {
+		return nil
+	}
+	toRemove := make([]string, 0, len(removed))
 	for id := range removed {
 		toRemove = append(toRemove, s.LogPath(id))
 	}

@@ -191,3 +191,62 @@ func BenchmarkSaveLocked(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkPruneRunsNoop(b *testing.B) {
+	s, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	// 50 tasks x 20 runs each = 1000 runs, KeepRunsPerTask=30 -> nothing to prune.
+	s.data.Settings.KeepRunsPerTask = 30
+	for t := 0; t < 50; t++ {
+		for r := 0; r < 20; r++ {
+			id := fmt.Sprintf("t%d-r%d", t, r)
+			s.data.Runs[id] = &Run{ID: id, TaskID: fmt.Sprintf("t%d", t), Status: "success", StartedAt: int64(t*100 + r)}
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = s.pruneRunsLocked()
+	}
+}
+
+func TestPruneRunsOverflowAndPoolReuse(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.data.Settings.KeepRunsPerTask = 5
+	// Task A has 12 runs (5 newest kept, oldest 7 removed); one old run is still running -> kept.
+	for i := 0; i < 12; i++ {
+		id := fmt.Sprintf("a%02d", i)
+		status := "success"
+		if i == 1 {
+			status = "running"
+		}
+		s.data.Runs[id] = &Run{ID: id, TaskID: "A", Status: status, StartedAt: int64(i)}
+	}
+	// Task B has only 2 runs -> untouched.
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("b%02d", i)
+		s.data.Runs[id] = &Run{ID: id, TaskID: "B", Status: "success", StartedAt: int64(i)}
+	}
+	removed := s.pruneRunsLocked()
+	if len(removed) != 6 {
+		t.Fatalf("expected 6 removed logs, got %d (%v)", len(removed), removed)
+	}
+	if _, ok := s.data.Runs["a01"]; !ok {
+		t.Fatal("running run must never be pruned")
+	}
+	if _, ok := s.data.Runs["a00"]; ok {
+		t.Fatal("oldest non-running run should be pruned")
+	}
+	if _, ok := s.data.Runs["b01"]; !ok {
+		t.Fatal("task B runs must not be pruned")
+	}
+	// Second call reuses pooled map: should find nothing left to prune now.
+	if again := s.pruneRunsLocked(); len(again) != 0 {
+		t.Fatalf("pooled map returned stale state, second call removed %v", again)
+	}
+}
