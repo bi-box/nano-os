@@ -207,6 +207,15 @@ func parseVal(s string, names map[string]int) (int, error) {
 	return strconv.Atoi(s)
 }
 
+// dayHasOffsetChange reports whether UTC offset changes during this civil day.
+func (c *Spec) dayHasOffsetChange(y int, m time.Month, d int) bool {
+	mid := time.Date(y, m, d, 0, 0, 0, 0, c.loc)
+	_, o0 := mid.Zone()
+	_, o12 := mid.Add(12 * time.Hour).Zone()
+	_, oNext := mid.AddDate(0, 0, 1).Zone()
+	return o0 != o12 || o0 != oNext
+}
+
 func (c *Spec) matchDay(y int, m time.Month, d int) bool {
 	if !c.mon[int(m)] {
 		return false
@@ -248,6 +257,16 @@ func (c *Spec) Next(after time.Time) time.Time {
 	cy, cm, cd := sy, sm, sd
 	for day := 0; day < 366*4; day++ {
 		if c.matchDay(cy, cm, cd) {
+			// On days without a timezone-offset change (364/365 days of the year),
+			// wall-clock order equals absolute time order, so pure integer second-of-day
+			// comparisons can skip candidates before `start` without calling time.Date
+			// thousands of times. On DST transition days we fall back to the exact loop.
+			fastDay := false
+			startSOD := 0
+			if day == 0 {
+				startSOD = start.Hour()*3600 + start.Minute()*60 + start.Second()
+				fastDay = !c.dayHasOffsetChange(cy, cm, cd)
+			}
 			for h := 0; h < 24; h++ {
 				if !c.hour[h] {
 					continue
@@ -256,8 +275,14 @@ func (c *Spec) Next(after time.Time) time.Time {
 					if !c.min[mi] {
 						continue
 					}
+					if fastDay && h*3600+mi*60+59 < startSOD {
+						continue // whole minute lies before start; skip all seconds
+					}
 					for se := 0; se < 60; se++ {
 						if !c.sec[se] {
+							continue
+						}
+						if fastDay && h*3600+mi*60+se < startSOD {
 							continue
 						}
 						cand := time.Date(cy, cm, cd, h, mi, se, 0, c.loc)

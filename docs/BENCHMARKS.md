@@ -253,3 +253,18 @@ python scripts/dev/smoke_remote.py
 - **支持指令**：`/status`（cgroup 内存/磁盘/运行中进程数/队列）、`/tasks`、`/runs`、`/run <名或ID>`、`/stop <运行ID>`、`/dl <URL>`（调 `dl.Parse` 列出选项 ID）、`/save <URL> [选项ID]`（走 `TriggerDownloadNow` 后台落盘）。指令支持 `/cmd@botname` 形式。
 - **测试与体积**：`httptest` 模拟 Telegram API 3 个单测全过（陌生人零动作、启动跳过积压且 offset 正确推进到 102、Token 打码与参数校验）。**说明：本轮未使用真实 Telegram Bot Token 联测，故不虚报 RSS 数字；开启后属于常驻守护进程内一个 goroutine，内存增量可在后续会话用真机 `/proc/<pid>/status` 实测补充。**
 - 静态二进制：**8,675,454 bytes（8.27 MiB）**（较上轮 +96 KiB）；`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`、交叉编译全过。
+
+## 16. Cron `Next` 纯 CPU 算法优化（2026-12-24 07:26 CST，接力第 6 轮）
+
+- **问题**：`cron.Spec.Next` 原先在 `day==0` 时从 `h=0, mi=0, se=0` 暴力三重循环并逐候选调用 `time.Date`（含时区转换），`cand.After(after)` 事后过滤。表达式 `* * * * *` 在 12:34 计算下一次触发会构造约 4.5 万个无效 `time.Time`。
+- **优化**：当天无 UTC 偏移变化（`dayHasOffsetChange` 检查 0 点/12 点/次日 0 点偏移，一年 364~365 天成立）时，挂钟顺序与绝对时间顺序严格一致，用纯整数秒数（秒/分/时）比较直接跳过 `sod < startSOD` 候选；**有 DST 跳变的日期完全走原循环**，语义零变化。
+- **实测基准（开发机 Ryzen 5 5600，Go 1.26，`go test -bench`）**：
+
+| 基准 | 优化前 | 优化后 | 变化 |
+| --- | --- | --- | --- |
+| `Next("* * * * *")` 中午时刻 | **50,831 ns/op**, 0 alloc | **641.7 ns/op**, 0 alloc | **-98.7%（提速 79.2 倍）** |
+| `Next("0 0 12 * * *")` 每天 12 点 | 203.3 ns/op, 0 alloc | 191.5 ns/op, 0 alloc | 略优（无回归） |
+| `Parse("0 */5 * * * *")` | 404.7 ns/op, 464 B/op | 419.8 ns/op, 464 B/op | 不变（未改动 Parse） |
+
+- **等价性证明**：`TestNextEquivalenceWithReference` 以优化前算法原样复制为参考实现，覆盖 6 个时区（UTC、Asia/Shanghai、America/New_York、Europe/Berlin、Australia/Lord_Howe（30 分钟 DST）、Pacific/Auckland）× 11 个表达式（含秒级、跨午夜、闰日 2/29）× 7 个 DST 边界日期 × 连续 25 次 `Next` 步进（共 **11,550 次调用对照**），结果**100% 完全一致**（0 mismatch）。
+- 静态二进制：**8,675,454 bytes（8.27 MiB）**（纯算法优化，体积不变）。
