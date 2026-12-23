@@ -23,11 +23,35 @@ type ytClientProfile struct {
 	DeviceName string
 }
 
-// Ordered candidates. Verified 2026-12-23 on Dallas target: ANDROID_VR 1.60.19 returns plain URLs (no signatureCipher).
+// Ordered fallback matrix verified end-to-end on the Dallas target (2026-12-24):
+// ANDROID_VR 1.60.19–1.63.10 (SDK 30/32) all return plain URLs (no signatureCipher) from the
+// player API and their media URLs answer Range 206 at ~13–16 MB/s. Versions >= 1.64 return
+// plain URLs too but media fetches answer 403, and ANDROID/IOS clients fail with
+// FAILED_PRECONDITION, so both groups are deliberately excluded.
 var ytProfiles = []ytClientProfile{
 	{
 		Name: "ANDROID_VR", Version: "1.60.19", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 11) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID_VR", Version: "1.61.22", SDK: 30,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.61.22 (Linux; U; Android 11) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID_VR", Version: "1.62.20", SDK: 30,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.62.20 (Linux; U; Android 11) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID_VR", Version: "1.63.10", SDK: 30,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.63.10 (Linux; U; Android 11) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID_VR", Version: "1.63.10", SDK: 32,
+		UA:        "com.google.android.apps.youtube.vr.oculus/1.63.10 (Linux; U; Android 12L) gzip",
 		IsAndroid: true,
 	},
 	{

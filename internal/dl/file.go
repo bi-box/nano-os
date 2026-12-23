@@ -115,6 +115,55 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 		}
 
 		flags := os.O_CREATE | os.O_WRONLY
+		if sp.IsMux {
+			// Live-merged streams have no single upstream body and cannot be Range-resumed:
+			// always write from scratch and rely on the outer attempt loop to restart the mux.
+			f, err := os.OpenFile(part, flags|os.O_TRUNC, 0o644)
+			if err != nil {
+				sp.Close()
+				return "", err
+			}
+			mw := &muxSaveWriter{
+				w: f, dir: destDir, minFree: uint64(minFreeMB) << 20,
+				freeFn: core.DiskFree, nowFn: time.Now, logf: logf, start: start,
+			}
+			_, merr := sp.Stream(ctx, mw)
+			sp.Close()
+			if merr == nil {
+				if err := f.Sync(); err != nil {
+					f.Close()
+					return "", err
+				}
+				if err := f.Close(); err != nil {
+					return "", err
+				}
+				if err := os.Rename(part, dest); err != nil {
+					return "", fmt.Errorf("rename .part to final: %w", err)
+				}
+				secs := time.Since(start).Seconds()
+				if secs < 0.01 {
+					secs = 0.01
+				}
+				logf("完成: %s (%s, 平均 %.2f MB/s, 用时 %.1fs)\n", dest, humanSize(mw.written), float64(mw.written)/secs/(1<<20), secs)
+				return dest, nil
+			}
+			f.Close()
+			lastErr = merr
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+			}
+			if errors.Is(merr, errDiskWatermark) {
+				return "", merr
+			}
+			if attempt == maxAttempts {
+				break
+			}
+			logf("合并流下载中断（第 %d/%d 次）: %v；%ds 后从头重试\n", attempt, maxAttempts, merr, attempt)
+			if !sleepCtx(ctx, time.Duration(attempt)*time.Second) {
+				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+			}
+			continue
+		}
 		if sp.StatusCode == 206 && resumeFrom > 0 {
 			flags |= os.O_APPEND
 			logf("断点续传：从 %.2f MiB 继续（上游返回 206）\n", float64(resumeFrom)/(1<<20))
@@ -230,6 +279,54 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 	}
 
 	return "", fmt.Errorf("download stream interrupted after %d attempts (partial kept at %s for resume): %w", maxAttempts, part, lastErr)
+}
+
+var errDiskWatermark = errors.New("disk free dropped below safety watermark")
+
+// muxSaveWriter adapts the streaming muxer to a disk file: it periodically checks the
+// free-disk watermark and logs progress without buffering the whole stream in memory.
+type muxSaveWriter struct {
+	w         io.Writer
+	dir       string
+	minFree   uint64
+	freeFn    func(string) (uint64, error)
+	nowFn     func() time.Time
+	logf      func(string, ...any)
+	start     time.Time
+	written   int64
+	lastCheck time.Time
+	lastLog   time.Time
+	lastLogB  int64
+}
+
+func (m *muxSaveWriter) Write(p []byte) (int, error) {
+	n, err := m.w.Write(p)
+	m.written += int64(n)
+	if err != nil {
+		return n, err
+	}
+	now := m.nowFn()
+	if m.lastCheck.IsZero() {
+		m.lastCheck = now
+		m.lastLog = now
+	}
+	if now.Sub(m.lastCheck) >= 2*time.Second {
+		m.lastCheck = now
+		if free, ferr := m.freeFn(m.dir); ferr == nil && free < m.minFree {
+			return n, fmt.Errorf("%w: free %s < %d MiB; aborting to protect system (partial kept at %s)", errDiskWatermark, core.FormatBytes(free), m.minFree>>20, m.dir)
+		}
+	}
+	if now.Sub(m.lastLog) >= 2*time.Second {
+		dt := now.Sub(m.lastLog).Seconds()
+		if dt <= 0 {
+			dt = 0.001
+		}
+		speed := float64(m.written-m.lastLogB) / dt / (1 << 20)
+		m.lastLog = now
+		m.lastLogB = m.written
+		m.logf("已写入 %.2f MiB | 当前速度 %.2f MB/s | 用时 %.0fs\n", float64(m.written)/(1<<20), speed, now.Sub(m.start).Seconds())
+	}
+	return n, nil
 }
 
 // sleepCtx waits for d or until ctx is canceled. Returns false if canceled.

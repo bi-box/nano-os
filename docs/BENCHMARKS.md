@@ -169,3 +169,34 @@ python scripts/dev/smoke_remote.py
 功能②（视频流引擎）`internal/mp4/range_reader.go`：`nextChunk` 原先遇到单次瞬时网络错误或上游 429/5xx 即终止整条实时合并流（实时流无 `SaveToFile` 的自动 Range 续传）。现增加有界退避重试（最多 4 次，80/160/320ms，尊重 `ctx.Done()`），对 403/416/非法 Content-Range 等确定性错误仍立即失败不重试。
 - 补 `TestRangeReaderRetriesTransient5xx`（第 2 次请求注入 503，验证自动重试并完整取回数据），`go test -count=1 ./...` 全过。
 - 静态二进制体积不变：**8,446,078 bytes（8.06 MiB）**，重试仅常驻栈、无额外堆缓冲。
+
+## 11. 合并流落盘崩溃修复 + YouTube 多客户端回退矩阵（2026-12-24 06:10 CST，接力第 2 轮）
+
+### 11.1 关键缺陷修复：后台下载默认 `mux` 选项空指针 panic
+- **现象（本地单测复现）**：`dl.SaveToFile` 对 `mux` 选项（B站/YouTube 面板下载任务不指定选项时的默认选择）调用 `OpenStream` 得到 `IsMux=true`、`body=nil` 的 `StreamPlan`，随后直接 `sp.body.Read(buf)` → `panic: nil pointer dereference`（`internal/dl/file.go:147`）。此前 e2e 只覆盖了 `prog`/`http` 落盘，未覆盖 `mux`。
+- **修复**：`SaveToFile` 对 `sp.IsMux` 走独立分支：以 `O_TRUNC` 打开 `.part`，通过 `muxSaveWriter` 把 `mp4.Mux` 实时合并流直接写入磁盘；每 2s 检查磁盘水位（低于 `min_free_mb` 立即中止并保留 `.part`）并输出进度日志；合并流不可 Range 续传，失败后由外层 5 次重试循环从头重来；成功后 `Sync` + 原子 `Rename`。
+- **测试**：新增 `TestSaveToFileMuxWritesMergedMP4`（mock YouTube 播放接口 + Range 媒体，断言输出 `ftyp+moov` 且 7 组 `moof`、`.part` 已清理）、`TestMuxSaveWriterWatermarkAbort`（水位越界立即返回 `errDiskWatermark`）。修复前该测试稳定 panic，修复后全绿。
+
+### 11.2 真机验证（Dallas 目标机，`/opt/nano/nano dl` 实跑）
+| 项目 | 结果 | 实测数据 |
+| --- | --- | --- |
+| YouTube 144p `mux:160` 落盘 | ✅ | 5,506,566 bytes，平均 **2.02 MB/s**，用时 2.6s；`od` 校验 `ftyp+moov` 头完整，40 组 `moof` |
+| YouTube 720p `mux:136` 落盘（边下边合并） | ✅ | 29,904,304 bytes，exit=0，**子进程峰值 `VmHWM` 13.2 MB**（13,216 kB），与文件大小无关 |
+| 清理与内存安全 | ✅ | `/opt/nano/data/downloads` 与 `data/tmp` 清空；`memory.events` 中 `oom`/`oom_kill` 增量为 **0**；面板 `VmRSS` 10.7 MB 稳定 |
+
+### 11.3 YouTube 抗风控客户端回退矩阵（目标机实测探针 `scripts/dev/yt_probe.sh`）
+对目标机逐个探测 Innertube 客户端（播放接口状态 + 明文 `url` 数量 + 首个媒体 URL 的 `Range: bytes=0-1048575` 响应）：
+
+| 客户端 / 版本 | 播放接口 | 明文 URL | 媒体 Range 实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| `ANDROID_VR` 1.60.19 / 1.61.22 / 1.62.20 / 1.63.10（SDK 30 或 32） | `OK` | 31 个 | **206**，12.8–15.8 MB/s | ✅ 全部可用，纳入矩阵 |
+| `ANDROID_VR` 1.64.10 / 1.65.10（SDK 30 或 32） | `OK` | 31 个 | **403** | ❌ 媒体被拒，不纳入 |
+| `ANDROID` 19.09.37 / 19.44.38 | HTTP 400 `FAILED_PRECONDITION` | 0 | — | ❌ 需设备证明 |
+| `IOS` 19.45.4 | HTTP 400 `FAILED_PRECONDITION` | 0 | — | ❌ 同上 |
+| `TVHTML5_SIMPLY_EMBEDDED_PLAYER` 2.0 | HTTP 403 `PERMISSION_DENIED` | 0 | — | ❌ 需嵌入上下文 |
+| `MWEB` / `WEB` / `TVHTML5` | `UNPLAYABLE`（页面需刷新） | 有但不完整 | — | ❌ 当前不可用 |
+
+- `ytProfiles` 从「同一版本 1.60.19 的 SDK 30/32 两个重复档」升级为 **6 档 / 4 个独立版本**（1.60.19、1.61.22、1.62.20、1.63.10，SDK 30/32），单版本被 Google 封禁时自动回退到下一档；失败时错误信息会列出各档原因。
+- 新增 `TestYouTubeProfileFallback`（首档 `UNPLAYABLE` 时自动切到次档并断言后续媒体请求头使用次档 UA）与 `TestYouTubeProfilesMatrixGuard`（≥4 个独立版本、UA 与版本号一致）。
+- 静态二进制体积：**8,454,270 bytes（8.06 MiB）**，较上轮 8,446,078 bytes 仅 +8,192 bytes（8 KiB）；`go vet ./...`、`go test -count=1 ./...`、`GOOS=linux` vet 与交叉编译全部通过。
+- 部署新二进制到目标机后重跑 `scripts/dev/e2e_media_test.py`：**7/7 PASS**（B站 360P 合并流 8,746,488 bytes / 4.89 MB/s / 80 组 `moof+mdat`；YouTube 144p 5,506,566 bytes / 3.24 MB/s / 60 组；1080p 抽样 2.67s 拉 12.59 MB；后台子进程峰值 RSS 12,464 kB），结果写入 `docs/media_e2e_result.json`。

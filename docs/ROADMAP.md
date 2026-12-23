@@ -26,9 +26,9 @@
 
 ### 📋 M2 — 稳定性、分发与下载体验进阶（下一个会话优先）
 - YouTube 抗风控与签名兜底：
-  - 多客户端自动回退矩阵（`ANDROID_VR`、`IOS`、`ANDROID`、`TVHTML5_SIMPLY_EMBEDDED_PLAYER`），定期 CI/远程探针验证可用性。
+  - [x] 多客户端自动回退矩阵（2026-12-24 实测：`ANDROID_VR` 1.60.19/1.61.22/1.62.20/1.63.10 共 6 档可用，1.64+ 媒体 403、ANDROID/IOS `FAILED_PRECONDITION`；探针 `scripts/dev/yt_probe.sh`，见 BENCHMARKS §11.3）。
   - `n` 参数限速检测（监控前 5s 吞吐量，若低于阈值告警）+ 纯 Go 微型 `n` 变换器（从 `base.js` 定位 `n` 函数，用小 DSL 解释器执行字符串置换而非内嵌完整 JS 引擎；避免 goja 的 10MB+ 堆）。
-  - 支持用户填 PO Token / visitorData 解锁更高清晰度与受限视频。
+  - [ ] 支持用户填 PO Token / visitorData 解锁更高清晰度与受限视频（已有 Cookie/PO Token 字段透传，待补 visitorData 与测试）。
 - Web 流播放器内嵌预览（浏览器直接播合并流）、HLS/m3u8 直播流录制与切片任务。
 - 下载增强：分块并发 Range 下载器（通用 HTTP，可指定线程数，32KB 粒度调度）、断点续传校验、WebDAV/SFTP/本地目录挂载上传（下载完自动推走再删本地文件——**解决 1GB 硬盘看 4K 的终极方案：边下边传 rclone 式搬运，缓冲区 2MB 封顶**）。
 - 存储优化：`state.json` 增量 WAL 或 SQLite 取舍重评（仅当任务数 > 2000 时）。

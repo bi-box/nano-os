@@ -1,0 +1,90 @@
+package dl
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// TestYouTubeProfileFallback verifies that when the first client profile is rejected
+// (UNPLAYABLE), Parse falls through to the next profile in the matrix and uses that
+// profile's version + User-Agent for the resulting media plan headers.
+func TestYouTubeProfileFallback(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/youtubei/v1/player" {
+			http.NotFound(w, r)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		var req struct {
+			Context struct {
+				Client struct {
+					ClientVersion string `json:"clientVersion"`
+				} `json:"client"`
+			} `json:"context"`
+		}
+		_ = json.Unmarshal(b, &req)
+		mu.Lock()
+		seen = append(seen, req.Context.Client.ClientVersion)
+		mu.Unlock()
+		if req.Context.Client.ClientVersion == ytProfiles[0].Version {
+			w.Write([]byte(`{"playabilityStatus":{"status":"UNPLAYABLE","reason":"first blocked"},"streamingData":{}}`))
+			return
+		}
+		w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"dQw4w9WgXcQ","title":"Fallback OK","author":"Creator","lengthSeconds":"10"},"streamingData":{"formats":[],"adaptiveFormats":[` +
+			`{"itag":137,"url":"` + srv.URL + `/v137","mimeType":"video/mp4; codecs=\"avc1.640028\"","qualityLabel":"1080p","height":1080,"fps":30,"bitrate":800000,"contentLength":"1024"},` +
+			`{"itag":140,"url":"` + srv.URL + `/a140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":129000,"contentLength":"512"}]}}}`))
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := s.Parse(ctx, "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+	if err != nil {
+		t.Fatalf("fallback parse failed: %v", err)
+	}
+	if info.Title != "Fallback OK" {
+		t.Fatalf("unexpected title %q", info.Title)
+	}
+	mu.Lock()
+	gotSeen := append([]string(nil), seen...)
+	mu.Unlock()
+	if len(gotSeen) != 2 || gotSeen[0] != ytProfiles[0].Version || gotSeen[1] != ytProfiles[1].Version {
+		t.Fatalf("expected fallback across first two profiles, saw versions %v", gotSeen)
+	}
+	plan, ok := info.plans["mux:137"]
+	if !ok {
+		t.Fatalf("expected mux:137 option, got %+v", info.Options)
+	}
+	if ua := plan.headers.Get("User-Agent"); ua != ytProfiles[1].UA {
+		t.Fatalf("media headers UA = %q, want second profile UA %q", ua, ytProfiles[1].UA)
+	}
+}
+
+// TestYouTubeProfilesMatrixGuard locks in the verified profile matrix shape: at least
+// four distinct client versions so a single Google-side block cannot break parsing.
+func TestYouTubeProfilesMatrixGuard(t *testing.T) {
+	versions := map[string]bool{}
+	for _, p := range ytProfiles {
+		if p.Name == "" || p.Version == "" || p.UA == "" || p.SDK == 0 {
+			t.Fatalf("incomplete profile: %+v", p)
+		}
+		if !strings.Contains(p.UA, p.Version) {
+			t.Fatalf("UA %q does not match profile version %q", p.UA, p.Version)
+		}
+		versions[p.Version] = true
+	}
+	if len(versions) < 4 {
+		t.Fatalf("expected >=4 distinct ANDROID_VR versions in fallback matrix, got %d", len(versions))
+	}
+}
