@@ -164,7 +164,10 @@ func (s *Service) client(useBiliJar bool) (*http.Client, error) {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		ForceAttemptHTTP2:     true,
+		// Many video CDNs apply anti-bot rules to Go's HTTP/2 fingerprint while allowing HTTP/1.1.
+		// Force HTTP/1.1 for all media/API requests (plain http.Transport with TLSNextProto disabled).
+		ForceAttemptHTTP2: false,
+		TLSNextProto:      map[string]func(authority string, c *tls.Conn) http.RoundTripper{},
 	}
 	if cfg.ProxyURL != "" {
 		u, err := url.Parse(cfg.ProxyURL)
@@ -379,7 +382,7 @@ func (s *Service) parseGenericHTTP(ctx context.Context, rawURL string) (*MediaIn
 		plans: map[string]optionPlan{
 			"http": {
 				directURLs:  []string{rawURL},
-				headers:     http.Header{"User-Agent": {browserUA}, "Accept-Encoding": {"identity"}},
+				headers:     http.Header{"User-Agent": {browserUA}, "Accept": {"*/*"}, "Accept-Encoding": {"identity"}},
 				filename:    filename,
 				ext:         ext,
 				contentType: ctype,
@@ -459,6 +462,26 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 		client, err := s.client(info.Site == "bilibili")
 		if err != nil {
 			return nil, err
+		}
+		// Bilibili DASH single streams (.m4s) are served by CDN mirrors that reject plain GET and
+		// open-ended ranges; use the closed-range reader and present a normal 200 stream downstream.
+		if info.Site == "bilibili" && (planContentKind(info, optID) == "aonly" || planContentKind(info, optID) == "vonly") {
+			var lastErr error
+			for _, u := range urls {
+				rr, total, err := mp4.OpenRangeReader(ctx, client, u, plan.headers, 0)
+				if err != nil {
+					lastErr = err
+					continue
+				}
+				return &StreamPlan{
+					Filename:      plan.filename,
+					ContentType:   plan.contentType,
+					StatusCode:    http.StatusOK,
+					ContentLength: total,
+					body:          rr,
+				}, nil
+			}
+			return nil, fmt.Errorf("all source URLs failed: %w", lastErr)
 		}
 		var lastErr error
 		for _, u := range urls {

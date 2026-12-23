@@ -159,11 +159,14 @@ func cmdServe(args []string) {
 	case s := <-sigCh:
 		fmt.Fprintf(os.Stderr, "[nano] received %s, shutting down gracefully...\n", s)
 		cancelGuards()
+		// Stop job supervision and memguard interference FIRST so running jobs are reported as
+		// "stopped" promptly, while HTTP connections drain concurrently in the background.
+		runner.SetGuardSuspended(true)
 		tm.ShutdownChild()
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		_ = srv.Shutdown(ctx)
-		cancel()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		go func() { _ = srv.Shutdown(ctx) }()
 		sc.Shutdown()
+		cancel()
 	}
 }
 

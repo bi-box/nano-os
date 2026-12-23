@@ -1,0 +1,268 @@
+package mp4
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+// RangeReader presents a sequential io.Reader over an HTTP resource while issuing bounded
+// CLOSED byte-range requests (bytes=start-end) under the hood.
+//
+// Why this exists:
+//   - Some CDNs (e.g. Bilibili overseas Akamai/EdgeOne DASH mirrors) reject plain GET and
+//     open-ended ranges (bytes=0-) with 403/anti-bot pages, but serve closed ranges normally.
+//   - Streaming closed ranges sequentially gives identical sequential semantics to a single
+//     stream, keeps memory constant (only the active response body is open), and lets us learn
+//     the total size from the first Content-Range header.
+//   - If the server ignores Range (200) or rejects it (403/405/416/501), it transparently falls
+//     back to a plain GET stream.
+type RangeReader struct {
+	ctx       context.Context
+	client    *http.Client
+	url       string
+	header    http.Header
+	chunkSize int64
+
+	pos       int64
+	total     int64 // -1 if unknown
+	cur       io.ReadCloser
+	curRemain int64 // bytes remaining in current chunk, -1 when single/whole-body stream
+	single    bool
+	done      bool
+}
+
+const defaultRangeChunk = 4 << 20 // 4 MiB closed-range windows
+
+func OpenRangeReader(ctx context.Context, client *http.Client, rawURL string, header http.Header, chunkSize int64) (*RangeReader, int64, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if chunkSize <= 0 {
+		chunkSize = defaultRangeChunk
+	}
+	r := &RangeReader{
+		ctx:       ctx,
+		client:    client,
+		url:       rawURL,
+		chunkSize: chunkSize,
+		total:     -1,
+	}
+	if header != nil {
+		r.header = header.Clone()
+	} else {
+		r.header = http.Header{}
+	}
+	if r.header.Get("Accept") == "" {
+		r.header.Set("Accept", "*/*")
+	}
+
+	resp, err := r.doRange(0, chunkSize-1)
+	if err != nil {
+		return nil, -1, err
+	}
+	if resp.StatusCode == http.StatusPartialContent {
+		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if ok && start == 0 {
+			r.total = total
+			r.cur = resp.Body
+			r.curRemain = end - start + 1
+			return r, r.total, nil
+		}
+		resp.Body.Close()
+		// Unparseable 206: fall back to plain GET below.
+	} else if resp.StatusCode == http.StatusOK {
+		r.cur = resp.Body
+		r.single = true
+		r.curRemain = -1
+		if resp.ContentLength >= 0 {
+			r.total = resp.ContentLength
+		}
+		return r, r.total, nil
+	} else {
+		status := resp.StatusCode
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+		resp.Body.Close()
+		if status != http.StatusForbidden && status != http.StatusMethodNotAllowed &&
+			status != http.StatusRequestedRangeNotSatisfiable && status != http.StatusNotImplemented {
+			return nil, -1, fmt.Errorf("mp4: upstream %s returned HTTP %d (body=%q)", rawURL, status, strings.TrimSpace(string(snippet)))
+		}
+		// Fall through to plain GET fallback.
+	}
+
+	// Fallback: plain GET (for servers that reject Range entirely).
+	resp2, err := r.doPlain()
+	if err != nil {
+		return nil, -1, err
+	}
+	if resp2.StatusCode != http.StatusOK && resp2.StatusCode != http.StatusPartialContent {
+		snippet, _ := io.ReadAll(io.LimitReader(resp2.Body, 200))
+		resp2.Body.Close()
+		return nil, -1, fmt.Errorf("mp4: upstream %s returned HTTP %d (body=%q)", rawURL, resp2.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	r.cur = resp2.Body
+	r.single = true
+	r.curRemain = -1
+	if resp2.ContentLength >= 0 {
+		r.total = resp2.ContentLength
+	}
+	return r, r.total, nil
+}
+
+func (r *RangeReader) doRange(start, end int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = r.header.Clone()
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	return r.client.Do(req)
+}
+
+func (r *RangeReader) doPlain() (*http.Response, error) {
+	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header = r.header.Clone()
+	req.Header.Del("Range")
+	return r.client.Do(req)
+}
+
+func (r *RangeReader) nextChunk() error {
+	if r.total >= 0 && r.pos >= r.total {
+		r.done = true
+		return io.EOF
+	}
+	end := r.pos + r.chunkSize - 1
+	if r.total > 0 && end >= r.total {
+		end = r.total - 1
+	}
+	resp, err := r.doRange(r.pos, end)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		resp.Body.Close()
+		r.done = true
+		return io.EOF
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+		resp.Body.Close()
+		return fmt.Errorf("mp4: range %d-%d returned HTTP %d (body=%q)", r.pos, end, resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	start, e, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+	if !ok || start != r.pos || e < start {
+		resp.Body.Close()
+		return fmt.Errorf("mp4: unexpected Content-Range %q for requested offset %d", resp.Header.Get("Content-Range"), r.pos)
+	}
+	if total > 0 {
+		r.total = total
+	}
+	r.cur = resp.Body
+	r.curRemain = e - start + 1
+	return nil
+}
+
+func (r *RangeReader) Read(p []byte) (int, error) {
+	for {
+		if r.done {
+			return 0, io.EOF
+		}
+		if r.cur == nil {
+			return 0, io.EOF
+		}
+		if r.curRemain == 0 {
+			_ = r.cur.Close()
+			r.cur = nil
+			if err := r.nextChunk(); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if r.curRemain > 0 && int64(len(p)) > r.curRemain {
+			p = p[:r.curRemain]
+		}
+		n, err := r.cur.Read(p)
+		r.pos += int64(n)
+		if r.curRemain > 0 {
+			r.curRemain -= int64(n)
+		}
+		if n > 0 {
+			if err == io.EOF {
+				if r.curRemain == 0 {
+					// Exact chunk boundary; next Read call opens the next chunk.
+					return n, nil
+				}
+				if r.single {
+					r.done = true
+					return n, nil
+				}
+				return n, io.ErrUnexpectedEOF
+			}
+			return n, err
+		}
+		if err == io.EOF {
+			if r.single {
+				r.done = true
+				return 0, io.EOF
+			}
+			if r.curRemain == 0 {
+				_ = r.cur.Close()
+				r.cur = nil
+				if err := r.nextChunk(); err != nil {
+					return 0, err
+				}
+				continue
+			}
+			return 0, io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+}
+
+func (r *RangeReader) Close() error {
+	r.done = true
+	if r.cur != nil {
+		err := r.cur.Close()
+		r.cur = nil
+		return err
+	}
+	return nil
+}
+
+// parseContentRange parses "bytes start-end/total" (total may be "*").
+func parseContentRange(h string) (start, end, total int64, ok bool) {
+	h = strings.TrimSpace(h)
+	if !strings.HasPrefix(h, "bytes ") {
+		return 0, 0, 0, false
+	}
+	rest := strings.TrimPrefix(h, "bytes ")
+	slash := strings.IndexByte(rest, '/')
+	if slash < 0 {
+		return 0, 0, 0, false
+	}
+	rangePart, totalPart := rest[:slash], rest[slash+1:]
+	dash := strings.IndexByte(rangePart, '-')
+	if dash < 0 {
+		return 0, 0, 0, false
+	}
+	s, e1 := strconv.ParseInt(rangePart[:dash], 10, 64)
+	e, e2 := strconv.ParseInt(rangePart[dash+1:], 10, 64)
+	if e1 != nil || e2 != nil || e < s {
+		return 0, 0, 0, false
+	}
+	t := int64(-1)
+	if totalPart != "*" {
+		if tv, err := strconv.ParseInt(totalPart, 10, 64); err == nil {
+			t = tv
+		}
+	}
+	return s, e, t, true
+}

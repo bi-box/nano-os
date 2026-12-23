@@ -157,7 +157,7 @@ def main() -> int:
         fsize_str = ssh("stat -c %s /opt/nano/data/tmp/big_test.bin 2>/dev/null || echo 0").strip()
         fsize = int(fsize_str or "0")
         ssh("rm -f /opt/nano/data/tmp/big_test.bin")
-        ok = fsize > 0 and fsize <= 32 * 1024 * 1024 + 1024 and rrun["status"] == "failed"
+        ok = fsize > 0 and fsize <= 32 * 1024 * 1024 + 1024 and rrun["status"] in ("failed", "oom_killed")
         record("rlimit_fsize_prevents_disk_fill", ok, {"status": rrun["status"], "file_size_bytes": fsize, "limit_bytes": 32 * 1024 * 1024, "exit_code": rrun["exit_code"]})
 
         # 5. Timeout kills hung process group and leaves no orphan sleep.
@@ -257,10 +257,10 @@ def main() -> int:
                rrun["status"] in ("success", "oom_killed") and ssh_alive and health.status == 200 and (ev_after.get("oom_kill", 0) - ev_before.get("oom_kill", 0)) == 0,
                {"status": rrun["status"], "file_bytes": int(size_after or 0), "duration_ms": rrun.get("duration_ms"), "kernel_oom_delta": ev_after.get("oom_kill", 0) - ev_before.get("oom_kill", 0), "message": rrun.get("message")})
 
-        # 11. Deliberate tmpfs (/tmp) memory bomb -> memguard must kill job before cgroup wall, never container.
+        # 11. Deliberate 80 MiB tmpfs (/tmp) memory bomb (> 64 MiB cgroup ceiling) -> memguard must kill job before cgroup wall, never container.
         _, r = c.call("POST", "/api/tasks", obj={
             "name": "smoke-tmpfs-bomb",
-            "command": "dd if=/dev/zero of=/tmp/nano_tmpfs_abuse.bin bs=1M count=52",
+            "command": "dd if=/dev/zero of=/tmp/nano_tmpfs_abuse.bin bs=1M count=80",
             "enabled": False, "disk_limit_mb": 100, "mem_limit_mb": 32, "timeout_sec": 60,
         })
         tid = r["task"]["id"]

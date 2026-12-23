@@ -367,7 +367,7 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 	}
 	ref := "https://www.bilibili.com/"
 	if bvid != "" {
-		ref = "https://www.bilibili.com/video/" + bvid + "/"
+		ref = "https://www.bilibili.com/video/" + bvid
 	}
 
 	var view biliViewResp
@@ -379,7 +379,7 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 	}
 	if bvid == "" {
 		bvid = view.Data.Bvid
-		ref = "https://www.bilibili.com/video/" + bvid + "/"
+		ref = "https://www.bilibili.com/video/" + bvid
 	}
 
 	cid := view.Data.Cid
@@ -428,6 +428,7 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 	headers := http.Header{}
 	headers.Set("User-Agent", browserUA)
 	headers.Set("Referer", ref)
+	headers.Set("Accept", "*/*")
 	headers.Set("Accept-Encoding", "identity")
 	if ck := normalizeBiliCookie(s.cfg().BilibiliCookie); ck != "" {
 		headers.Set("Cookie", ck)

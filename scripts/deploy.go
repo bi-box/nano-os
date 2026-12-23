@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -46,7 +47,17 @@ func main() {
 	remoteUpload := *dir + "/.nano.upload"
 	fmt.Println("==> uploading binary via scp to", remoteUpload)
 	run("", "scp", "-o", "BatchMode=yes", out, sshTarget(*sshHost, remoteUpload))
-	run("", "scp", "-o", "BatchMode=yes", "deploy/nano.openrc", sshTarget(*sshHost, "/etc/init.d/nano"))
+	// Normalize CRLF -> LF before upload: a CRLF shebang (#!/sbin/openrc-run\r) breaks rc-service on Alpine!
+	openrcBytes, err := os.ReadFile("deploy/nano.openrc")
+	if err != nil {
+		fatal(err)
+	}
+	openrcLF := strings.ReplaceAll(strings.ReplaceAll(string(openrcBytes), "\r\n", "\n"), "\r", "\n")
+	openrcTmp := filepath.Join("build", "nano.openrc")
+	if err := os.WriteFile(openrcTmp, []byte(openrcLF), 0o644); err != nil {
+		fatal(err)
+	}
+	run("", "scp", "-o", "BatchMode=yes", openrcTmp, sshTarget(*sshHost, "/etc/init.d/nano"))
 
 	// Create /etc/nano.env on first install only (never overwrite existing password/settings).
 	var envBuf strings.Builder
@@ -65,11 +76,25 @@ mv -f "$DIR/.nano.upload" "$DIR/nano"
 rc-update add nano default >/dev/null 2>&1 || true
 # Restart cleanly with bounded timeout so deploy never hangs
 rc-service nano stop >/dev/null 2>&1 || true
-sleep 0.5
+sleep 0.8
 rc-service nano start
 sleep 1.5
 rc-service nano status
-curl -fsS -m 5 http://127.0.0.1:80/api/health && echo "" && echo HEALTH_OK
+# Wait for readiness: PBKDF2 password verification on 1 vCPU may take 1-3s at startup.
+i=0
+while [ $i -lt 30 ]; do
+  if curl -fsS -m 3 http://127.0.0.1:80/api/health; then
+    echo ""
+    echo HEALTH_OK
+    break
+  fi
+  i=$((i+1))
+  sleep 0.6
+done
+if [ $i -ge 30 ]; then
+  echo HEALTH_TIMEOUT
+  exit 1
+fi
 `
 	fmt.Println("==> activating service & running health check...")
 	outStr := sshRun(*sshHost, "sh -s", script)

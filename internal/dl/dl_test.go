@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -283,4 +284,81 @@ func TestDownloadEngineOfflineEndToEnd(t *testing.T) {
 		t.Fatalf("expected watermark refusal, got %v", err)
 	}
 
+}
+
+// TestSaveToFileAutoResumeAfterMidStreamDrop verifies that a mid-stream upstream disconnect
+// (unexpected EOF) is retried automatically with an HTTP Range resume inside one SaveToFile call.
+func TestSaveToFileAutoResumeAfterMidStreamDrop(t *testing.T) {
+	full := bytes.Repeat([]byte("NANO-ENGINE-RESUME!"), 2048) // 36 KiB
+	half := len(full) / 2
+	var mu sync.Mutex
+	drops := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(full)))
+			return
+		}
+		if r.URL.Path != "/clip.bin" {
+			http.NotFound(w, r)
+			return
+		}
+		rng := r.Header.Get("Range")
+		if rng == "" {
+			mu.Lock()
+			drops++
+			mu.Unlock()
+			// Announce the full length, send half, then abruptly kill the connection.
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(full)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(full[:half])
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+			return
+		}
+		start := 0
+		if _, err := fmt.Sscanf(rng, "bytes=%d-", &start); err != nil || start < 0 || start > len(full) {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(full)-1, len(full)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(full)-start))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(full[start:])
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var logs []string
+	gotPath, err := s.SaveToFile(ctx, srv.URL+"/clip.bin", "http", t.TempDir(), "", 1, func(f string, a ...any) {
+		logs = append(logs, fmt.Sprintf(f, a...))
+	})
+	if err != nil {
+		t.Fatalf("SaveToFile should recover from mid-stream drop, got error: %v\nlogs: %s", err, strings.Join(logs, ""))
+	}
+	got, err := os.ReadFile(gotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, full) {
+		t.Fatalf("resumed content mismatch: got %d bytes want %d", len(got), len(full))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if drops != 1 {
+		t.Fatalf("expected exactly 1 dropped initial attempt, got %d", drops)
+	}
+	if !strings.Contains(strings.Join(logs, ""), "断点续传") {
+		t.Fatalf("expected resume log entry, got: %s", strings.Join(logs, ""))
+	}
 }

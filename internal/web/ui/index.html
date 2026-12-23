@@ -252,7 +252,8 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
         <div class="row">
           <div class="col"><label>隧道方式</label>
             <select id="tunMode" onchange="el('tunCustomBox').classList.toggle('hidden', el('tunMode').value!=='custom')">
-              <option value="localhost.run">localhost.run 免费免注册（自带公网 HTTPS 域名）</option>
+              <option value="srv.us">srv.us 免费免注册（推荐，速度较快，自动生成密钥）</option>
+              <option value="localhost.run">localhost.run 免费免注册（备用，高峰期可能被限速）</option>
               <option value="custom">自有 VPS SSH -R 私有隧道（流量不经第三方）</option>
             </select>
           </div>
@@ -267,7 +268,7 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
           <button class="danger" onclick="stopTunnel()">停止隧道</button>
           <button class="sm" onclick="loadTunnelStatus()">刷新状态</button>
         </div>
-        <div class="warn-box">说明：localhost.run 是免费第三方中转服务（浏览器↔对方边缘走 HTTPS，对方↔小鸡走 SSH 加密；建议不要在面板里用弱密码，也不要与其他重要账号共用密码）。追求完全私有请选自有 VPS 模式。</div>
+        <div class="warn-box">说明：srv.us / localhost.run 均为免费第三方中转服务（浏览器↔对方边缘走 HTTPS，对方↔小鸡走 SSH 加密；建议不要在面板里用弱密码，也不要与其他重要账号共用密码；免费隧道地址可能随服务方策略变化，重启隧道会换新地址）。追求完全私有与固定地址请选自有 VPS 模式。</div>
         <div id="tunStatusBox" class="muted" style="margin-top:8px">尚未加载状态</div>
       </div>
 

@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 )
 
 const maxMoofBoxBytes = 8 << 20 // legitimate moof boxes are a few KB
@@ -116,10 +114,9 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 		}
 	}
 
-	timescale, err := trackTimescale(vMoovBox)
-	if err != nil || timescale == 0 {
-		timescale = 1000
-	}
+	// mvhd.duration and mehd.fragment_duration are expressed in mvhd.timescale (typically 1000),
+	// which is independent from each track's media timescale in mdhd (e.g. 16000/90000/44100).
+	mvhdTS := uint32(1000)
 
 	// Collect traks and mvex trex boxes per role.
 	var vTraks, aTraks, others [][]byte
@@ -146,7 +143,7 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 			case "mehd":
 				if !mehdAdded {
 					mehdAdded = true
-					nonTrexMvex = append(nonTrexMvex, cpForNonTrex(c, durationMs > 0, durationMs, timescale))
+					nonTrexMvex = append(nonTrexMvex, cpForNonTrex(c, durationMs > 0, durationMs, mvhdTS))
 				}
 			default:
 				nonTrexMvex = appendUniqueRaw(nonTrexMvex, copyRaw(c))
@@ -169,6 +166,9 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 			vTraks = append(vTraks, p)
 		case "mvhd":
 			mvhdRaw = copyRaw(c)
+			if ts := parseMVHDTimescale(mvhdRaw); ts > 0 {
+				mvhdTS = ts
+			}
 		case "mvex":
 			if err := collectMvex(c, 1); err != nil {
 				return nil, err
@@ -198,7 +198,7 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 		}
 	}
 
-	mvhdOut := buildMVHD(mvhdRaw, timescale, durationMs)
+	mvhdOut := buildMVHD(mvhdRaw, mvhdTS, durationMs)
 	parts := [][]byte{mvhdOut}
 	parts = append(parts, vTraks...)
 	parts = append(parts, aTraks...)
@@ -263,6 +263,21 @@ func buildDefaultFTYP() []byte {
 	copy(payload[8:12], "iso6")
 	copy(payload[12:16], "mp41")
 	return wrapBox("ftyp", payload)
+}
+
+// parseMVHDTimescale extracts the movie timescale from an mvhd box (raw includes 8-byte header).
+func parseMVHDTimescale(raw []byte) uint32 {
+	if len(raw) < 8+20 {
+		return 0
+	}
+	p := raw[8:]
+	if p[0] == 1 {
+		if len(p) < 24 {
+			return 0
+		}
+		return binary.BigEndian.Uint32(p[20:24])
+	}
+	return binary.BigEndian.Uint32(p[12:16])
 }
 
 func buildMVHD(raw []byte, timescale uint32, durationMs int64) []byte {
@@ -667,64 +682,14 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 	defer close(tr.fragCh)
 	defer tr.cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
+	rr, totalBytes, err := OpenRangeReader(ctx, client, src.URL, src.Header, 0)
 	if err != nil {
 		tr.initCh <- initMsg{err: err}
 		return
 	}
-	if src.Header != nil {
-		req.Header = src.Header.Clone()
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		tr.initCh <- initMsg{err: err}
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		io.CopyN(io.Discard, resp.Body, 4096)
-		tr.initCh <- initMsg{err: fmt.Errorf("mp4: upstream %s returned HTTP %d", src.URL[:min(len(src.URL), 80)], resp.StatusCode)}
-		return
-	}
+	defer rr.Close()
 
-	totalBytes := int64(-1)
-	if resp.StatusCode == http.StatusPartialContent {
-		// Parse "bytes 0-12345/67890"
-		cr := strings.TrimSpace(resp.Header.Get("Content-Range"))
-		if cr != "" {
-			var start, end, total int64
-			if n, _ := fmt.Sscanf(cr, "bytes %d-%d/%d", &start, &end, &total); n >= 3 {
-				if start != 0 {
-					tr.initCh <- initMsg{err: fmt.Errorf("mp4: expected initial byte 0, got %d", start)}
-					return
-				}
-				if total > 0 {
-					totalBytes = total
-				}
-			} else {
-				// Handle unknown total like bytes 0-123/*
-				idx := strings.IndexByte(cr, '/')
-				dash := strings.IndexByte(cr, '-')
-				sp := strings.IndexByte(cr, ' ')
-				if sp > 0 && dash > sp && idx > dash {
-					start, _ = strconv.ParseInt(cr[sp+1:dash], 10, 64)
-					if start != 0 {
-						tr.initCh <- initMsg{err: fmt.Errorf("mp4: expected initial byte 0, got %d", start)}
-						return
-					}
-					total, _ = strconv.ParseInt(cr[idx+1:], 10, 64)
-					if total > 0 {
-						totalBytes = total
-					}
-				}
-			}
-		}
-	}
-	if totalBytes <= 0 && resp.ContentLength > 0 {
-		totalBytes = resp.ContentLength
-	}
-
-	ts := &logicalStream{r: bufio.NewReaderSize(resp.Body, 64*1024)}
+	ts := &logicalStream{r: bufio.NewReaderSize(rr, 64*1024)}
 	tr.ls = ts
 
 	// Phase 1: collect ftyp + moov; skip sidx/free before moov.

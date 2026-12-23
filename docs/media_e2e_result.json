@@ -1,0 +1,145 @@
+{
+  "time": "2026-12-24 01:21:14",
+  "results": [
+    {
+      "test": "bilibili_parse",
+      "ok": true,
+      "detail": {
+        "title": "一口气跳完2026年热门舞蹈！",
+        "duration": 197,
+        "options": [
+          "prog | 720P 高清 · 单文件 MP4 (自带声音)",
+          "mux:32:avc1 | 清晰 480P · H.264+AAC MP4 实时合并",
+          "mux:16:avc1 | 流畅 360P · H.264+AAC MP4 实时合并",
+          "aonly:30280 | 纯音频 · AAC 124 kbps (m4a)",
+          "aonly:30232 | 纯音频 · AAC 94 kbps (m4a)",
+          "aonly:30216 | 纯音频 · AAC 65 kbps (m4a)"
+        ]
+      }
+    },
+    {
+      "test": "bilibili_live_mux_full_download",
+      "ok": true,
+      "detail": {
+        "size": 8746488,
+        "top_boxes": 162,
+        "tracks": [
+          1,
+          2
+        ],
+        "mvhd_duration_s": 197.0,
+        "moof_mdat_pairs": 80,
+        "mdat_payload_bytes": 8628766,
+        "status": 200,
+        "bytes": 8746488,
+        "seconds": 3.39,
+        "mbps": 2.46,
+        "headers": {
+          "content-type": "video/mp4",
+          "content-disposition": "attachment; filename=\"_____2026______ [__ 360P].mp4\"; filename*=UTF-8''%E4%B8%80%E5%8F%A3%E6%B0%94%E8%B7%B3%E5%AE%8C2026%E5%B9%B4%E7%83%AD%E9%97%A8%E8%88%9E%E8%B9%88%EF%BC%81%20%5B%E6%B5%81%E7%95%85%20360P%5D.mp4",
+          "transfer-encoding": "chunked",
+          "content-length": null
+        }
+      }
+    },
+    {
+      "test": "bilibili_high_quality_partial_abort_cleanup",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "bytes": 8410625,
+        "seconds": 3.28,
+        "mbps": 2.45,
+        "headers": {
+          "content-type": null,
+          "content-disposition": null,
+          "transfer-encoding": null,
+          "content-length": null
+        },
+        "quality": "mux:32:avc1",
+        "active_jobs_after_abort": 0,
+        "first_64k_has_moov": true
+      }
+    },
+    {
+      "test": "youtube_parse",
+      "ok": true,
+      "detail": {
+        "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+        "duration": 213,
+        "options": [
+          "prog:18 | 360p · 单文件 MP4 (自带声音)",
+          "mux:137 | 1080p · H.264+AAC MP4 实时合并",
+          "vonly:137 | 1080p · 纯视频流 (无声)",
+          "mux:136 | 720p · H.264+AAC MP4 实时合并",
+          "vonly:136 | 720p · 纯视频流 (无声)",
+          "mux:135 | 480p · H.264+AAC MP4 实时合并",
+          "vonly:135 | 480p · 纯视频流 (无声)",
+          "mux:134 | 360p · H.264+AAC MP4 实时合并",
+          "vonly:134 | 360p · 纯视频流 (无声)",
+          "mux:133 | 240p · H.264+AAC MP4 实时合并"
+        ]
+      }
+    },
+    {
+      "test": "youtube_live_mux_full_download_144p",
+      "ok": true,
+      "detail": {
+        "size": 5506566,
+        "top_boxes": 122,
+        "tracks": [
+          1,
+          2
+        ],
+        "mvhd_duration_s": 213.0,
+        "moof_mdat_pairs": 60,
+        "mdat_payload_bytes": 5398635,
+        "status": 200,
+        "bytes": 5506566,
+        "seconds": 3.54,
+        "mbps": 1.48,
+        "headers": {
+          "content-type": "video/mp4",
+          "content-disposition": "attachment; filename=\"Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster) [144p].mp4\"; filename*=UTF-8''Rick%20Astley%20-%20Never%20Gonna%20Give%20You%20Up%20%28Official%20Video%29%20%284K%20Remaster%29%20%5B144p%5D.mp4",
+          "transfer-encoding": "chunked",
+          "content-length": null
+        }
+      }
+    },
+    {
+      "test": "youtube_1080p_partial_throughput_and_abort_cleanup",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "bytes": 12590098,
+        "seconds": 4.37,
+        "mbps": 2.75,
+        "headers": {
+          "content-type": null,
+          "content-disposition": null,
+          "transfer-encoding": null,
+          "content-length": null
+        },
+        "quality": "mux:137",
+        "active_jobs_after_abort": 0
+      }
+    },
+    {
+      "test": "youtube_background_save_child_process_and_range_download",
+      "ok": true,
+      "detail": {
+        "run_status": "success",
+        "file": {
+          "name": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster).m4a",
+          "size": 3449447,
+          "mod_time": 1798046473,
+          "partial": false
+        },
+        "peak_rss_kb": 12740,
+        "duration_ms": 1115,
+        "range_status": 206,
+        "range_len": 1024
+      }
+    }
+  ]
+}

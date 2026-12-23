@@ -76,110 +76,172 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 
 	logf("目标: %s\n格式: %s (%s) 预计大小: %s\n", dest, opt.Label, opt.Kind, humanSize(opt.SizeBytes))
 
-	var resumeFrom int64
-	if opt.Kind != "mux" {
-		if st, err := os.Stat(part); err == nil && st.Size() > 0 {
-			resumeFrom = st.Size()
-		}
-	}
-
-	rangeHdr := ""
-	if resumeFrom > 0 {
-		rangeHdr = fmt.Sprintf("bytes=%d-", resumeFrom)
-	}
-	sp, err := s.OpenStream(ctx, input, opt.ID, rangeHdr)
-	if err != nil {
-		return "", err
-	}
-	defer sp.Close()
-
-	flags := os.O_CREATE | os.O_WRONLY
-	if sp.StatusCode == 206 && resumeFrom > 0 {
-		flags |= os.O_APPEND
-		logf("断点续传：从 %.2f MiB 继续（上游返回 206）\n", float64(resumeFrom)/(1<<20))
-	} else {
-		if resumeFrom > 0 {
-			logf("上游未返回 206，重新从 0 开始写入\n")
-		}
-		flags |= os.O_TRUNC
-		resumeFrom = 0
-	}
-
-	f, err := os.OpenFile(part, flags, 0o644)
-	if err != nil {
-		return "", err
-	}
-
+	const maxAttempts = 5
 	start := time.Now()
-	lastLog := start
-	lastLogBytes := resumeFrom
 	buf := make([]byte, 32*1024)
-	var totalNew int64
-	lastDiskCheck := start
+	var lastErr error
 
-	for {
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			f.Close()
 			return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, err)
 		}
-		nr, rerr := sp.body.Read(buf)
-		if nr > 0 {
-			nw, werr := f.Write(buf[:nr])
-			totalNew += int64(nw)
-			if werr != nil {
-				f.Close()
-				return "", fmt.Errorf("write failed: %w", werr)
+
+		// Determine resume offset from whatever is already on disk (only safe for non-mux streams).
+		var resumeFrom int64
+		if opt.Kind != "mux" {
+			if st, err := os.Stat(part); err == nil && st.Size() > 0 {
+				resumeFrom = st.Size()
 			}
+		}
+		rangeHdr := ""
+		if resumeFrom > 0 {
+			rangeHdr = fmt.Sprintf("bytes=%d-", resumeFrom)
 		}
 
-		now := time.Now()
-		if now.Sub(lastDiskCheck) >= 2*time.Second {
-			lastDiskCheck = now
-			freeB, derr := core.DiskFree(destDir)
-			if derr == nil && freeB < uint64(minFreeMB)<<20 {
-				f.Close()
-				return "", fmt.Errorf("disk free %s dropped below watermark %d MiB; aborting to protect system (partial kept at %s)", core.FormatBytes(freeB), minFreeMB, part)
+		sp, err := s.OpenStream(ctx, input, opt.ID, rangeHdr)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
 			}
-		}
-		if now.Sub(lastLog) >= 2*time.Second {
-			dt := now.Sub(lastLog).Seconds()
-			done := resumeFrom + totalNew
-			speed := float64(done-lastLogBytes) / dt / (1 << 20)
-			lastLog = now
-			lastLogBytes = done
-			pct := ""
-			if sp.ContentLength > 0 {
-				total := resumeFrom + sp.ContentLength
-				pct = fmt.Sprintf(" (%.1f%% of %.2f MiB)", float64(done)/float64(total)*100, float64(total)/(1<<20))
-			}
-			logf("已下载 %.2f MiB%s | 当前速度 %.2f MB/s | 用时 %.0fs\n", float64(done)/(1<<20), pct, speed, time.Since(start).Seconds())
-		}
-
-		if rerr != nil {
-			if errors.Is(rerr, io.EOF) {
+			if attempt == maxAttempts {
 				break
 			}
-			f.Close()
-			return "", fmt.Errorf("download stream interrupted (partial kept at %s for resume): %w", part, rerr)
+			logf("打开上游失败（第 %d/%d 次）: %v；%ds 后重试\n", attempt, maxAttempts, err, attempt)
+			if !sleepCtx(ctx, time.Duration(attempt)*time.Second) {
+				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+			}
+			continue
+		}
+
+		flags := os.O_CREATE | os.O_WRONLY
+		if sp.StatusCode == 206 && resumeFrom > 0 {
+			flags |= os.O_APPEND
+			logf("断点续传：从 %.2f MiB 继续（上游返回 206）\n", float64(resumeFrom)/(1<<20))
+		} else {
+			if resumeFrom > 0 {
+				logf("上游未返回 206，重新从 0 开始写入\n")
+			}
+			flags |= os.O_TRUNC
+			resumeFrom = 0
+		}
+
+		f, err := os.OpenFile(part, flags, 0o644)
+		if err != nil {
+			sp.Close()
+			return "", err
+		}
+
+		lastLog := time.Now()
+		lastLogBytes := resumeFrom
+		lastDiskCheck := lastLog
+		var written int64
+		var interrupted error
+
+		for {
+			if err := ctx.Err(); err != nil {
+				f.Close()
+				sp.Close()
+				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, err)
+			}
+			nr, rerr := sp.body.Read(buf)
+			if nr > 0 {
+				nw, werr := f.Write(buf[:nr])
+				written += int64(nw)
+				if werr != nil {
+					f.Close()
+					sp.Close()
+					return "", fmt.Errorf("write failed: %w", werr)
+				}
+			}
+
+			now := time.Now()
+			if now.Sub(lastDiskCheck) >= 2*time.Second {
+				lastDiskCheck = now
+				freeB, derr := core.DiskFree(destDir)
+				if derr == nil && freeB < uint64(minFreeMB)<<20 {
+					f.Close()
+					sp.Close()
+					return "", fmt.Errorf("disk free %s dropped below watermark %d MiB; aborting to protect system (partial kept at %s)", core.FormatBytes(freeB), minFreeMB, part)
+				}
+			}
+			if now.Sub(lastLog) >= 2*time.Second {
+				dt := now.Sub(lastLog).Seconds()
+				done := resumeFrom + written
+				speed := float64(done-lastLogBytes) / dt / (1 << 20)
+				lastLog = now
+				lastLogBytes = done
+				pct := ""
+				if sp.ContentLength > 0 {
+					total := resumeFrom + sp.ContentLength
+					pct = fmt.Sprintf(" (%.1f%% of %.2f MiB)", float64(done)/float64(total)*100, float64(total)/(1<<20))
+				}
+				logf("已下载 %.2f MiB%s | 当前速度 %.2f MB/s | 用时 %.0fs\n", float64(done)/(1<<20), pct, speed, time.Since(start).Seconds())
+			}
+
+			if rerr != nil {
+				if errors.Is(rerr, io.EOF) {
+					if sp.ContentLength > 0 && written < sp.ContentLength {
+						interrupted = fmt.Errorf("truncated stream: got %d of %d bytes: %w", written, sp.ContentLength, io.ErrUnexpectedEOF)
+					}
+					break
+				}
+				interrupted = rerr
+				break
+			}
+		}
+
+		if interrupted == nil {
+			if err := f.Sync(); err != nil {
+				f.Close()
+				sp.Close()
+				return "", err
+			}
+			if err := f.Close(); err != nil {
+				sp.Close()
+				return "", err
+			}
+			sp.Close()
+			if err := os.Rename(part, dest); err != nil {
+				return "", fmt.Errorf("rename .part to final: %w", err)
+			}
+			secs := time.Since(start).Seconds()
+			if secs < 0.01 {
+				secs = 0.01
+			}
+			finalSize := resumeFrom + written
+			logf("完成: %s (%s, 平均 %.2f MB/s, 用时 %.1fs)\n", dest, humanSize(finalSize), float64(finalSize)/secs/(1<<20), secs)
+			return dest, nil
+		}
+
+		f.Close()
+		sp.Close()
+		lastErr = interrupted
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		logf("下载中断（第 %d/%d 次）: %v；%ds 后自动断点续传\n", attempt, maxAttempts, interrupted, attempt)
+		if !sleepCtx(ctx, time.Duration(attempt)*time.Second) {
+			return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
 		}
 	}
 
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return "", err
+	return "", fmt.Errorf("download stream interrupted after %d attempts (partial kept at %s for resume): %w", maxAttempts, part, lastErr)
+}
+
+// sleepCtx waits for d or until ctx is canceled. Returns false if canceled.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
-	if err := f.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(part, dest); err != nil {
-		return "", fmt.Errorf("rename .part to final: %w", err)
-	}
-	secs := time.Since(start).Seconds()
-	if secs < 0.01 {
-		secs = 0.01
-	}
-	logf("完成: %s (本次写入 %s, 平均 %.2f MB/s, 用时 %.1fs)\n", dest, humanSize(resumeFrom+totalNew), float64(totalNew)/secs/(1<<20), secs)
-	return dest, nil
 }
 
 func humanSize(b int64) string {

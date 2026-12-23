@@ -218,3 +218,44 @@ func TestLiveMuxInterleavingAndOffsets(t *testing.T) {
 		t.Fatalf("got %d fragments, want %d", gotFrags, len(wantOrder))
 	}
 }
+
+func TestBuildInitSegmentUsesMVHDTimescaleNotTrackTimescale(t *testing.T) {
+	// Real Bilibili DASH video tracks use mdhd timescale=16000 while mvhd timescale=1000.
+	// mvhd.duration must be 197000ms * 1000/1000 = 197, NOT 197000*16000/1000 = 3,152,000.
+	mvhdP := make([]byte, 100)
+	copy(mvhdP, verFlags(0, 0))
+	binary.BigEndian.PutUint32(mvhdP[12:16], 1000) // mvhd timescale
+	binary.BigEndian.PutUint32(mvhdP[16:20], 0)
+	binary.BigEndian.PutUint32(mvhdP[96:100], 2)
+	tkhdP := make([]byte, 84)
+	binary.BigEndian.PutUint32(tkhdP[12:16], 1)
+	mdhdP := make([]byte, 24)
+	binary.BigEndian.PutUint32(mdhdP[12:16], 16000) // media timescale
+	trak := wrapBox("trak", wrapBox("tkhd", tkhdP), wrapBox("mdia", wrapBox("mdhd", mdhdP)))
+	trexP := make([]byte, 24)
+	binary.BigEndian.PutUint32(trexP[4:8], 1)
+	moov := wrapBox("moov", wrapBox("mvhd", mvhdP), trak, wrapBox("mvex", wrapBox("trex", trexP)))
+
+	init, err := BuildInitSegment(buildDefaultFTYP(), moov, moov, 197000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := ParseBoxes(init)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moovOut := top[1]
+	mvhdOut, ok, _ := findChild(moovOut, "mvhd")
+	if !ok {
+		t.Fatal("mvhd missing")
+	}
+	p := mvhdOut.Payload()
+	ts := binary.BigEndian.Uint32(p[12:16])
+	dur := binary.BigEndian.Uint32(p[16:20])
+	if ts != 1000 {
+		t.Fatalf("mvhd timescale changed: %d", ts)
+	}
+	if dur != 197000 {
+		t.Fatalf("mvhd duration=%d (i.e. %.2fs), want 197000 units at timescale 1000 (197s)", dur, float64(dur)/float64(ts))
+	}
+}

@@ -197,6 +197,7 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 
 	headers := http.Header{}
 	headers.Set("User-Agent", chosenProf.UA)
+	headers.Set("Accept", "*/*")
 	headers.Set("Accept-Encoding", "identity")
 	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
 		headers.Set("Cookie", ck)

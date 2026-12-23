@@ -10,7 +10,7 @@
 - 实测 YouTube `ANDROID_VR 1.60.19` 明文直链 ~26MB/s、B站 WBI + 未登录 720p ~6–10MB/s。
 - 锁定 Go 纯标准库技术栈。
 
-### ✅ M1 — 纳米核心面板（青龙-lite）+ 视频流引擎 v1（首个会话完成编码与初轮实测；加固回归待容器重启后执行）
+### ✅ M1 — 纳米核心面板（青龙-lite）+ 视频流引擎 v1（已完成真机回归：沙箱 12/12、媒体 e2e 7/7）
 - 原子 JSON 存储、5/6 位 Cron + `@every`、并发队列（默认 1）、进程组隔离沙箱（RSS 看门狗 + RLIMIT_FSIZE/CPU/NOFILE + Pdeathsig + TMPDIR 重定向）。
 - REST API + 内嵌 Web SPA：仪表盘、定时任务 CRUD/手动跑/停止、实时日志、环境变量（支持遮罩/单任务授权）、脚本文件在线编辑、订阅拉库（GitHub zip 流式落盘解压 + Zip Slip 防护）、备份/恢复。
 - 安全：PBKDF2-HMAC-SHA256 密码哈希、HMAC 会话 Cookie、登录限流、Origin/CSRF 校验、安全响应头。
@@ -20,8 +20,9 @@
 - **超额提前交付的自愈与无 IPv6 访问能力**（源于实测脏页 OOM 复盘）：
   - `memguard` 用户态 `memory.high`（SIGSTOP/sync/SIGCONT/Kill 分层节流）+ 单测
   - `sshd` 自愈守护 + OpenRC `respawn_max=0` 无限重试
-  - 公网 HTTPS 隧道管理器（`localhost.run` / 自有 VPS SSH `-R`）+ 网页终端（无需 SSH/IPv6 自救）
-  - 状态：本地 `go vet`（Windows/Linux）与全部 `go test` 通过；待目标机面板重启恢复 SSH 后执行 `go run scripts/deploy.go && python scripts/dev/smoke_remote.py` 做加固版真机回归。
+  - 公网 HTTPS 隧道管理器（`srv.us` 推荐 / `localhost.run` 备用 / 自有 VPS SSH `-R`）+ 网页终端（无需 SSH/IPv6 自救）
+  - 视频引擎加固：B站海外 CDN 只认闭区间 Range → `mp4.RangeReader` 自动 4MiB 闭区间顺序拉流并回退普通 GET；修复 `mvhd` 时长误用媒体 timescale 导致 16 倍偏差；`SaveToFile` 流中断自动 Range 续传重试（最多 5 次退避）。
+  - 状态：本地 `go vet`（Windows/Linux）与全部 `go test` 通过；真机 `smoke_remote.py` **12/12 PASS**（`memory.events` 内核 oom_kill 增量 0）、`e2e_media_test.py` **7/7 PASS**；`srv.us` 公网 HTTPS 隧道实测 IPv4 可访问、重启自动恢复、跨源 POST 返回 403。
 
 ### 📋 M2 — 稳定性、分发与下载体验进阶（下一个会话优先）
 - YouTube 抗风控与签名兜底：

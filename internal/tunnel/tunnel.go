@@ -19,6 +19,7 @@ import (
 // home network can open the panel over a public HTTPS URL.
 //
 // Supported modes:
+//   - "srv.us": free no-signup tunnel via system ssh with any key -> https://<id>.srv.us
 //   - "localhost.run": free no-signup tunnel via system ssh -> https://<id>.lhr.life
 //   - "custom": user's own public VPS over SSH (e.g. target "root@1.2.3.4", remote "80:127.0.0.1:80")
 //
@@ -65,7 +66,9 @@ type Manager struct {
 }
 
 var (
-	publicURLRe  = regexp.MustCompile(`https://[a-zA-Z0-9][a-zA-Z0-9.-]*\.(?:lhr\.life|localhost\.run)[^\s]*`)
+	publicURLRe  = regexp.MustCompile(`https://[a-zA-Z0-9][a-zA-Z0-9.-]*\.(?:lhr\.life|localhost\.run|srv\.us)[^\s]*`)
+	bareLhrRe    = regexp.MustCompile(`\b[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+)*\.lhr\.life\b`)
+	ansiRe       = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 	safeTokenRe  = regexp.MustCompile(`^[A-Za-z0-9._@:\[\]-]+$`)
 	safeTargetRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._@-]*$`)
 )
@@ -115,7 +118,7 @@ func (m *Manager) resolveSSH() string {
 // ValidateConfig rejects shell/ssh option injection and malformed specs.
 func ValidateConfig(c Config) error {
 	switch c.Mode {
-	case "localhost.run", "":
+	case "localhost.run", "srv.us", "":
 		// ok
 	case "custom":
 		t := strings.TrimSpace(c.Target)
@@ -127,7 +130,7 @@ func ValidateConfig(c Config) error {
 			return errors.New("custom SSH host 不合法")
 		}
 	default:
-		return errors.New("tunnel mode 必须是 localhost.run 或 custom")
+		return errors.New("tunnel mode 必须是 srv.us、localhost.run 或 custom")
 	}
 	if c.LocalPort <= 0 {
 		c.LocalPort = 80
@@ -146,9 +149,25 @@ func ValidateConfig(c Config) error {
 	return nil
 }
 
+// ensureSSHKey creates an ed25519 keypair at path when missing (srv.us accepts any key).
+func ensureSSHKey(sshBin, path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	keygen := filepath.Join(filepath.Dir(sshBin), "ssh-keygen")
+	if _, err := os.Stat(keygen); err != nil {
+		keygen = "ssh-keygen"
+	}
+	cmd := exec.Command(keygen, "-t", "ed25519", "-N", "", "-f", path, "-q")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("生成隧道密钥失败（需要 openssh-client 的 ssh-keygen）: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 func (m *Manager) Start(c Config) error {
 	if c.Mode == "" {
-		c.Mode = "localhost.run"
+		c.Mode = "srv.us"
 	}
 	if c.LocalPort <= 0 {
 		c.LocalPort = 80
@@ -227,6 +246,7 @@ func (m *Manager) persistLocked() {
 }
 
 func (m *Manager) addLine(s string) {
+	s = ansiRe.ReplaceAllString(s, "")
 	s = strings.TrimRight(s, "\r\n")
 	if s == "" {
 		return
@@ -257,28 +277,50 @@ func (m *Manager) buildCommand(sshBin string) (*exec.Cmd, error) {
 	}
 	remoteSpec := strings.TrimSpace(c.Remote)
 	target := strings.TrimSpace(c.Target)
-	if c.Mode == "localhost.run" || target == "" {
-		target = "nokey@localhost.run"
+	sessionMode := false
+	switch {
+	case c.Mode == "srv.us":
+		target = "srv.us"
+		sessionMode = true
 		if remoteSpec == "" {
 			remoteSpec = "80:127.0.0.1:" + fmt.Sprint(localPort)
 		}
-	} else {
+	case c.Mode == "localhost.run" || target == "":
+		target = "nokey@localhost.run"
+		sessionMode = true
+		if remoteSpec == "" {
+			remoteSpec = "80:127.0.0.1:" + fmt.Sprint(localPort)
+		}
+	default:
 		if remoteSpec == "" {
 			remoteSpec = "8080:127.0.0.1:" + fmt.Sprint(localPort)
 		}
 	}
 
 	knownHosts := filepath.Join(filepath.Dir(m.statePath), "tunnel_known_hosts")
-	args := []string{
-		"-N", "-T",
+	// srv.us / localhost.run announce the assigned public hostname over the SSH session channel
+	// (remote shell stdout), so we must NOT pass -N there; for custom VPS tunnels a pure
+	// port-forward without a remote session (-N) is enough.
+	args := []string{"-T"}
+	if !sessionMode {
+		args = append(args, "-N")
+	}
+	if c.Mode == "srv.us" {
+		keyPath := filepath.Join(filepath.Dir(m.statePath), "tunnel_key")
+		if err := ensureSSHKey(sshBin, keyPath); err != nil {
+			return nil, err
+		}
+		args = append(args, "-i", keyPath, "-o", "IdentitiesOnly=yes")
+	}
+	args = append(args,
 		"-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile=" + knownHosts,
+		"-o", "UserKnownHostsFile="+knownHosts,
 		"-o", "ExitOnForwardFailure=yes",
 		"-o", "ServerAliveInterval=25",
 		"-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout=15",
 		"-o", "BatchMode=yes",
-	}
+	)
 	if c.Mode == "localhost.run" {
 		// localhost.run reads remote spec; its free tunnel binds remote port 80 to our local port.
 		args = append(args, "-R", fmt.Sprintf("80:127.0.0.1:%d", localPort))
@@ -325,6 +367,18 @@ func (m *Manager) supervise(gen uint64) {
 			m.mu.Unlock()
 			return
 		}
+		// Keep stdin open for session-based tunnels: if the remote shell sees EOF it may exit
+		// and tear the tunnel down immediately. A pipe with an open write end in the parent
+		// prevents that; it is closed once the ssh process exits.
+		var stdinW *os.File
+		var stdinR *os.File
+		if !strings.Contains(strings.Join(cmd.Args, " "), " -N ") {
+			if pr, pw, perr := os.Pipe(); perr == nil {
+				cmd.Stdin = pr
+				stdinR = pr
+				stdinW = pw
+			}
+		}
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			return
@@ -334,6 +388,12 @@ func (m *Manager) supervise(gen uint64) {
 			return
 		}
 		if err := cmd.Start(); err != nil {
+			if stdinR != nil {
+				_ = stdinR.Close()
+			}
+			if stdinW != nil {
+				_ = stdinW.Close()
+			}
 			m.mu.Lock()
 			m.st.LastError = "启动 ssh 失败: " + err.Error()
 			m.st.Running = false
@@ -350,10 +410,17 @@ func (m *Manager) supervise(gen uint64) {
 			continue
 		}
 
+		if stdinR != nil {
+			// Child owns its dup of the read end; close ours so only the write end keeps it open.
+			_ = stdinR.Close()
+		}
 		m.mu.Lock()
 		if gen != m.gen {
 			m.mu.Unlock()
 			_ = cmd.Process.Kill()
+			if stdinW != nil {
+				_ = stdinW.Close()
+			}
 			return
 		}
 		m.cmd = cmd
@@ -387,7 +454,14 @@ func (m *Manager) supervise(gen uint64) {
 		go scan(stderr)
 
 		done := make(chan error, 1)
-		go func() { done <- cmd.Wait(); wg.Wait() }()
+		go func() {
+			err := cmd.Wait()
+			if stdinW != nil {
+				_ = stdinW.Close()
+			}
+			wg.Wait()
+			done <- err
+		}()
 
 		// Wait for process exit or explicit stop (kill on stop).
 		select {
@@ -438,9 +512,24 @@ func (m *Manager) stopSignal(gen uint64) <-chan struct{} {
 	return m.stopCh
 }
 
+// extractPublicURL finds the public tunnel URL in a line of ssh output.
+// localhost.run prints banner/doc links (admin.localhost.run, localhost.run/docs) that must be
+// ignored, and may print the assigned hostname bare (without scheme), e.g.
+// "The free tier is busy, so 6f289c90aab975.app.lhr.life is being slowed".
 func extractPublicURL(line string) string {
-	if m := publicURLRe.FindString(line); m != "" {
-		return strings.TrimRight(m, ".,;)'\"")
+	for _, m := range publicURLRe.FindAllString(line, -1) {
+		u := strings.TrimRight(m, ".,;)'\"")
+		low := strings.ToLower(u)
+		if strings.HasPrefix(low, "https://admin.localhost.run") ||
+			strings.HasPrefix(low, "https://localhost.run") ||
+			strings.HasPrefix(low, "https://www.localhost.run") ||
+			strings.HasPrefix(low, "https://docs.") {
+			continue
+		}
+		return u
+	}
+	if m := bareLhrRe.FindString(line); m != "" {
+		return "https://" + strings.ToLower(m)
 	}
 	return ""
 }

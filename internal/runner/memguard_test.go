@@ -21,8 +21,8 @@ func TestDecideGuardAction(t *testing.T) {
 		{"normal low usage unpaused", max / 2, false, 0, actionNone},
 		{"normal low usage paused -> resume", max / 2, true, time.Second, actionResume},
 		{"warn band fresh unpaused -> pause+sync", warnAt + 100, false, 0, actionPauseAndSync},
-		{"warn band already paused <4s -> hold", warnAt + 100, true, 2 * time.Second, actionHoldPause},
-		{"warn band already paused >4s (tmpfs unflushable) -> kill", warnAt + 100, true, 5 * time.Second, actionKillJob},
+		{"warn band already paused <6s -> hold", warnAt + 100, true, 2 * time.Second, actionHoldPause},
+		{"warn band already paused >6s (tmpfs unflushable) -> kill", warnAt + 100, true, 7 * time.Second, actionKillJob},
 		{"emergency >=80% unpaused -> kill all", killAt + 1, false, 0, actionKillAllEmergency},
 		{"emergency >=80% paused -> kill all", killAt + 1, true, 100 * time.Millisecond, actionKillAllEmergency},
 		{"hysteresis band paused -> hold paused", (resumeAt + warnAt) / 2, true, time.Second, actionHoldPause},
@@ -35,5 +35,20 @@ func TestDecideGuardAction(t *testing.T) {
 				t.Fatalf("cur=%d paused=%v dur=%v -> action %d, want %d", tc.cur, tc.paused, tc.pauseDur, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDecideEmergencyNeverKillsBeforePauseAndGrace(t *testing.T) {
+	if got := decideEmergency(false, 0); got != emergencyPauseHold {
+		t.Fatal("must pause unpaused jobs first, never kill immediately")
+	}
+	if got := decideEmergency(true, 0); got != emergencyPauseHold {
+		t.Fatal("must hold during grace window")
+	}
+	if got := decideEmergency(true, emergencyGrace-10*time.Millisecond); got != emergencyPauseHold {
+		t.Fatal("must hold just before grace expires")
+	}
+	if got := decideEmergency(true, emergencyGrace); got != emergencyKillAll {
+		t.Fatal("must kill after grace when unflushable")
 	}
 }

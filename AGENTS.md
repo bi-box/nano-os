@@ -79,7 +79,10 @@ ls -lh build/nano-linux-amd64
 3. **用户家庭网络没有 IPv6！**
    - 用户家宽带**没有 IPv6**。只把面板开在 `http://[2602:fdb7:0:aa3::2c]:8745` 上，用户在家用普通浏览器**根本打不开**！
    - 给用户交付“可访问的面板地址”时，必须考虑 IPv4 可达性：
-     - 首选项目内置「公网与终端 → 公网 HTTPS 隧道」（`internal/tunnel`，用系统自带 `/usr/bin/ssh` 做 `-R`，不装 `cloudflared` 这种 30MB RSS 的重物）：支持 `localhost.run`（免注册分配 `https://xxx.lhr.life`）或用户自有 VPS `ssh -R` 私有隧道。隧道关闭时零开销，开启约 2~3MB RSS。
+     - 首选项目内置「公网与终端 → 公网 HTTPS 隧道」（`internal/tunnel`，用系统自带 `/usr/bin/ssh` 做 `-R`，不装 `cloudflared` 这种 30MB RSS 的重物）：**推荐 `srv.us`**（任意 ed25519 密钥免注册，自动生成 `data/tunnel_key`，分配 `https://<id>.srv.us/`，重启后地址不变，实测首页 1.3s）；`localhost.run` 免费档现被限速到 ~1KB/s 仅作备用；或用户自有 VPS `ssh -R` 私有隧道。隧道关闭时零开销，开启约 2~3MB RSS。
+     - 关键坑：`srv.us`/`localhost.run` 的隧道地址是远端 shell 通过 SSH **会话通道 stdout** 打印的，命令**不能加 `-N`**，且父进程要保持 stdin 写端打开（否则远端 shell 收到 EOF 退出），同时日志要剥离 ANSI 序列并忽略 `admin.localhost.run` 等横幅链接。
+     - 目标机需 `apk add openssh-client`（提供 `/usr/bin/ssh` 与 `ssh-keygen`）；`cloudflared` quick tunnel 在本机实测分配域名 NXDOMAIN 且 RSS 32MB+，不要再用。
+     - 视频单流/合并流排障经验：B站海外 CDN 只认闭区间 Range（见 `internal/mp4/range_reader.go`）；`mvhd` 时长必须用 `mvhd` 自身 timescale；`SaveToFile` 已内置流中断自动 Range 续传（最多 5 次退避），不要再退回“中断即失败”。
      - 其次是用户本机代理出口支持 IPv6 时通过代理访问 `[2602:...]:8745`。
 
 4. **页缓存与 tmpfs 不吃 `VmRSS`，但吃 cgroup `memory.current`！**

@@ -104,3 +104,50 @@ go run scripts/deploy.go
 python scripts/dev/smoke_remote.py
 ```
 重启后应额外核对 `cat /sys/fs/cgroup/memory.events` 里的历史 `oom` / `oom_kill` 数值，验证上述根因推断（如果 `oom` 或 `oom_kill` 非零即证明 23:49 确实发生了 cgroup OOM 杀进程），并补记到本节下方。
+
+
+## 6. 加固版真机回归结果（2026-12-24 01:08 CST，`smoke_remote.py` 12/12 PASS）
+
+| 测试项 | 结果 | 关键实测数据 |
+| --- | --- | --- |
+| 基线概览 | ✅ | 守护进程 RSS ~9.8 MiB，cgroup 内存余量充足 |
+| 子进程 TMPDIR 落盘 + 管理员密码不泄漏 | ✅ | `TMPDIR=/opt/nano/data/tmp`，`NANO_ADMIN_PASSWORD` 为空 |
+| 日志增量 offset | ✅ | 二次拉取增量 0 字节 |
+| RSS 看门狗点杀内存洪峰 | ✅ | 峰值 24.47 MiB 整组杀停，内核 `oom_kill` 增量 0 |
+| `RLIMIT_FSIZE` 防写满磁盘 | ✅ | 超限被内核信号终止，磁盘未增长 |
+| 超时 / 手动停止整组回收 | ✅ | 无残留 `sleep` 进程 |
+| `EnvAllow` 最小授权 | ✅ | 未授权全局密钥不可见 |
+| OpenRC 重启无孤儿 + 状态收敛 | ✅ | 重启后健康检查通过，运行中任务收敛为 `stopped` |
+| 套件后资源健康 | ✅ | `/tmp` 0 字节，`shmem` 0，cgroup 压力低 |
+| `memguard` 脏页洪峰存活 | ✅ | 96MB `dd` 写盘被 70% 警告带 `SIGSTOP`+`sync` 节流，7.1s 后正常写完，状态 `success` |
+| `memguard` tmpfs 炸弹存活 | ✅ | 80MB 写 `/tmp`（tmpfs）被紧急带定点杀掉（`oom_killed`），面板/SSH 全程存活 |
+
+**结论**：用户态 `memory.high`（`memory.stat` 有效压力口径：`anon + dirty + writeback + shmem + slab_unreclaimable + kernel_stack + pagetables + sock`，排除可回收干净页缓存）+ 紧急带 3s 暂停宽限，使 64MB 容器在 96MB 脏页洪峰与 80MB tmpfs 炸弹下均**未触发内核 OOM**。
+
+## 7. 媒体端到端真机实测（2026-12-24 01:21 CST，`e2e_media_test.py` 7/7 PASS）
+
+| 测试项 | 结果 | 关键实测数据 |
+| --- | --- | --- |
+| B站解析 | ✅ | 视频时长 197s，返回 prog/480P mux/360P mux/3 路纯音频 |
+| B站 360P 实时合并流全量下载 | ✅ | 8,746,488 bytes（2.46 MB/s），80 组 `moof+mdat`，tracks `[1,2]`，`mvhd_duration_s=197.0` |
+| B站 480P 高清晰度部分下载+中断清理 | ✅ | 3.28s 拉 8.41MB，`ftyp`/`moov` 完整，中断后 `active_jobs=0` |
+| YouTube 解析 | ✅ | `ANDROID_VR` 明文直链，1080p/720p/480p/360p/240p/144p + 音频 |
+| YouTube 144p 实时合并流全量下载 | ✅ | 5,506,566 bytes（1.48 MB/s），60 组 `moof+mdat`，`mvhd_duration_s=213.0` |
+| YouTube 1080p 抽样吞吐+中断清理 | ✅ | 4.37s 拉 12.59MB（2.75 MB/s），中断后 `active_jobs=0` |
+| 后台存盘子进程 + Range 下载 | ✅ | 子进程峰值 RSS 12.7MB；从残留 `.part` 自动 Range 续传 1.1s 完成 3,449,447 bytes；下载接口 `Range: bytes=0-1023` 返回 206 + 1024 bytes；删除成功 |
+
+**关键修复记录**：
+1. B站海外 CDN（Akamai/EdgeOne）拒绝普通 GET 与开区间 `bytes=0-`（403/567），只接受有限闭区间 Range → 新增 `mp4.RangeReader`（4MiB 闭区间顺序拉流，403/405/416/501 自动回退普通 GET）。
+2. 合并流 `mvhd.duration` 误用 `mdhd` 媒体 timescale（16000）而非 `mvhd` 自身 timescale（1000），导致时长放大 16 倍 → `BuildInitSegment` 改为读取 `mvhd` 自身 timescale，并补单测。
+3. YouTube 单流在 ~30KB/s 低速下于 2.73/3.29MiB 处上游断流（`unexpected EOF`）→ `SaveToFile` 增加**流中断自动 Range 续传重试**（最多 5 次、线性退避），补 `TestSaveToFileAutoResumeAfterMidStreamDrop` 单测覆盖。
+
+## 8. 无 IPv6 公网访问实测（2026-12-24 01:32 CST）
+
+| 方案 | 实测结果 | 结论 |
+| --- | --- | --- |
+| 母鸡 IPv4 `23.188.240.197:8745/14163/80` | 全部连接失败 | IPv4 确实不可作入口 |
+| `localhost.run`（免注册） | 能建立隧道并给出 `https://*.lhr.life`，但免费档被限速至 **~1KB/s**（20KB gzip 首页需 11–20s） | 保留为备用模式 |
+| `cloudflared` quick tunnel | 隧道注册成功，但分配的 `*.trycloudflare.com` 在公共 DNS 上 **NXDOMAIN**（DNS 记录未生效）；且 RSS 32–38MB，过重 | 不采用 |
+| `srv.us`（任意 SSH 密钥免注册） | 自动生成 ed25519 密钥 → `https://ocq2fvunfezbtczulpyodjywpq.srv.us/`；首页 gzip 20.3KB **1.25s**，`/api/health` **0.95s**，登录 200，跨源 POST 返回 **403**；`rc-service nano restart` 后隧道自动恢复且地址不变 | **推荐默认模式** |
+
+**修复记录**：隧道 URL 解析忽略 `admin.localhost.run` 等横幅链接并支持无 scheme 的裸域名；`localhost.run`/`srv.us` 改为会话模式（去掉 `-N`、保持 stdin 打开）才能拿到远端 stdout 打印的隧道地址；日志行剥离 ANSI 控制序列；`Start` 默认模式改为 `srv.us`。

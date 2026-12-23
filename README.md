@@ -15,7 +15,7 @@
 | 青龙面板（定时任务 + 环境变量 + 拉库 + 日志） | Python + Node 前端 + SQLite + Redis/内置调度 + Docker 镜像 | 镜像 ~1GB，常驻 RSS 200–400MB，1GB 硬盘先被镜像吃掉一半 | **单二进制 8.06 MiB，常驻 RSS 3.7–10 MiB**，内置 SPA gzip 后 **~18 KiB**，零外部运行时 |
 | 下载 YouTube / B 站高清视频 | Python `yt-dlp` + `ffmpeg` 先落盘 m4s 再合并 | Python 单次 RSS 40–80MB，ffmpeg 另算；几个 GB 的临时文件直接撑爆 1GB 盘或 tmpfs `/tmp`（tmpfs 吃的就是那 64MB 内存！） | **纯 Go 实时 fMP4 合并流**：两路 DASH 直接按时间戳交织封装成一个 `.mp4` 推给浏览器，**服务器磁盘零占用、无 ffmpeg、恒定内存** |
 | 脚本把内存吃爆 / 写盘把机器搞挂 | 指望 Docker `-m` 或系统 OOM Killer | 小鸡容器里根本没法改子 cgroup `memory.max`（Permission denied），OOM Killer 连 `sshd` 和面板一起杀 | **三层防线**：进程组 `RLIMIT_*` + `VmRSS` 看门狗 + 自研用户态 `memory.high`（`memguard`）+ SSHD 自愈看门狗 |
-| 家里宽带没有 IPv6，面板在 IPv6 小鸡上 | 打不开 `http://[2602:...]`，干瞪眼 | 面板跑得好好的，家里却访问不到 | **内置公网 HTTPS 反向隧道开关**（`localhost.run` 免注册 HTTPS 域名或自有 VPS `ssh -R`）+ **网页终端**（无需 SSH 也能执行命令） |
+| 家里宽带没有 IPv6，面板在 IPv6 小鸡上 | 打不开 `http://[2602:...]`，干瞪眼 | 面板跑得好好的，家里却访问不到 | **内置公网 HTTPS 反向隧道开关**（`srv.us` / `localhost.run` 免注册 HTTPS 域名或自有 VPS `ssh -R`）+ **网页终端**（无需 SSH 也能执行命令） |
 
 ## 实测数据（目标机：Dallas，Alpine 3.24 x86_64，cgroup v2 `memory.max = 64 MiB`）
 
@@ -28,7 +28,8 @@
 - **出网拉流带宽**：
   - YouTube H.264 明文直链（`ANDROID_VR` 客户端）：持续 Range 下载 **26–27 MB/s（~210 Mbps）**，未触发 `n` 限速。
   - B 站 DASH CDN（带 Referer/UA/WBI 签名）：Range 测试 **6.3–10 MB/s**，未登录给到 **720P**（配置 `SESSDATA` 可解锁 1080P+）。
-- **安全/隔离实测通过项**：24MB 内存超额看门狗精确点杀（内核 `oom_kill` 增量为 0）、超时整组回收零孤儿、手动停止、服务重启无孤儿进程、`EnvAllow` 环境变量最小授权（全局密钥不泄漏给第三方脚本）、管理员密码绝不注入子进程环境。
+- **安全/隔离实测通过项（12/12 PASS）**：24MB 内存超额看门狗精确点杀、超时整组回收零孤儿、手动停止、服务重启无孤儿进程、`EnvAllow` 环境变量最小授权（全局密钥不泄漏给第三方脚本）、管理员密码绝不注入子进程环境；`memguard` 在 96MB `dd` 脏页洪峰下自动节流并正常写完（7.1s），在 80MB tmpfs 炸弹下定点杀掉失控任务，全程内核 `oom_kill` 增量 = 0、SSH 不断线。
+- **视频端到端实测（7/7 PASS）**：B站 480P 实时合并流全量下载 8.75MB / 80 个 `moof+mdat` / `mvhd` 时长 197.0s；YouTube 144p 合并流 5.5MB / 60 个片段 / 时长 213.0s；1080p 抽样 2.75 MB/s；后台存盘子进程中断后自动 Range 续传完成，峰值 RSS 12.7MB；下载接口支持 Range 206 与删除。
 
 ## 功能一览
 
@@ -120,10 +121,11 @@ go run scripts/deploy.go --ssh root@你的地址 --dir /opt/nano
 如果你家里的宽带只有 IPv4，直接敲 `http://[2602:fdb7:0:aa3::2c]:8745` 浏览器是连不上的。按推荐顺序选：
 
 1. **用内置「公网 HTTPS 隧道」一键开公网链接（最简单，手机/电脑 IPv4 直接打开）**
-   - 打开面板 → 左侧「🌐 公网与终端」→ 选 `localhost.run 免费免注册` → 点「开启公网隧道」。
-   - 3~8 秒后面板会显示一个 `https://xxxx.lhr.life` 链接，**家里纯 IPv4 浏览器直接点开即可**，自带 HTTPS 证书。
+   - 打开面板 → 左侧「🌐 公网与终端」→ 选 `srv.us 免费免注册（推荐）` → 点「开启公网隧道」。
+   - 3~8 秒后面板会显示一个 `https://xxxx.srv.us` 链接，**家里纯 IPv4 浏览器直接点开即可**，自带 HTTPS 证书；重启后自动恢复且地址不变（按密钥派生）。
+   - `localhost.run` 作为备用模式保留，但免费档高峰期可能被限速到 ~1KB/s。
    - 如果你有任意一台公网 VPS（哪怕只有 IPv4），推荐选「自有 VPS SSH -R 私有隧道」，填 `root@你的VPS_IP` 和映射（如 `8080:127.0.0.1:80`），并在 VPS 上开启 `GatewayPorts`（若需外网访问端口），流量完全不经过第三方。
-   - 注意：`localhost.run` 属于第三方中转服务；面板本身有密码认证、登录防爆破和 HttpOnly 会话，但请不要在面板里使用弱密码或复用重要密码。
+   - 注意：`srv.us` / `localhost.run` 属于第三方中转服务；面板本身有密码认证、登录防爆破、Origin CSRF 校验和 HttpOnly 会话，但请不要在面板里使用弱密码或复用重要密码。
 2. **通过本机代理客户端访问 IPv6 入口（适合本机已有科学上网/代理软件的用户）**
    - 只要代理客户端的出站节点支持 IPv6，把浏览器的 HTTP/SOCKS 代理指向本机代理端口，直接访问 `http://[2602:fdb7:0:aa3::2c]:8745` 即可。
    - 同理 SSH 也可走 `ProxyCommand` 过本地 SOCKS5 连 `[2602:fdb7:0:aa3::2c]:42821`（本仓库开发脚本在 `scripts/dev/socks5_stdio.py`）。
