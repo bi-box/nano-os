@@ -16,6 +16,11 @@ deploy/local/
 # Generated test artifacts
 docs/smoke_result.json
 
+# Internal agent memory & python cache (kept on disk, never committed)
+.workbuddy-ai/
+__pycache__/
+*.pyc
+
 # OS / editor noise
 .DS_Store
 Thumbs.db
