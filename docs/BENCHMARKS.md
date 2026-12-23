@@ -151,3 +151,15 @@ python scripts/dev/smoke_remote.py
 | `srv.us`（任意 SSH 密钥免注册） | 自动生成 ed25519 密钥 → `https://ocq2fvunfezbtczulpyodjywpq.srv.us/`；首页 gzip 20.3KB **1.25s**，`/api/health` **0.95s**，登录 200，跨源 POST 返回 **403**；`rc-service nano restart` 后隧道自动恢复且地址不变 | **推荐默认模式** |
 
 **修复记录**：隧道 URL 解析忽略 `admin.localhost.run` 等横幅链接并支持无 scheme 的裸域名；`localhost.run`/`srv.us` 改为会话模式（去掉 `-N`、保持 stdin 打开）才能拿到远端 stdout 打印的隧道地址；日志行剥离 ANSI 控制序列；`Start` 默认模式改为 `srv.us`。
+
+## 9. 存储写放大与临时堆优化实测（2026-12-24 02:14 CST，接力第 1 轮）
+
+功能①（青龙-lite 任务中枢）`internal/store` 两处优化，均以 `go test -bench -benchmem` 与 `go vet`/`go test ./...` 实测验证：
+
+| 优化 | 改动前 | 改动后 | 收益 |
+| --- | --- | --- | --- |
+| `saveLocked` 全量 `json.Marshal` → 32KiB `bufio.Writer` + `json.NewEncoder` 流式直写（原子 tmp+rename+Sync 不变） | **142,646 B/op**, 509 allocs/op（`BenchmarkSaveLocked`，500 条 Run 状态） | **63,487 B/op**, 510 allocs/op | 单次状态快照临时堆分配 **-55.5%**；临时峰值从 O(state.json) 降为 O(32KiB 缓冲)，不再随 Runs 增长线性膨胀（对 64MiB cgroup 中计入 `memory.current` 的瞬时堆尖峰有直接意义） |
+| `WriteEnvScriptLocked` 加顺序无关 FNV-64a 内容指纹，未变化则跳过写盘 | 每次 `Update`（含高频 run 状态流转）都 `WriteFile`+`Rename` 重写 `env.sh` | 内容未变零磁盘写入；新增/修改/禁用环境变量时指纹失效立即重写 | 消除高频状态更新的多余脏页（脏页计入 cgroup 内存），补 `TestEnvScriptHashInvalidation` 覆盖零哈希哨兵与增改禁全路径 |
+
+- 静态二进制体积不变：**8,446,078 bytes（8.06 MiB）**，纯运行时收益，零新增依赖。
+- `go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全部通过。
