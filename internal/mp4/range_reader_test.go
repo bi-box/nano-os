@@ -99,3 +99,33 @@ func TestRangeReaderFallsBackToPlainGETWhenRangeRejected(t *testing.T) {
 		t.Fatalf("fallback payload mismatch")
 	}
 }
+
+func TestRangeReaderRetriesTransient5xx(t *testing.T) {
+	data := bytes.Repeat([]byte("stream-chunk-"), 400)
+	var mu int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu++
+		if mu == 2 {
+			w.WriteHeader(http.StatusServiceUnavailable) // single transient failure
+			return
+		}
+		closedRangeOnlyServer(data)(w, r)
+	}))
+	defer srv.Close()
+
+	rr, _, err := OpenRangeReader(context.Background(), srv.Client(), srv.URL+"/x.m4s", nil, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rr.Close()
+	got, err := io.ReadAll(rr)
+	if err != nil {
+		t.Fatalf("transient 503 should be retried, got: %v", err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("payload mismatch after retry")
+	}
+	if mu < 3 {
+		t.Fatalf("expected >=3 requests (1 success + 1 503 + retry), got %d", mu)
+	}
+}

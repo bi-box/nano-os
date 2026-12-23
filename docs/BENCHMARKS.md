@@ -163,3 +163,9 @@ python scripts/dev/smoke_remote.py
 
 - 静态二进制体积不变：**8,446,078 bytes（8.06 MiB）**，纯运行时收益，零新增依赖。
 - `go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全部通过。
+
+## 10. 实时合并流抗抖动加固（2026-12-24 02:16 CST，接力第 1 轮）
+
+功能②（视频流引擎）`internal/mp4/range_reader.go`：`nextChunk` 原先遇到单次瞬时网络错误或上游 429/5xx 即终止整条实时合并流（实时流无 `SaveToFile` 的自动 Range 续传）。现增加有界退避重试（最多 4 次，80/160/320ms，尊重 `ctx.Done()`），对 403/416/非法 Content-Range 等确定性错误仍立即失败不重试。
+- 补 `TestRangeReaderRetriesTransient5xx`（第 2 次请求注入 503，验证自动重试并完整取回数据），`go test -count=1 ./...` 全过。
+- 静态二进制体积不变：**8,446,078 bytes（8.06 MiB）**，重试仅常驻栈、无额外堆缓冲。

@@ -2,11 +2,13 @@ package mp4
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // RangeReader presents a sequential io.Reader over an HTTP resource while issuing bounded
@@ -132,6 +134,9 @@ func (r *RangeReader) doPlain() (*http.Response, error) {
 	return r.client.Do(req)
 }
 
+// nextChunk fetches the next closed range window, retrying transient upstream failures
+// (network errors, 429, 5xx) with short backoff. Live merged streams have no SaveToFile
+// auto-resume, so a single transient CDN hiccup must not kill the whole stream.
 func (r *RangeReader) nextChunk() error {
 	if r.total >= 0 && r.pos >= r.total {
 		r.done = true
@@ -141,31 +146,56 @@ func (r *RangeReader) nextChunk() error {
 	if r.total > 0 && end >= r.total {
 		end = r.total - 1
 	}
-	resp, err := r.doRange(r.pos, end)
-	if err != nil {
-		return err
+	const maxAttempts = 4
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			delay := time.Duration(80<<(attempt-1)) * time.Millisecond // 80,160,320ms
+			timer := time.NewTimer(delay)
+			select {
+			case <-r.ctx.Done():
+				timer.Stop()
+				return r.ctx.Err()
+			case <-timer.C:
+			}
+		}
+		resp, err := r.doRange(r.pos, end)
+		if err != nil {
+			lastErr = err
+			continue // transient transport error
+		}
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			resp.Body.Close()
+			r.done = true
+			return io.EOF
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+			resp.Body.Close()
+			lastErr = fmt.Errorf("mp4: range %d-%d returned HTTP %d (body=%q)", r.pos, end, resp.StatusCode, strings.TrimSpace(string(snippet)))
+			continue
+		}
+		if resp.StatusCode != http.StatusPartialContent {
+			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+			resp.Body.Close()
+			return fmt.Errorf("mp4: range %d-%d returned HTTP %d (body=%q)", r.pos, end, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		}
+		start, e, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || start != r.pos || e < start {
+			resp.Body.Close()
+			return fmt.Errorf("mp4: unexpected Content-Range %q for requested offset %d", resp.Header.Get("Content-Range"), r.pos)
+		}
+		if total > 0 {
+			r.total = total
+		}
+		r.cur = resp.Body
+		r.curRemain = e - start + 1
+		return nil
 	}
-	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-		resp.Body.Close()
-		r.done = true
-		return io.EOF
+	if errors.Is(lastErr, context.Canceled) || errors.Is(lastErr, context.DeadlineExceeded) {
+		return lastErr
 	}
-	if resp.StatusCode != http.StatusPartialContent {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		resp.Body.Close()
-		return fmt.Errorf("mp4: range %d-%d returned HTTP %d (body=%q)", r.pos, end, resp.StatusCode, strings.TrimSpace(string(snippet)))
-	}
-	start, e, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
-	if !ok || start != r.pos || e < start {
-		resp.Body.Close()
-		return fmt.Errorf("mp4: unexpected Content-Range %q for requested offset %d", resp.Header.Get("Content-Range"), r.pos)
-	}
-	if total > 0 {
-		r.total = total
-	}
-	r.cur = resp.Body
-	r.curRemain = e - start + 1
-	return nil
+	return fmt.Errorf("mp4: range %d-%d failed after %d attempts: %w", r.pos, end, maxAttempts, lastErr)
 }
 
 func (r *RangeReader) Read(p []byte) (int, error) {
