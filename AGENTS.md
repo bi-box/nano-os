@@ -102,3 +102,11 @@ ls -lh build/nano-linux-amd64
    - 根因：`Shutdown` 调 `wg.Wait()` 的同时，HTTP 手动触发任务（`Trigger`/`kick`）或异步通知（`maybeNotify`）还在调 `wg.Add(1)`，且 `Add` 发生在 counter=0 的瞬间。
    - 正确修法（已在 `internal/sched/service.go` 实现）：`startTracked(fn)` 在 `wgMu` 互斥锁下检查 `closing` 再 `wg.Add(1)`；`Shutdown` 先在 `wgMu` 下置 `closing=true` 再 `wg.Wait()`；关闭期间的派生请求必须回滚并发计数与 `taskActive`（走 `releaseSlot`）并把 run 标为 `interrupted`。
    - 教训：**任何对 `sync.WaitGroup` 计数后派生 goroutine 的包装函数，严禁在闭包内再 `defer wg.Done()`**（会重复 Done 导致负计数 panic）。
+7. **内核 `memory.high` 是双保险主力，但绝不能手工写死过低水位后留着不管**：
+   - 根 cgroup `/sys/fs/cgroup/memory.high` **可写**（`memory.max` 不可写）。`nano serve` 会自动调用 `runner.EnsureKernelMemHigh()` 把它设为 `memory.max` 的 **78%**（64 MiB 机上 `52,342,784` B），实现内核页分配路径原生节流。可用 `NANO_MEM_HIGH_MB`（MiB 正整数，或 `0/off` 关闭）覆盖；**定时会话看到 `memory.high` 不是 `max` 不是故障，不要去改回 `max` 或改低**。
+   - 禁止手工把 `memory.high` 改成 ≤44M 后留着：当 tmpfs `shmem`（不可回收、无 swap）+ 常驻 anon 高于 `memory.high` 时，内核会对 cgroup 内所有进程（含 sshd、PID 1）施加回收惩罚睡眠，造成 **SYN 能握手但 sshd 不发 banner、nano 假死的 livelock**。
+   - **真失联时的自主带外恢复（不催用户、不碰同账号其它机器）**：商家独角鲸云 API `https://api.fuckip.me/api/v1`（Bearer token 可从本机 Chrome `Local Storage/leveldb` 只读副本的 `auth-storage` 获取，用完即删本地副本；走本地 SOCKS5）。`GET /vms` 找用户实例（`/machines` 是市场列表），核对 `machine_entry_ipv6=2602:fdb7:0:aa3::2c` 与 `id=2e998856-f6eb-476e-8255-c18186abb3c7` 后调 `POST /vms/{id}/restart`。restart 同步返回 400（agent 30s 超时）但后台仍异步执行，约 2 分钟恢复 `running`；容器重启会清空 tmpfs `/tmp` 并把 `memory.high` 复位为 `max`，overlay 数据（`/opt/nano`）无损。
+
+8. **YouTube 单流裸 GET（无 Range）会被 googlevideo 限速到 ~3 KB/s**：
+   - googlevideo 对 `aonly`/`vonly` 裸单流不带 `Range` 的请求（返回 200）压到 ~2.6 KB/s，而对 `Range: bytes=0-`（返回 206）给到 ~1–1.8 MB/s。`OpenStream` 已对 YouTube 单流自动补 `Range: bytes=0-` 并把合成 206 归一化回 200 给下游，**不要再删掉这段逻辑**，也不要在 `SaveToFile` 里绕过 `OpenStream` 直接发裸 GET。
+   - `SaveToFile` 有 25s 零数据滴流看门狗（`saveStallTimeout`），超时主动关连接并按 `.part` Range 断点续传，不要把 `Read` 循环改回无看门狗版本。

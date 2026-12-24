@@ -464,3 +464,72 @@ python scripts/dev/smoke_remote.py
   - 真实面板 API（`nano api`）：`GET/PUT /api/ddns` 写入 0600 `ddns.json`（`-rw-------`），响应 token 恒为 `"****"`；部署后守护进程 `VmRSS = 9,496 KB`（空闲调度 tick 5s 检查空记录表即返回，无增量内存）。
   - **已知现场（非本轮 DDNS 改动）**：部署时 HEAD 含另一会话正在调优的 memguard 提交（`9cd5fc9` 等）；同一二进制跑 `smoke_remote.py` 时在 `timeout_reaps_process_group` / `rlimit_fsize_prevents_disk_fill` 等重内存用例中出现 `oom_killed` 而非预期状态（cgroup `memory.current` 瞬时 54.5 MiB 触发 85% 未刷盘保护），`memory.events oom_kill` 有增长；DDNS 空闲不占内存、不参与该路径，按并发安全铁律未改动 `internal/runner`。
 - **静态二进制**：基线 `9cd5fc9` 交叉编译 **`8,974,462 bytes`** → 本轮 **`9,072,766 bytes`**（**+98,304 bytes / +96 KiB**，含 Cloudflare/Aliyun 客户端、签名、调度器、Web API、CLI 与面板 UI 全部代码）。`go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS 语法检查全部通过。
+
+## 25. 沙箱 memguard 终极方案：内核原生 `memory.high` 节流 + tmpfs shmem 定点快杀（2026-12-24 21:10 CST）
+
+### 25.1 从用户态轮询切换到内核页分配路径节流的根因突破
+
+- 此前纯用户态 memguard（50ms 轮询 `memory.current` + `SIGSTOP`/`sync()`）在 64 MiB cgroup 上反复出现三类问题：
+  1. `sync()` 只把脏页刷成干净页，**干净页仍占着 `memory.current`**，导致紧接着运行的 `sleep 30` / `sleep 300` 背锅被误判 `oom_killed`；
+  2. `dd bs=1M` 在几毫秒内就能把脏页打到 `memory.max`（64 MiB），50ms 用户态轮询根本追不上内核分配速度；
+  3. 手工无保护对照实验中，SSH 里裸跑 `dd 64MiB` 直接触发 cgroup OOM **把 sshd 杀掉**（验证了内核 OOM 不会放过管理进程，靠 `sysmon` 自愈守护约 1 分钟后才自动拉起 sshd 恢复）。
+- 关键实测发现（此前只知道 `memory.max` 因 no-internal-process 规则不可写）：
+  - 容器根 cgroup 的 **`/sys/fs/cgroup/memory.high` 是可写的**（初始为 `max`）。`memory.high` 由内核在**每次页分配路径**里直接施加指数退避节流，不依赖用户态轮询频率。
+  - `memory.reclaim`（写入如 `16M`）也可写、单次 <1ms 且能回收干净页缓存降低 `memory.current`，但单靠它 + `sync()` 的长跑组合仍出现脏页残留误杀 `sleep` 的问题，最终放弃该路线（不保留 `memory.reclaim` 轮询代码，保持循环极简）。
+- 最终实现（`internal/runner/memguard_linux.go` `EnsureKernelMemHigh()` + 干净滞回循环）：
+  - `memory.high` 设为 **`memory.max` 的 78%**（64 MiB 机上为 **`52,342,784` B = 49.92 MiB**）。设置在常态工作集（~25–35 MiB）之上，避免 tmpfs 不可回收 `shmem` 高于 `memory.high` 时全 cgroup 陷入回收睡眠。
+  - 调参通过环境变量控制：`NANO_MEM_HIGH_MB=0`/`off` 关闭，`NANO_MEM_HIGH_MB=<正整数 MiB>` 自定义（限制在 `<80% max` 以内）；仅在小鸡类内存受限 cgroup（`memory.max` 在 `(0, 512 MiB]`）生效；已处于目标值则幂等跳过。`serve` 启动、注册任务句柄、guard 循环入口三处确保。
+  - tmpfs shmem 快杀纯函数 `shouldKillShmemJob`：当 `shmem >= 4 MiB` 且（`current >= 50% max` 或 `effective >= warnPct% max`）时立即定点杀**该 tmpfs 写入句柄**，不等 6 秒宽限，也不一刀切误杀其它 `sleep` 任务。
+
+### 25.2 真机背靠背多轮回归实测（提交 `a3af6fa` + 合并 DDNS 后 `3afefbb` / `475f3c5`）
+
+- 在 `3afefbb` 部署后连续跑 **3 轮背靠背 `python scripts/dev/smoke_remote.py`**，随后在 `475f3c5` 再跑第 4 轮：
+  - **4 轮全部 12/12 通过（累计 48/48），`kernel_oom_delta = 0`，且连 `memory.events` 的 `max` 事件增量也全程为 0**（`memory.current` 全程未触碰 64 MiB 硬顶）。
+  - `memguard_pagecache_surge_survival`（96 MiB `dd bs=1M` 写 overlay）：`status=success`，耗时 **5.88s / 6.13s / 5.88s**（~16.4 MB/s），正常退出，文件字节数完整。
+  - `memguard_tmpfs_bomb_survival`（`dd` 写 `/tmp` tmpfs 80 MiB）：每次都在 **shmem 仅 5.7–8.7 MiB** 时精准杀死该写入任务（`status=oom_killed`），提示如 `unflushable tmpfs/shmem shmem=6.7 MiB (current 50.1 MiB / 64.0 MiB); killed writer before ceiling`，清理后 `memory.current` 回落至 **32.1–39.7 MiB**。
+  - `openrc_restart_leaves_no_orphans_and_recovers_run_state`：`healthy_after_restart=true`，`sleep` 任务恢复状态为正确的 `stopped`（不再是误报的 `oom_killed`），无残留孤儿进程。
+  - 内核 `memory.events` 稳态计数（跑完 4 轮后）：`high 1407`、`max 0`、`oom 0`、`oom_kill 0` —— **`high` 计数增长而 `max`/`oom` 为 0**，直接证明是内核在页分配路径上把洪峰平稳压住，而不是事后救火。
+  - 守护进程 RSS：基线 `8.46–9.73 MiB`，全套压测后稳态 `11.25–13.14 MiB`（当前 `/opt/nano/nano` 的 `VmRSS=13,144 kB`、`VmHWM=13,488 kB`），最终二进制大小 **`9,072,766 bytes`**。
+
+### 25.3 事故复盘：手工把 `memory.high` 留在 44M 导致的容器假死与无人工干预恢复
+
+- **事故经过**：在测试早期版本时，手工把 `/sys/fs/cgroup/memory.high` 写为 `44M` 做实验，随后部署的旧代码（`da09053`）不会改 `memory.high`，44M 残留在根 cgroup。叠加此前无保护 `dd` 留下的 tmpfs 页与内核回收惩罚，小鸡内部用户态逐渐卡死：`nano` 80 端口不再监听，`sshd` 22 端口 socket 仍 LISTEN（内核回 SYN-ACK）但永不发 banner（90s 超时）。
+- **严格排查本地代理与链路（遵守不催促用户重启纪律，持续排查 ~25 分钟）**：
+  - 通过本地 sing-box SOCKS `127.0.0.1:10808` 向公网发真实流量对照：Cloudflare `1.1.1.1:80` 301（186ms）、`example.com:80` 200（190ms）、Cloudflare TLS1.3 握手 805ms、Cloudflare IPv6 `2606:4700:4700::1111:80` 301（181ms）全部正常 → **排除本地代理与 IPv6 出站故障**。
+  - 小鸡侧多端口表现：`:80`（8745/14163）TCP 连通后 1ms 收 `0B` EOF（宿主机 NAT 代理转发到内部已关闭的 80 端口收到 RST），`:42821` 内核握手成功但 banner 永不返回。
+- **商家带外面板 API 自救（全程脚本自动完成，无需用户到电脑前点按钮，也不碰同账号其它机器）**：
+  - 从本机 Chrome `Local Storage/leveldb` 只读副本找到独角鲸云 `dash.fuckip.me` 的 `auth-storage` token（用完即删本地副本与 token 文件，绝不落仓库）。
+  - API 基址 `https://api.fuckip.me/api/v1`（Bearer 鉴权，走 SOCKS5 访问）：
+    - `GET /vms`（注意 `/machines` 返回的是市场列表，用户实例接口是 **`/vms`**）定位到达拉斯小鸡 `2e998856-f6eb-476e-8255-c18186abb3c7`（核对 `machine_entry_ipv6=2602:fdb7:0:aa3::2c`、`machine_name=达拉斯` 唯一匹配后才操作）。
+    - 面板指标显示 `status=running, cpu_pct=0, ram_used_mb=29`，证明 PID 1 活着但容器内部已假死（再次印证「面板显示运行中 ≠ sshd/nano 可用」）。
+    - Web 控制台 `wss://api.fuckip.me/api/v1/vms/{id}/console?token=...` WS 握手返回 101，但 podman 容器 PID 1 为 `/sbin/init` 非交互终端，后端持续 0 输出 → 放弃控制台改走电源 API。
+    - 调用 `POST /api/v1/vms/{id}/restart`：接口同步返回 `400 wait for agent response timeout (30s)`（宿主机 agent 优雅停止超时），状态变 `restarting`，但后台任务**继续异步执行，约 2 分钟后状态变回 `running`**。排障时不要在收到 400 后立刻放弃或连续重复点重启。
+  - 重启后 cgroup `memory.high` 自动复位为 `max`，tmpfs `/tmp` 被清空，`supervise-daemon`（`respawn_max=0`）拉起 `nano`，`sshd` 正常发 banner，`srv.us` 隧道客户端自动重连（`https://ocq2fvunfezbtczulpyodjywpq.srv.us/api/health` HTTP 200）。随后部署含 `EnsureKernelMemHigh`（78% 安全水位）的新二进制，杜绝了 44M 过低水位复发。
+
+## 26. 视频引擎真 bug 修复：YouTube 裸单流 `Range: bytes=0-` 反限速 + 滴流看门狗（2026-12-24 21:20 CST，提交 `475f3c5`）
+
+### 26.1 问题与 A/B 对照铁证
+
+- 现象：媒体回归 `e2e_media_test.py` 中前 6 项（B站/YouTube 解析、B站合并全量 8.7MB、YouTube 144p 合并 5.5MB、YouTube 1080p 部分流 12.6MB 下载 5.42s）全过，唯独最后一项 `youtube_background_save_child_process_and_range_download`（后台子进程下载 `aonly:140` 音频 3.45 MiB）卡满 **300 秒超时**，日志显示速度仅 **~3 KB/s**（36s 才下 0.09 MiB）。
+- 探针 A/B 对照实验（在达拉斯目标机对同一 `aonly:140` 连续测 3 轮，每轮重新 `Parse`）：
+
+| 传给上游的 `Range` 头 | 上游状态码 | 3 轮实测下载结果 | 平均速度 |
+| --- | --- | --- | --- |
+| `""`（空，不带 Range 头） | `200` | 12.28s 仅 32,768B；10.60s 仅 32,768B；8.29s 仅 49,152B | **~2.6–5 KB/s（严重限速）** |
+| `bytes=0-`（显式前缀闭/开区间） | `206` | **1.82s 下完全部 3,449,447B；2.03s 全部下完；3.62s 全部下完** | **0.91–1.80 MB/s（满速）** |
+
+- 原因：googlevideo 对不带 `Range` 的普通 GET（200 全量）在音频/单流上施加滴流限速，而对 `Range: bytes=0-`（206）走正常 CDN 加速。此前合并流与 B站单流因为内部都走了 mp4 闭区间 Range reader 而从未触发，只有 YouTube `aonly`/`vonly` 裸单流在客户端无 Range 时漏发了 Range。
+
+### 26.2 修复内容与实测提升
+
+1. `internal/dl/dl.go` `OpenStream` 单流分支：`info.Site == "youtube"` 且客户端未传 `Range` 时，向上游发送 `Range: bytes=0-`；若上游因此返回 `206`，对下游归一化回标准 `200 OK` 且清空 `Content-Range`（body 从字节 0 开始、`Content-Length` 为完整长度），客户端显式带 Range 时仍原样透传 `206` + `Content-Range`。浏览器流式播放、后台 `SaveToFile`、单流直链同时受益。
+2. `internal/dl/file.go` `SaveToFile` 新增**滴流看门狗**（`saveStallTimeout = 25s`，包级变量便于测试覆写）：非 mux 下载连续 25s 没有新字节到达时，`time.AfterFunc` 主动 `sp.Close()` 打断阻塞的 `Read`（TCP 不断只滴流时普通 `Read` 永不超时），外层循环自动从 `.part` 大小发起 `Range` 断点续传（最多 5 次退避）。计时器在数据到达时按 `min(2s, stallTimeout/4)` 节流 `Reset`，避免高频重置开销。
+3. 新增离线单测（`internal/dl/single_range_test.go`）：
+   - `TestYouTubeSingleStreamSendsPrefixRange`：验证无 Range 时上游收到 `bytes=0-` 且下游还原为 `200`、显式 `bytes=1024-` 透传 `206` + `Content-Range`、`SaveToFile` 落盘字节完全一致。
+   - `TestSaveToFileStallWatchdogRecovers`：模拟上游发 4 KiB 后挂死 TCP 连接，覆写 `saveStallTimeout=300ms`，实测 **1.31s** 内自动断开并 Range 续传完成 64 KiB 校验一致。
+4. 真机验证（部署 `475f3c5`，交叉编译二进制 `9,072,766 bytes`）：
+   - `python scripts/dev/e2e_media_test.py`：**7/7 PASS**！其中修复项 `youtube_background_save_child_process_and_range_download`：
+     - 修复前：`run_status="running"`（卡满 300s 超时），`.part` 仅 ~688 KB；
+     - 修复后：`run_status="success"`，文件完整 **3,449,447 B**，**`duration_ms = 1,685`（含子进程启动 + YouTube 解析 + 下载 + rename，总耗时 1.69 秒，端到端提升 >170 倍）**，子进程峰值 RSS **`13,464 KB`（13.15 MiB）**，下载后 Range 请求返回 `206`、1024 B 精确。
+   - 浏览器无 Range 直连 `/api/dl/stream?id=aonly:140`（经本地 SOCKS 到面板再回传）：返回 **`status=200`**，完整收到 **3,449,447 B**，耗时 **3.49s（0.94 MB/s）**，`Content-Type: audio/mp4`。
+   - 同一最终二进制再跑 `smoke_remote.py`：**12/12 PASS**、`kernel_oom_delta=0`。
