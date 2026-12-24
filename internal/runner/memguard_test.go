@@ -142,16 +142,41 @@ func TestShouldManageWarnBandHysteresisShmem(t *testing.T) {
 	}
 }
 
-func TestHardCurrentKillBytes(t *testing.T) {
-	if hardCurrentKillBytes(64<<20) != (64<<20)*88/100 {
-		t.Fatalf("unexpected tripwire %d", hardCurrentKillBytes(64<<20))
+func TestDecideCurrentBandHysteresisAndGrace(t *testing.T) {
+	max := int64(64 << 20)
+	mk := func(curPct int64, shmem int64) memSample {
+		return memSample{Current: max * curPct / 100, Max: max, Shmem: shmem}
 	}
-	if hardCurrentKillBytes(0) != 0 {
-		t.Fatal("zero max must return 0")
+	// Fresh entry at 86% (<93% wall, held 0ms) -> hold (SIGSTOP + sync).
+	if got := decideCurrentBand(mk(86, 0), 0); got != curBandHold {
+		t.Fatalf("86%% first tick want hold, got %v", got)
 	}
-	// 88% must sit below emergencyGrace danger and well below 92% old hard wall so
-	// clean-cache-pinned cgroups get relief before kernel OOM selects the daemon.
-	if hardCurrentKillBytes(64<<20) >= hardWallBytes(64<<20) {
-		t.Fatal("hard current tripwire must be lower than 92% hard wall")
+	// Dirty cache still above 85% after 900ms grace -> kill.
+	if got := decideCurrentBand(mk(87, 0), currentGraceFlush); got != curBandKill {
+		t.Fatalf("held past 800ms unflushed want kill, got %v", got)
+	}
+	// Shmem present: after 200ms grace -> kill even though 800ms flush grace not reached.
+	if got := decideCurrentBand(mk(86, 10<<20), currentGraceShmem); got != curBandKill {
+		t.Fatalf("shmem held past 200ms want kill, got %v", got)
+	}
+	// Shmem at 100ms (<200ms) still in hold (gives chance to stop cleanly).
+	if got := decideCurrentBand(mk(86, 10<<20), 100*time.Millisecond); got != curBandHold {
+		t.Fatalf("shmem 100ms want hold, got %v", got)
+	}
+	// Dropped into 72%-85% middle zone while holding -> still hold (don't release half-flushed).
+	if got := decideCurrentBand(mk(78, 0), time.Second); got != curBandHold {
+		t.Fatalf("78%% middle zone want hold, got %v", got)
+	}
+	// Dropped below 72% -> resume (innocent jobs survive once dirty cache flushed).
+	if got := decideCurrentBand(mk(60, 0), time.Second); got != curBandResume {
+		t.Fatalf("60%% want resume, got %v", got)
+	}
+	// Instant 94% Current bypasses grace -> immediate kill.
+	if got := decideCurrentBand(mk(94, 0), 0); got != curBandKill {
+		t.Fatalf("94%% want immediate kill, got %v", got)
+	}
+	// Invalid max -> normal.
+	if got := decideCurrentBand(memSample{}, time.Hour); got != curBandNormal {
+		t.Fatalf("invalid max want normal, got %v", got)
 	}
 }

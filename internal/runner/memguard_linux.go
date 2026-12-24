@@ -304,7 +304,7 @@ func runMemGuardLoop() {
 	defer ticker.Stop()
 
 	pausedAt := map[*Handle]time.Time{}
-	var emergencySince time.Time
+	var emergencySince, curHighSince time.Time
 	lastLog := time.Now()
 	idleTicks := 0
 	lastSync := time.Time{}
@@ -326,6 +326,7 @@ func runMemGuardLoop() {
 				delete(pausedAt, h)
 			}
 			emergencySince = time.Time{}
+			curHighSince = time.Time{}
 			idleTicks++
 			if idleTicks > 400 { // ~2s idle
 				guardRegMu.Lock()
@@ -358,6 +359,7 @@ func runMemGuardLoop() {
 				delete(pausedAt, h)
 			}
 			emergencySince = time.Time{}
+			curHighSince = time.Time{}
 			continue
 		}
 
@@ -390,21 +392,42 @@ func runMemGuardLoop() {
 		killAt := s.Max * killPct / 100
 		warnAt := s.Max * warnPct / 100
 
-		// Hard tripwire on REAL cgroup memory.current (includes clean page cache that
-		// lowered `eff`). Never let any active background job group hold the cgroup at
-		// the 100% wall where the kernel OOM killer picks the panel/sshd.
-		if s.Current >= hardCurrentKillBytes(s.Max) {
+		// Hysteresis throttle on REAL cgroup memory.current (includes dirty/clean page cache
+		// left by prior jobs). Freeze job writers with SIGSTOP so Current cannot climb to
+		// 100% while sync() flushes dirty cache; resume if drained, kill if unflushable.
+		switch act := decideCurrentBand(s, time.Since(curHighSince)); act {
+		case curBandHold:
+			if curHighSince.IsZero() {
+				curHighSince = now
+				syscall.Sync() // immediate writeback kick on entry
+			}
 			for _, h := range handles {
-				reason := fmt.Sprintf("cgroup memory guard: memory.current %s reached >=%.0f%% of %s ceiling (immediate kill to protect panel and sshd)", fmtBytes(uint64(s.Current)), float64(currentHardKillPct), fmtBytes(uint64(s.Max)))
+				if _, isP := pausedAt[h]; !isP {
+					pauseHandle(h)
+					pausedAt[h] = now
+				}
+			}
+			doSync(now)
+			continue
+		case curBandResume:
+			curHighSince = time.Time{}
+			if len(pausedAt) > 0 && eff < s.Max*warnPct/100 {
+				for h := range pausedAt {
+					resumeHandle(h)
+					delete(pausedAt, h)
+				}
+				continue
+			}
+		case curBandKill:
+			for _, h := range handles {
+				reason := fmt.Sprintf("cgroup memory guard: memory.current %s stayed >=%d%% of %s for %s unflushed (shmem %s); killed to protect ceiling", fmtBytes(uint64(s.Current)), currentPausePct, fmtBytes(uint64(s.Max)), time.Since(curHighSince).Round(time.Millisecond), fmtBytes(uint64(s.Shmem)))
 				h.oomKilled.Store(true)
 				h.oomReason.Store(&reason)
 				signalHandleKill(h)
 				delete(pausedAt, h)
 			}
+			curHighSince = time.Time{}
 			syscall.Sync()
-			emergencySince = time.Time{}
-			fmt.Fprintf(os.Stderr, "[nano-memguard] HARD CURRENT KILL: current=%s eff=%s max=%s shmem=%s dirty=%s\n",
-				fmtBytes(uint64(s.Current)), fmtBytes(uint64(eff)), fmtBytes(uint64(s.Max)), fmtBytes(uint64(s.Shmem)), fmtBytes(uint64(s.Dirty)))
 			continue
 		}
 
