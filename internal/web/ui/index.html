@@ -293,6 +293,25 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
     <section id="page-tools" class="page hidden">
       <div class="topbar"><h1>小工具与全局设置</h1></div>
       <div class="card">
+        <h3 style="margin-top:0">📡 存活监控（轻量 Uptime Kuma 替代）</h3>
+        <p class="muted">定时巡检 HTTP(S) / TLS 证书到期 / TCP 端口 / DNS，连续失败达到阈值才判定故障（防网络抖动误报），仅在「异常 ↔ 恢复」翻转时发送告警（自动复用下方通知 Webhook 或已配置的 Telegram Bot，也可单独指定 Webhook）。勾选公开的项目会出现在免登录状态页 <a href="/status" target="_blank">/status</a>（<strong>只公开名称、延迟和 24h 可用率，绝不泄露监控 URL 或内网地址</strong>）。</p>
+        <div class="row">
+          <div class="col"><label>名称</label><input id="monName" placeholder="我的官网"></div>
+          <div class="col"><label>监控地址（https://...、host:port 或域名）</label><input id="monURL" placeholder="https://example.com 或 1.2.3.4:22"></div>
+        </div>
+        <div class="row" style="align-items:flex-end">
+          <div class="col"><label>间隔（秒，最低 15）</label><input id="monInterval" type="number" value="60" min="15"></div>
+          <div class="col"><label>连续失败几次告警</label><input id="monFailN" type="number" value="2" min="1" max="20"></div>
+          <div class="col"><label>自定义告警 Webhook（可选）</label><input id="monWebhook" placeholder="留空复用全局通知/TG Bot"></div>
+        </div>
+        <div class="row" style="align-items:center;margin-top:6px">
+          <label style="margin:0"><input type="checkbox" id="monPublic" checked style="width:auto"> 在公开状态页显示</label>
+          <button class="primary" onclick="createMonitor()">添加监控</button>
+          <button onclick="loadMonitor()">刷新列表</button>
+        </div>
+        <div id="monList" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
         <h3 style="margin-top:0">📦 文件闪传（临时分享 · 限时 / 一次性下载）</h3>
         <p class="muted">拖拽文件到虚线框（或选择文件 / 填远程直链拉取）→ 生成分享链接发给别人。<strong>对方无需登录面板</strong>即可下载；文件存在小鸡磁盘上（流式写入 32KiB 缓冲不占内存，受最低磁盘水位保护），默认 1 小时过期自动删除。适合临时把某个大文件从小鸡发给手机/另一台电脑。</p>
         <div id="dropZone" style="border:2px dashed var(--border,#888);border-radius:8px;padding:16px;text-align:center;cursor:pointer" onclick="el('dropFileInput').click()">
@@ -1065,6 +1084,7 @@ async function loadSettings() {
   loadS3Target();
   loadTgBot();
   loadDropList();
+  loadMonitor();
 }
 
 function fmtSize(n) {
@@ -1118,6 +1138,68 @@ async function loadDropList() {
         + '</div>';
     }).join('');
   } catch (e) { el('dropList').innerHTML = '<p class="muted">加载失败：' + esc(e.message) + '</p>'; }
+}
+
+async function loadMonitor() {
+  try {
+    const r = await api('/api/monitor');
+    const items = r.items || [];
+    if (!items.length) { el('monList').innerHTML = '<p class="muted">暂无监控项。</p>'; return; }
+    el('monList').innerHTML = items.map(it => {
+      const st = it.state.status;
+      const color = st === 'up' ? '#1a7f37' : (st === 'down' ? '#cf222e' : '#888');
+      const stTxt = st === 'up' ? '正常' : (st === 'down' ? '异常' : '待检测');
+      const t = it.target;
+      const cert = it.state.tls_days_left > 0 ? (' · TLS剩 ' + it.state.tls_days_left + '天') : '';
+      return '<div class="row" style="align-items:center;border-bottom:1px solid rgba(128,128,128,0.15);padding:6px 0">'
+        + '<div class="col"><div><b style="color:' + color + '">●</b> <b>' + esc(t.name) + '</b> <span class="muted" style="font-size:12px">' + esc(t.url) + '</span></div>'
+        + '<div class="muted" style="font-size:12px">24h可用率 ' + it.uptime_24h.toFixed(2) + '% · 延迟 ' + (it.state.last_ms || 0) + 'ms' + cert + (t.public ? ' · 公开' : '') + (!t.enabled ? ' · 已暂停' : '') + ' · ' + esc(it.state.last_msg || '') + '</div></div>'
+        + '<button class="sm" onclick="checkMonitorNow(\'' + t.id + '\')">立即检测</button>'
+        + '<button class="sm" onclick="toggleMonitor(\'' + t.id + '\', ' + t.enabled + ')">' + (t.enabled ? '暂停' : '启用') + '</button>'
+        + '<button class="sm danger" onclick="delMonitor(\'' + t.id + '\')">删除</button>'
+        + '</div>';
+    }).join('');
+  } catch (e) { el('monList').innerHTML = '<p class="muted">加载失败：' + esc(e.message) + '</p>'; }
+}
+
+async function createMonitor() {
+  const url = el('monURL').value.trim();
+  if (!url) return toast('请填写监控地址', 'err');
+  try {
+    await api('/api/monitor', {method:'POST', body: JSON.stringify({
+      name: el('monName').value.trim() || url,
+      url: url,
+      interval_sec: parseInt(el('monInterval').value || '60', 10),
+      fail_threshold: parseInt(el('monFailN').value || '2', 10),
+      webhook: el('monWebhook').value.trim(),
+      enabled: true,
+      public: el('monPublic').checked
+    })});
+    el('monName').value = ''; el('monURL').value = ''; el('monWebhook').value = '';
+    toast('已添加监控');
+    await loadMonitor();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function checkMonitorNow(id) {
+  try { await api('/api/monitor/' + encodeURIComponent(id) + '/check', {method:'POST', body:'{}'}); await loadMonitor(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+async function toggleMonitor(id, enabled) {
+  try {
+    const r = await api('/api/monitor');
+    const it = (r.items || []).find(x => x.target.id === id);
+    if (!it) return;
+    const t = Object.assign({}, it.target, {enabled: !enabled});
+    await api('/api/monitor/' + encodeURIComponent(id), {method:'PUT', body: JSON.stringify(t)});
+    await loadMonitor();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function delMonitor(id) {
+  try { await api('/api/monitor/' + encodeURIComponent(id), {method:'DELETE'}); await loadMonitor(); toast('已删除监控'); }
+  catch (e) { toast(e.message, 'err'); }
 }
 
 async function deleteDrop(id) {

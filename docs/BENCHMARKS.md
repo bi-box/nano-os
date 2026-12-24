@@ -422,3 +422,19 @@ python scripts/dev/smoke_remote.py
 - 真机 CPU 为共享 vCPU Intel Xeon E5-2696 v3 @ 2.30GHz，`BenchmarkEncryptDecryptStream1MiB`（含 2 次 100k 轮 PBKDF2）：**262.98 ms/op（3.99 MB/s），最大进程 RSS 14,400 KB（14.06 MiB，含整个独立 Go 测试运行时与测试缓冲）**。典型几十 KB 备份加解密 CPU 时间约 15–25ms（PBKDF2 单次 ~130ms，对每天一次的备份可忽略，且抗离线暴力破解）。
 - 部署合并版后跑 `python scripts/dev/smoke_remote.py`：**12/12 PASS**（`docs/smoke_result.json`），内核 `oom_kill` 增量 **0**，套件后守护进程 `VmRSS = 10.53 MiB`、`cgroup memory.current = 27.82 MiB`，与未加闪传/加密前基线一致（新模块空闲仅占用常驻内存几百 KB 状态结构）。
 - 合并后静态二进制实测 **`8,822,910 bytes`（8.41 MiB）**，`go vet ./...`、`GOOS=linux go vet ./...`、全量 `go test -count=1 ./...` 全部通过。
+
+## 23. M3 超轻 Uptime Kuma 替代 `monitor`（含状态页体积与分配极致瘦身，2026-12-24 19:32 CST）
+
+- **功能**：`internal/monitor` + Web API `/api/monitor*` + 公开免登录状态页 `GET /status`（HTML 60s 自动刷新）与 `GET /status.json` + CLI `nano monitor --once` + 面板「小工具与设置」页监控卡片。
+- **巡检与防抖设计**：
+  - 直接复用 `tools.Probe`（HTTP(S) 状态码/延迟/TLS 证书剩余天数、`host:port` TCP 端口、DNS 解析）。
+  - **连续失败阈值防抖**：默认连续失败 2 次才确认 DOWN（首次失败仅记入 24h 可用率样本，不触发告警），避免小鸡抖动/节点闪断乱发告警；**仅在 `DOWN` 确认时发一次异常告警、恢复在线时发一次恢复通知**，持续故障不重复轰炸。
+  - **证书到期预警**：TLS 剩余天数 ≤ `cert_warn_days`（默认 7 天，`-1` 关闭）时每 24h 最多告警一次。
+  - **告警通道零配置复用**：单目标自定义 `webhook`（支持 `http(s)://`、`tgbot://`）→ 未填时回落到全局 `settings.NotifyURL` → 再回落到已启用的 Telegram Bot（`tgbot.json` 的 token + owner chat_id），已在面板配过 TG Bot 或通知 Webhook 的用户开箱即收告警。
+  - **调度与并发内存边界**：单一 2s tick 调度协程 + 信号量限制**最多 3 个并发探测**（200 个目标同时到期也不会起 200 个并发请求撑爆内存）；目标级 `inFlight` 防同一目标重入；退出 `Run` 时等待在途探测（派生自 `guardCtx`，取消即中止）收尾，不泄漏 goroutine。
+- **写放大与内存极致控制（本轮自纠两次）**：
+  1. **状态快照防抖写盘**：`monitor.json`（0600 原子写）只在「增删改配置、状态翻转（up↔down/unknown）」或「有脏数据且距上次落盘 ≥ 5 分钟」时才写盘，**稳态例行探测 20 次连续成功 0 次磁盘写**（测试 `TestDiskWriteDebouncingOnRoutineProbes` 显式比对 mtime 断言通过）。
+  2. **拒绝引入 `html/template` 的 2.1MB 体积税**：初版用标准库 `html/template` 渲染状态页，交叉编译二进制实测从基线暴涨至 **`10,907,774 bytes`**（比 8.82MB 基线多出 **+2.08 MB** 模板解析/JS-CSS 转义引擎代码）。改为 `strings.Builder` 预分配 + 每个动态字符串显式 `html.EscapeString` 后，二进制回落至 **`8,966,270 bytes`**（较监控前 `8,822,910` 仅增加 **143 KB**，完整功能含 CLI/API/UI 全在里面），并用 `TestRenderStatusHTMLEscapesMaliciousName` 验证 `<script>` 名称被完整转义、无 XSS。
+  3. **公开快照零历史深拷贝**：初版 `PublicSnapshot` 调 `List()` 把 20 目标 × 360 条历史样本全部深拷贝（实测 **194.6 KB/op、25 allocs/op、24.1 µs/op**），只为算一个可用率。改为锁内直接算 `uptime24h` 后，实测降至 **`1,544 B/op`、`4 allocs/op`、`4.59 µs/op`**（分配内存 **-99.2%**，速度 **5.2×**）。
+- **隐私脱敏**：公开 `/status` 与 `/status.json` 只输出名称、状态、24h 可用率、延迟、正数 TLS 剩余天数，**绝不输出 URL（可能是内网 `10.x` 地址）、Webhook、错误详情或 `Public=false` 的监控项**（Web 集成测试 `TestMonitorAPIAuthPublicSanitizationAndCRUD` 断言响应体不含内网 URL 与私有监控名）。管理接口全部位于 `/api/` 下，受登录会话 + 跨源 Origin CSRF 拒绝保护（测试覆盖未登录 401、跨源 403）。
+- **测试与体积**：`internal/monitor` 7 个单测/benchmark + `internal/web` 集成测试全过；`go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS 语法检查通过。静态二进制 `8,966,270 bytes`（8.55 MiB）。

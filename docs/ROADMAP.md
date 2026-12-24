@@ -35,16 +35,16 @@
 - 存储优化：`state.json` 增量 WAL 或 SQLite 取舍重评（仅当任务数 > 2000 时）。
 
 ### 🌱 M3 — “无数个牛到炸的小工具”候选池（按价值/内存比排序，每个做成 `nano <tool>` + 面板一键入口）
-1. **文件闪传 / 临时分享 `drop`**（替代 transfer.sh / 文件快递柜）：浏览器拖拽上传 → 落盘配额检查 → 生成一次性/限时下载链接；支持从 URL 拉取后分享。预估 RSS 增量 < 2MB。
+1. **✅ 文件闪传 / 临时分享 `drop`（已实现，见 BENCHMARKS §21）**（替代 transfer.sh / 文件快递柜）：浏览器拖拽上传 → 落盘配额检查 → 生成一次性/限时下载链接；支持从 URL 拉取后分享。预估 RSS 增量 < 2MB。
 2. **UPnP/DDNS + IPv6 入口管家 `ddns`**（替代 50MB 的 ddns-go 部分场景）：支持 Cloudflare / 阿里云 DNS API，IPv6 变动自动改 AAAA 记录（小鸡 IPv6 价值极高！）。预估 RSS < 1MB。
-3. **超轻 Uptime Kuma 替代 `monitor`**：HTTP/TCP/Ping(ICMP 不可用时 TCP)/TLS 证书到期巡检 + 状态页公开页 + 异常 Webhook/TG 告警 + 连续失败防抖。预估 RSS 增量 < 2MB。
+3. **✅ 超轻 Uptime Kuma 替代 `monitor`（已实现，2026-12-24，见 BENCHMARKS §23）**：HTTP/TCP：HTTP/TCP/Ping(ICMP 不可用时 TCP)/TLS 证书到期巡检 + 状态页公开页 + 异常 Webhook/TG 告警 + 连续失败防抖。预估 RSS 增量 < 2MB。
 4. **批量图片压缩/缩略图 `img`**（纯 Go `image/jpeg` + `image/png`，WebP 需无 CGO 编码方案评估）：证件照改尺寸、HEIC/相机大图压缩（限制并发 1、解码像素上限防内存爆）。注意：大图解码需严格 `RLIMIT` 子进程化。
 5. **Markdown → 静态站点 / 文档生成器 `site`**（纯 Go Markdown 子集渲染 + 模板，替代 Hugo/Node）：博客一键发布到内置静态目录。
 6. **RSS/订阅聚合与全文抓取 `rss`**（`encoding/xml` 流式解析 + HTML 正文提取）：低内存 RSS 阅读器 API + 定时摘要推 Telegram，替代 Miniflux+Postgres（~100MB）。
 7. **密码库 / 机密令牌保险柜 `vault`**（AES-GCM + Argon2/PBKDF2，纯标准库 `crypto/aes`/`crypto/cipher`）：替代 Vaultwarden 的一半场景（单人/小团队加密记事与 TOTP 动态口令生成！TOTP 仅 `crypto/hmac` 20 行）。
 8. **短链接 + 访问统计 `s`**：带过期、密码、点击统计（内存环形计数 + 定期刷盘）。
 9. **Git 轻量同步器（无 git 二进制）**：直接调 GitHub/GitLab tarball API（已实现基础）+ 增量 diff 对比，替代 git pull（git 在 64MB 上 clone 大库会 OOM）。
-10. **定时备份到对象存储（S3 兼容 PUT）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。
+10. **✅ 定时备份到对象存储（S3 兼容 PUT，含 AES-256-GCM 端到端加密，BENCHMARKS §22）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。
 11. **内网穿透客户端（纯 Go WebSocket/TCP 反向隧道 `tunnel`）**：小鸡在 NAT 后，用 `tunnel` 连到任何有公网的服务器暴露本地端口（替代 frpc ~15MB RSS）。
 12. **网络诊断箱**：MTR/Traceroute 纯 UDP/TCP 探测（无需 raw socket CAP_NET_RAW）、端口连通矩阵、`whois` 到期提醒（域名到期监控，TCP 43 查询即可）。
 13. **✅ Telegram Bot 控制端（已内置进面板，2026-12-24 实现）**：`internal/tgbot` + `nano` 守护进程内置 long polling（无需 `nano bot` 单独进程、零公网回调、不占 80 端口）。支持 `/status` `/tasks` `/runs` `/run` `/stop` `/dl` `/save` `/help`；严格 `chat_id` 白名单鉴权（陌生人一律静默忽略，仅 `/id` 回显其自身 Chat ID 便于首次配置）；启动 `offset=-1` 跳过积压防重启重放；token 存 `data/tgbot.json`(0600) 打码显示，面板支持一键测试连接并发送测试消息。

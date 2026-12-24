@@ -18,12 +18,14 @@ import (
 
 	"nano/internal/core"
 	"nano/internal/dl"
+	"nano/internal/monitor"
 	"nano/internal/runner"
 	"nano/internal/s3"
 	"nano/internal/sched"
 	"nano/internal/store"
 	"nano/internal/sub"
 	"nano/internal/sysmon"
+	"nano/internal/tgbot"
 	"nano/internal/tools"
 	"nano/internal/tunnel"
 	"nano/internal/web"
@@ -51,6 +53,8 @@ func main() {
 		cmdSpeed(args)
 	case "probe":
 		cmdProbe(args)
+	case "monitor":
+		cmdMonitor(args)
 	case "backup":
 		cmdBackup(args)
 	case "decrypt-backup", "s3-decrypt":
@@ -92,6 +96,7 @@ func printHelp() {
 原生小工具:
   speed [--sec 4]                      Cloudflare 上下行带宽测速
   probe <https://... | host:port | 域名> HTTP / TLS 证书到期 / TCP / DNS 探测
+  monitor --once [--data <目录>]        立即执行一轮监控巡检并打印存活/延迟/TLS 剩余天数（后台定时巡检随 serve 自动运行）
 
 备份到对象存储 (S3 / Cloudflare R2 / Backblaze B2):
   backup --endpoint <URL> --bucket <桶> [--key <对象键>] [--data <目录>]
@@ -155,6 +160,7 @@ func cmdServe(args []string) {
 	// Telegram Bot long-polling control (only active when configured & enabled).
 	go srv.StartTGBot(guardCtx)
 	go srv.StartDropCleaner(guardCtx)
+	go srv.StartMonitor(guardCtx)
 
 	sc.Start()
 	go func() {
@@ -405,6 +411,52 @@ func cmdDecryptBackup(args []string) {
 		fatal("decrypt-backup failed: %v", err)
 	}
 	fmt.Printf("恢复成功: %s -> %s (全部分帧 GCM 认证通过)\n", *inPath, *outDir)
+}
+
+func cmdMonitor(args []string) {
+	fs := flag.NewFlagSet("monitor", flag.ExitOnError)
+	once := fs.Bool("once", false, "run one check pass now and print results")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "nano data directory")
+	fs.Parse(args)
+	absData, err := filepath.Abs(*dataDir)
+	if err != nil {
+		fatal("data dir: %v", err)
+	}
+	// Never call store.Open here: subcommands must not touch the daemon's live DB.
+	// Fallback alert target comes from tgbot.json on disk if Telegram Bot is enabled.
+	m, err := monitor.Open(absData, func() string {
+		if cfg, err := tgbot.LoadConfig(absData); err == nil && cfg != nil && cfg.Enabled && cfg.Token != "" && cfg.ChatID != "" {
+			return "tgbot://" + cfg.Token + "/" + cfg.ChatID
+		}
+		return ""
+	})
+	if err != nil {
+		fatal("open monitor: %v", err)
+	}
+	items := m.List()
+	if !*once {
+		fmt.Printf("已配置 %d 个监控项（后台定时巡检由 nano serve 守护进程自动执行）。加 --once 立即巡检一轮。\n", len(items))
+		for _, it := range items {
+			fmt.Printf("  [%s] %-20s %s  状态=%s 间隔=%ds\n", it.Target.ID[:8], it.Target.Name, it.Target.URL, it.State.Status, it.Target.IntervalSec)
+		}
+		return
+	}
+	ctx := context.Background()
+	for _, it := range items {
+		if !it.Target.Enabled {
+			continue
+		}
+		res, err := m.CheckNow(ctx, it.Target.ID)
+		if err != nil {
+			fmt.Printf("  %-24s 检测失败: %v\n", it.Target.Name, err)
+			continue
+		}
+		cert := ""
+		if res.State.TLSDaysLeft > 0 {
+			cert = fmt.Sprintf("  TLS剩余=%d天", res.State.TLSDaysLeft)
+		}
+		fmt.Printf("  %-24s %-7s %5dms  24h可用率=%.1f%%%s  %s\n", res.Target.Name, res.State.Status, res.State.LastMS, res.Uptime24h, cert, res.State.LastMsg)
+	}
 }
 
 func cmdSys(args []string) {
