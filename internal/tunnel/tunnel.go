@@ -335,8 +335,41 @@ func (m *Manager) buildCommand(sshBin string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+const (
+	tunnelInitialBackoff = 3 * time.Second
+	tunnelMaxBackoff     = 30 * time.Second
+	// A tunnel that stayed up this long is considered healthy; its reconnect backoff
+	// resets so a later single drop recovers in 3s instead of the accumulated max.
+	tunnelStableUptime = 60 * time.Second
+)
+
+// growBackoff doubles the reconnect delay, capped at tunnelMaxBackoff.
+func growBackoff(cur time.Duration) time.Duration {
+	if cur < tunnelInitialBackoff {
+		cur = tunnelInitialBackoff
+	}
+	cur *= 2
+	if cur > tunnelMaxBackoff {
+		return tunnelMaxBackoff
+	}
+	return cur
+}
+
+// backoffAfterExit returns the delay to wait before the next reconnect attempt and
+// the backoff to use for the attempt after that. A tunnel that ran stably resets to
+// the initial delay; rapid crash loops keep backing off exponentially.
+func backoffAfterExit(cur, uptime time.Duration) (wait, next time.Duration) {
+	if cur < tunnelInitialBackoff {
+		cur = tunnelInitialBackoff
+	}
+	if uptime >= tunnelStableUptime {
+		return tunnelInitialBackoff, growBackoff(tunnelInitialBackoff)
+	}
+	return cur, growBackoff(cur)
+}
+
 func (m *Manager) supervise(gen uint64) {
-	backoff := 3 * time.Second
+	backoff := tunnelInitialBackoff
 	for {
 		m.mu.Lock()
 		if gen != m.gen {
@@ -404,9 +437,7 @@ func (m *Manager) supervise(gen uint64) {
 			case <-m.stopSignal(gen):
 				return
 			}
-			if backoff < 30*time.Second {
-				backoff *= 2
-			}
+			backoff = growBackoff(backoff)
 			continue
 		}
 
@@ -464,8 +495,10 @@ func (m *Manager) supervise(gen uint64) {
 		}()
 
 		// Wait for process exit or explicit stop (kill on stop).
+		startedAt := time.Now()
 		select {
 		case werr := <-done:
+			wait, next := backoffAfterExit(backoff, time.Since(startedAt))
 			m.mu.Lock()
 			if gen == m.gen {
 				m.st.Running = false
@@ -480,13 +513,11 @@ func (m *Manager) supervise(gen uint64) {
 			}
 			m.mu.Unlock()
 			select {
-			case <-time.After(backoff):
+			case <-time.After(wait):
 			case <-m.stopSignal(gen):
 				return
 			}
-			if backoff < 30*time.Second {
-				backoff *= 2
-			}
+			backoff = next
 		case <-m.stopSignal(gen):
 			_ = cmd.Process.Kill()
 			<-done

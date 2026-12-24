@@ -300,3 +300,45 @@ python scripts/dev/smoke_remote.py
 
 - 正确性：`TestTopRunsMatchesReference` 用 3000 条含大量同 `StartedAt` 并列值的随机数据，对 4 种 `taskFilter` × 4 种 `limit`（1/5/60/500）与全量排序参考实现逐一比对 ID 序列，100% 一致。
 - 静态二进制：**8,683,646 bytes（8.28 MiB）**；`go vet`（win/linux）、全量 `go test -count=1 ./...`、交叉编译全过。
+
+## 19. 沙箱 RSS 采样器零分配 + memguard 5ms 采样与故障安全加固（2026-12-24 09:30 CST，接力第 9 轮）
+
+### 19.1 `internal/runner/sandbox_linux.go` `sampleTreeRSS` 零分配改造
+
+- **问题**：每个运行中任务每 250ms 调一次 `sampleTreeRSS`。旧实现 `os.ReadDir("/proc")` + 每 PID `os.ReadFile(/proc/<pid>/stat)`，再对选中 PID 二次打开 `/proc/<pid>/status` + `bufio.NewScanner`（每 PID 4 KiB 缓冲），单次扫描约 **103 KB 堆分配 / 609 allocs**，多任务并发线性叠加，在 64 MiB 主机上持续制造 GC 压力。
+- **优化**：
+  1. 单次 `/proc/<pid>/stat` 原始 syscall 读取，同时取 `ppid`/`pgrp`/`rss(pages)`（`stat` 的 rss 与 `VmRSS` 同源 mm 计数器），省掉第二次 status 打开与 Scanner 缓冲。
+  2. `syscall.ReadDirent` 复用 8 KiB 缓冲解析 `linux_dirent64`；stat 行按字节解析（comm 含空格/括号用最后一个 `)` 切分），不产生 string/slice 临时对象。
+  3. 复用 pstats/children map 与 queue/pids 切片；整次扫描+选择持锁，入口 `atomic.AddUint64` 取号，扫描期间到达的并发调用合并到同一份快照（单飞）。
+- **目标机实测**（Dallas 1C 容器，11 个进程；`go test -c` 交叉编译测试二进制在真机执行）：
+
+| 指标 | 旧实现 | 新实现 | 变化 |
+| --- | --- | --- | --- |
+| 堆分配字节（单次扫描） | **102,839–103,594 B/op** | **344 B/op** | **-99.7%** |
+| 分配次数 | **609–613 allocs/op** | **13 allocs/op** | **-97.9%** |
+| 耗时（同轮真机，共享 vCPU 有抖动） | 1.34–2.6 ms/op | 0.18–0.30 ms/op | 约 5–10 倍 |
+| 8 并发调用耗时 | 1.08–2.28 ms/op | 0.29–0.32 ms/op | 约 4–7 倍 |
+
+- **正确性**：`TestSampleTreeRSSAgreesWithLegacy` 真机对比子树 RSS 11,080 KiB vs 11,308 KiB（同一 PID 集合，差 <2%）；`TestSampleTreeRSSConcurrentCoalescing` 8 goroutine × 200 次并发合并通过（该测试曾抓出第一版无锁 singleflight 的空结果竞态）；`TestParseProcStatBytes` 覆盖含括号/空格 comm 与截断行。
+
+### 19.2 memguard 故障安全加固（真机 smoke 暴露的缺陷修复）
+
+- **现象**：部署 RSS 采样优化后首跑 `smoke_remote.py` 得 11/12，`memguard_tmpfs_bomb_survival` 失败：`kernel_oom_delta=1`，nano 守护进程被内核 OOM 杀掉并由 supervisor 重启，run 被标 `interrupted`。日志：`[nano-memguard] throttling: eff=49.6 MiB (shmem=43.0 MiB) current=64.0 MiB max=64.0 MiB` 后守护进程重启。
+- **根因**：① 25ms 采样周期对 tmpfs 炸弹过粗，`dd` 写 tmpfs 可在单个 tick 内从 70% 警告带下方直接跳到 80% 紧急带（本次单 tick 增约 9 MB）；② 更关键的是采样函数用 `os.ReadFile`/字符串解析，遇到瞬时读失败（EINTR 等）时旧逻辑会**恢复所有已暂停任务**（SIGCONT），被暂停的 tmpfs 写入者立刻继续写穿 cgroup 硬顶，内核 OOM killer 选中匿名 RSS 最大的 nano 守护进程；③ 紧急带固定 3s pause+sync 宽限，对不可回收的 shmem 无意义且当前已贴 64 MiB 硬墙。
+- **修复**：
+  1. 采样周期 25ms → **5ms**；新增 `guardSampler`：一次性解析 cgroup 目录，之后用原始 syscall + 字节解析读取 `memory.max`/`memory.current`/`memory.stat`（`EINTR` 自动重试）；`parseMemStat` 改为字节级解析。目标机 `BenchmarkGuardSamplerSample` 实测 **96 B/op、3 allocs/op、80–134 µs/op**（5ms tick ≈ 活跃任务期间 1.6–2.7% 单核；无任务 2s 后循环自动退出，空闲零开销）。
+  2. **采样失败时不再恢复暂停任务**（fail-safe 保持暂停）；只有拿到有效样本且压力回落到 62% 以下才 SIGCONT。
+  3. 新增 `emergencyNeedsImmediateKill` / `adjustPausedAction`：紧急带若 `memory.current >= 92% memory.max` 或 `shmem >= 4 MiB`，跳过 3s 宽限立即 SIGKILL 全部受管任务；警告带中已暂停且 shmem ≥ 4 MiB 同时贴硬墙的任务同样立即击杀（纯 dirty page 且有 headroom 时仍保留 pause+sync 写回宽限）。单测 `TestEmergencyNeedsImmediateKill`（7 分支）、`TestAdjustPausedActionShortensGraceAtHardWall`、`TestParseInt64Bytes`、`TestGuardSamplerReadsThisCgroup` 全过。
+- **真机回归**（部署后重跑 `smoke_remote.py`，**12/12 PASS**，`docs/smoke_result.json`）：
+  - `memguard_tmpfs_bomb_survival`：**status=oom_killed，kernel_oom_delta=0**，守护进程全程存活，结束后 `cgroup memory.current` 回落到 21.34 MiB；
+  - `memguard_pagecache_surge_survival`：96 MiB 写盘 4.8s 成功，`kernel_oom_delta=0`；
+  - `rss_watchdog_kills_hog_without_kernel_oom`：峰值 24.43 MiB 整组点杀，内核 oom_kill 增量 0；
+  - 守护进程 `VmRSS` 10.32–10.33 MiB，套件前后 `memory.events.oom_kill` 计数不变。
+
+### 19.3 隧道重连退避复位
+
+- **问题**：`internal/tunnel` 的 supervise 退避 3s→6s→…→30s 从不清零，长时间稳定运行后偶发一次断线也要等历史累积到的 30s 才重连。
+- **修复**：`backoffAfterExit(backoff, uptime)`——连接存活 ≥60s 视为健康，断线后 3s 重连（下次失败再 6s）；快速崩溃循环仍按 3/6/12/24/30s 指数退避封顶。新增 `TestBackoffAfterExitResetsOnlyAfterStableUptime`。
+
+- **其它**：`internal/mp4` 新增 `BenchmarkMuxLiveStream` / `BenchmarkMuxVideoOnly`（真实闭区间 Range HTTP 输入，本地基线 40 段 128KiB+16KiB：**635 MB/s、637 KB/op、4374 allocs/op**；纯视频 2152 MB/s），供后续合并器优化对照。
+- 静态二进制体积：**8,695,934 bytes（8.29 MiB）**，较上轮 8,683,646 bytes 增加 12,288 bytes（12 KiB，含新采样器/安全逻辑）；`go vet ./...`（Windows + linux/amd64）、全量 `go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全部通过。

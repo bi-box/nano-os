@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func u32(v uint32) []byte {
@@ -257,5 +259,55 @@ func TestBuildInitSegmentUsesMVHDTimescaleNotTrackTimescale(t *testing.T) {
 	}
 	if dur != 197000 {
 		t.Fatalf("mvhd duration=%d (i.e. %.2fs), want 197000 units at timescale 1000 (197s)", dur, float64(dur)/float64(ts))
+	}
+}
+
+// BenchmarkMuxLiveStream measures end-to-end fMP4 merge throughput and allocations
+// with real closed-Range HTTP reads (http.ServeContent honors Range with 206).
+func BenchmarkMuxLiveStream(b *testing.B) {
+	benchmarkMux(b, true)
+}
+
+func BenchmarkMuxVideoOnly(b *testing.B) {
+	benchmarkMux(b, false)
+}
+
+func benchmarkMux(b *testing.B, withAudio bool) {
+	const nFrags = 40
+	vStream := buildFMP4Stream('V', nFrags, 500, 1000, 128*1024)
+	aStream := buildFMP4Stream('A', nFrags, 500, 1000, 16*1024)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v":
+			http.ServeContent(w, r, "v.m4s", time.Time{}, bytes.NewReader(vStream))
+		case "/a":
+			http.ServeContent(w, r, "a.m4s", time.Time{}, bytes.NewReader(aStream))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	client := srv.Client()
+	total := int64(len(vStream))
+	opt := MuxOptions{
+		Client:     client,
+		Video:      Source{URL: srv.URL + "/v"},
+		DurationMs: int64(nFrags) * 500,
+	}
+	if withAudio {
+		opt.Audio = &Source{URL: srv.URL + "/a"}
+		total += int64(len(aStream))
+	}
+	b.SetBytes(total)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		n, err := Mux(context.Background(), opt, io.Discard)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if n <= 0 {
+			b.Fatal("zero bytes")
+		}
 	}
 }

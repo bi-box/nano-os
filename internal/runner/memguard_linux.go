@@ -132,8 +132,175 @@ func sampleCgroupMem(procCgroupPath, sysRoot string) (memSample, bool) {
 	return *best, true
 }
 
+// guardSampler caches the resolved cgroup directory and reads memory.max/current/stat via
+// raw syscalls with byte parsing, so 5ms guard ticks allocate nothing beyond tiny path bytes.
+type guardSampler struct {
+	maxPath  string
+	curPath  string
+	statPath string
+	statBuf  []byte
+	maxBuf   [64]byte
+	curBuf   [64]byte
+}
+
+func newGuardSampler() *guardSampler {
+	dir, ok := resolveGuardCgroupDir()
+	if !ok {
+		return nil
+	}
+	return &guardSampler{
+		maxPath:  dir + "/memory.max",
+		curPath:  dir + "/memory.current",
+		statPath: dir + "/memory.stat",
+		statBuf:  make([]byte, 16<<10),
+	}
+}
+
+func (g *guardSampler) sample() (memSample, bool) {
+	var s memSample
+	b, ok := readFileRaw(g.maxPath, g.maxBuf[:])
+	if !ok {
+		return s, false
+	}
+	mv, ok := parseInt64Bytes(b)
+	if !ok || mv <= 0 {
+		return s, false
+	}
+	b, ok = readFileRaw(g.curPath, g.curBuf[:])
+	if !ok {
+		return s, false
+	}
+	cv, ok := parseInt64Bytes(b)
+	if !ok || cv < 0 {
+		return s, false
+	}
+	s = memSample{Current: cv, Max: mv, Effective: cv}
+	if b, ok := readFileRaw(g.statPath, g.statBuf); ok {
+		parseMemStat(b, &s)
+	}
+	return s, true
+}
+
+func readFileRaw(path string, buf []byte) ([]byte, bool) {
+	var fd int
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		fd, err = syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		return nil, false
+	}
+	n := 0
+	for n < len(buf) {
+		k, rerr := syscall.Read(fd, buf[n:])
+		if k > 0 {
+			n += k
+			continue
+		}
+		if k < 0 && rerr == syscall.EINTR {
+			continue
+		}
+		break
+	}
+	_ = syscall.Close(fd)
+	if n <= 0 {
+		return nil, false
+	}
+	return buf[:n], true
+}
+
+// parseInt64Bytes parses a decimal integer from a small file (e.g. "67108864\n").
+// Returns false for "max" or any non-numeric content.
+func parseInt64Bytes(b []byte) (int64, bool) {
+	var v int64
+	neg := false
+	started := false
+	for _, c := range b {
+		switch {
+		case c >= '0' && c <= '9':
+			v = v*10 + int64(c-'0')
+			started = true
+		case c == '-' && !started:
+			neg = true
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			if started {
+				if neg {
+					return -v, true
+				}
+				return v, true
+			}
+		default:
+			return 0, false
+		}
+	}
+	if !started {
+		return 0, false
+	}
+	if neg {
+		return -v, true
+	}
+	return v, true
+}
+
+// resolveGuardCgroupDir walks from the process cgroup up to the root and picks the
+// ancestor with the tightest finite memory.max (same rule as sampleCgroupMem).
+func resolveGuardCgroupDir() (string, bool) {
+	b, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", false
+	}
+	rel := "/"
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "0::") {
+			rel = strings.TrimSpace(line[3:])
+			break
+		}
+	}
+	if rel == "" || !strings.HasPrefix(rel, "/") {
+		rel = "/"
+	}
+	bestDir := ""
+	bestFree := int64(1 << 62)
+	p := rel
+	for depth := 0; depth < 32; depth++ {
+		dir := "/sys/fs/cgroup" + strings.TrimSuffix(p, "/")
+		if p == "/" {
+			dir = "/sys/fs/cgroup"
+		}
+		maxB, e1 := os.ReadFile(dir + "/memory.max")
+		curB, e2 := os.ReadFile(dir + "/memory.current")
+		if e1 == nil && e2 == nil {
+			mv, ok1 := parseInt64Bytes(maxB)
+			cv, ok2 := parseInt64Bytes(curB)
+			if ok1 && ok2 && mv > 0 && (mv-cv) < bestFree {
+				bestFree = mv - cv
+				bestDir = dir
+			}
+		}
+		if p == "/" || p == "." || p == "" {
+			break
+		}
+		i := strings.LastIndexByte(strings.TrimRight(p, "/"), '/')
+		if i <= 0 {
+			p = "/"
+		} else {
+			p = p[:i]
+		}
+	}
+	if bestDir == "" {
+		return "", false
+	}
+	return bestDir, true
+}
+
 func runMemGuardLoop() {
-	ticker := time.NewTicker(25 * time.Millisecond)
+	// 5ms sampling: a tmpfs bomb (dd writing ~2 GB/s) can jump from below the 70% warning
+	// band to the 80% emergency band within a single 25ms tick. Sampling is zero-alloc raw
+	// syscalls so 200Hz costs well under 1% of one vCPU.
+	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 
 	pausedAt := map[*Handle]time.Time{}
@@ -141,6 +308,8 @@ func runMemGuardLoop() {
 	lastLog := time.Now()
 	idleTicks := 0
 	lastSync := time.Time{}
+	sampler := newGuardSampler()
+	lastResolve := time.Now()
 
 	doSync := func(now time.Time) {
 		if now.Sub(lastSync) >= 100*time.Millisecond {
@@ -158,7 +327,7 @@ func runMemGuardLoop() {
 			}
 			emergencySince = time.Time{}
 			idleTicks++
-			if idleTicks > 80 { // ~2s idle
+			if idleTicks > 400 { // ~2s idle
 				guardRegMu.Lock()
 				if len(guardHandles) == 0 {
 					guardRunning = false
@@ -171,13 +340,15 @@ func runMemGuardLoop() {
 		}
 		idleTicks = 0
 
-		alive := make(map[*Handle]bool, len(handles))
-		for _, h := range handles {
-			alive[h] = true
-		}
-		for h := range pausedAt {
-			if !alive[h] {
-				delete(pausedAt, h)
+		if len(pausedAt) > 0 {
+			alive := make(map[*Handle]bool, len(handles))
+			for _, h := range handles {
+				alive[h] = true
+			}
+			for h := range pausedAt {
+				if !alive[h] {
+					delete(pausedAt, h)
+				}
 			}
 		}
 
@@ -190,8 +361,23 @@ func runMemGuardLoop() {
 			continue
 		}
 
-		s, ok := sampleCgroupMem("/proc/self/cgroup", "/sys/fs/cgroup")
-		if !ok || s.Max <= 0 || s.Max > 512<<20 {
+		if sampler == nil {
+			if time.Since(lastResolve) < time.Second {
+				continue
+			}
+			lastResolve = time.Now()
+			sampler = newGuardSampler()
+			if sampler == nil {
+				continue
+			}
+		}
+		s, ok := sampler.sample()
+		if !ok {
+			// Transient read failure: never resume paused jobs on missing data. Resuming
+			// a paused tmpfs writer could let it run straight into the cgroup wall.
+			continue
+		}
+		if s.Max <= 0 || s.Max > 512<<20 {
 			for h := range pausedAt {
 				resumeHandle(h)
 				delete(pausedAt, h)
@@ -218,6 +404,11 @@ func runMemGuardLoop() {
 				emergencySince = now
 			}
 			act := decideEmergency(true, now.Sub(emergencySince))
+			if act == emergencyPauseHold && emergencyNeedsImmediateKill(s) {
+				// No headroom left or unflushable shmem: waiting lets the kernel OOM killer
+				// (which targets the daemon) fire first. Kill the writers now.
+				act = emergencyKillAll
+			}
 			if act == emergencyKillAll {
 				for _, h := range handles {
 					reason := fmt.Sprintf("cgroup memory guard: effective pressure %s stayed >=%.0f%% of %s ceiling after %.0fs pause+sync grace; killed all active jobs (tmpfs or unflushable cache)", fmtBytes(uint64(eff)), float64(killPct), fmtBytes(uint64(s.Max)), emergencyGrace.Seconds())
@@ -230,7 +421,7 @@ func runMemGuardLoop() {
 				emergencySince = time.Time{}
 				if time.Since(lastLog) > 2*time.Second {
 					lastLog = time.Now()
-					fmt.Fprintf(os.Stderr, "[nano-memguard] EMERGENCY kill after grace: eff=%s current=%s max=%s\n", fmtBytes(uint64(eff)), fmtBytes(uint64(s.Current)), fmtBytes(uint64(s.Max)))
+					fmt.Fprintf(os.Stderr, "[nano-memguard] EMERGENCY kill: eff=%s current=%s max=%s shmem=%s\n", fmtBytes(uint64(eff)), fmtBytes(uint64(s.Current)), fmtBytes(uint64(s.Max)), fmtBytes(uint64(s.Shmem)))
 				}
 			} else {
 				doSync(now)
@@ -250,7 +441,7 @@ func runMemGuardLoop() {
 		if eff >= warnAt && s.NonAnon >= 4<<20 {
 			for _, h := range handles {
 				ts, isP := pausedAt[h]
-				act := decideGuardAction(eff, s.Max, isP, now.Sub(ts))
+				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s)
 				switch act {
 				case actionPauseAndSync:
 					pauseHandle(h)

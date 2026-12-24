@@ -52,3 +52,46 @@ func TestDecideEmergencyNeverKillsBeforePauseAndGrace(t *testing.T) {
 		t.Fatal("must kill after grace when unflushable")
 	}
 }
+
+func TestEmergencyNeedsImmediateKill(t *testing.T) {
+	max := int64(64 << 20)
+	cases := []struct {
+		name string
+		s    memSample
+		want bool
+	}{
+		{"dirty pages with headroom -> grace", memSample{Current: 40 << 20, Max: max, Effective: 54 << 20, Dirty: 40 << 20}, false},
+		{"near hard wall -> immediate", memSample{Current: 60 << 20, Max: max, Effective: 52 << 20, Dirty: 40 << 20}, true},
+		{"exact 92% wall -> immediate", memSample{Current: (max*emergencyHardWallPct + 99) / 100, Max: max, Effective: 52 << 20}, true},
+		{"just below wall -> grace", memSample{Current: (max*emergencyHardWallPct+99)/100 - 1, Max: max, Effective: 52 << 20, Dirty: 40 << 20}, false},
+		{"tmpfs shmem -> immediate", memSample{Current: 40 << 20, Max: max, Effective: 52 << 20, Shmem: emergencyShmemKillBytes}, true},
+		{"small shmem -> grace", memSample{Current: 40 << 20, Max: max, Effective: 52 << 20, Shmem: emergencyShmemKillBytes - 1, Dirty: 40 << 20}, false},
+		{"invalid max -> no kill", memSample{Current: 60 << 20, Max: 0}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := emergencyNeedsImmediateKill(tc.s); got != tc.want {
+				t.Fatalf("got %v want %v for %+v", got, tc.want, tc.s)
+			}
+		})
+	}
+}
+
+func TestAdjustPausedActionShortensGraceAtHardWall(t *testing.T) {
+	max := int64(64 << 20)
+	atWall := memSample{Current: hardWallBytes(max), Max: max, Effective: 50 << 20, Shmem: 40 << 20}
+	if got := adjustPausedAction(actionHoldPause, true, atWall); got != actionKillJob {
+		t.Fatalf("paused unflushable job at hard wall should be killed, got %v", got)
+	}
+	headroom := memSample{Current: 45 << 20, Max: max, Effective: 50 << 20, Shmem: 40 << 20}
+	if got := adjustPausedAction(actionHoldPause, true, headroom); got != actionHoldPause {
+		t.Fatalf("paused job with headroom should keep grace, got %v", got)
+	}
+	dirtyOnly := memSample{Current: hardWallBytes(max), Max: max, Effective: 50 << 20, Dirty: 40 << 20}
+	if got := adjustPausedAction(actionHoldPause, true, dirtyOnly); got != actionHoldPause {
+		t.Fatalf("dirty-only pressure should keep writeback grace, got %v", got)
+	}
+	if got := adjustPausedAction(actionPauseAndSync, false, atWall); got != actionPauseAndSync {
+		t.Fatalf("unpaused job should still be paused first, got %v", got)
+	}
+}
