@@ -141,3 +141,17 @@ func TestShouldManageWarnBandHysteresisShmem(t *testing.T) {
 		t.Fatal("pure anonymous RSS pressure must be left to RSS watchdog")
 	}
 }
+
+func TestHardCurrentKillBytes(t *testing.T) {
+	if hardCurrentKillBytes(64<<20) != (64<<20)*88/100 {
+		t.Fatalf("unexpected tripwire %d", hardCurrentKillBytes(64<<20))
+	}
+	if hardCurrentKillBytes(0) != 0 {
+		t.Fatal("zero max must return 0")
+	}
+	// 88% must sit below emergencyGrace danger and well below 92% old hard wall so
+	// clean-cache-pinned cgroups get relief before kernel OOM selects the daemon.
+	if hardCurrentKillBytes(64<<20) >= hardWallBytes(64<<20) {
+		t.Fatal("hard current tripwire must be lower than 92% hard wall")
+	}
+}

@@ -31,6 +31,14 @@ const (
 	// incoming SSH session (sshd-session+sh+rm) to unlink the tmpfs file without tripping
 	// the kernel cgroup OOM killer at 100%.
 	shmemCurrentKillPct = 86
+	// currentHardKillPct: hard ceiling on TRUE cgroup memory.current (not Effective!).
+	// Clean file cache left behind after dirty->clean writeback lowers `eff` below 70%
+	// while memory.current remains pinned at >99% of memory.max; then a new dirty write
+	// allocation trips kernel cgroup OOM which kills the largest RSS process (the nano
+	// panel daemon itself, seen as "daemon restarted; unfinished run marked interrupted").
+	// Killing active background job groups at 88% current leaves ~7.7 MiB headroom on a
+	// 64 MiB box — far above the ~2 ms a dd writer needs to consume 8 MiB between 5ms ticks.
+	currentHardKillPct = 88
 	// maxShmemPauseBeforeKill: sync() can flush dirty disk pages but NEVER tmpfs shmem.
 	// Holding a paused shmem writer for the full 6s dirty-page grace gains nothing and
 	// keeps memory.current hovering near the hard wall; kill after 1.2s instead.
@@ -80,6 +88,15 @@ func emergencyNeedsImmediateKill(s memSample) bool {
 
 // hardWallBytes returns the memory.current level at which waiting for writeback is no
 // longer safe because the kernel OOM killer may fire immediately.
+// hardCurrentKillBytes returns the memory.current tripwire for immediate SIGKILL of
+// active background job groups, independent of Effective pressure.
+func hardCurrentKillBytes(max int64) int64 {
+	if max <= 0 {
+		return 0
+	}
+	return max * currentHardKillPct / 100
+}
+
 func hardWallBytes(max int64) int64 {
 	if max <= 0 {
 		return 0

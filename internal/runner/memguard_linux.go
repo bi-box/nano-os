@@ -390,6 +390,24 @@ func runMemGuardLoop() {
 		killAt := s.Max * killPct / 100
 		warnAt := s.Max * warnPct / 100
 
+		// Hard tripwire on REAL cgroup memory.current (includes clean page cache that
+		// lowered `eff`). Never let any active background job group hold the cgroup at
+		// the 100% wall where the kernel OOM killer picks the panel/sshd.
+		if s.Current >= hardCurrentKillBytes(s.Max) {
+			for _, h := range handles {
+				reason := fmt.Sprintf("cgroup memory guard: memory.current %s reached >=%.0f%% of %s ceiling (immediate kill to protect panel and sshd)", fmtBytes(uint64(s.Current)), float64(currentHardKillPct), fmtBytes(uint64(s.Max)))
+				h.oomKilled.Store(true)
+				h.oomReason.Store(&reason)
+				signalHandleKill(h)
+				delete(pausedAt, h)
+			}
+			syscall.Sync()
+			emergencySince = time.Time{}
+			fmt.Fprintf(os.Stderr, "[nano-memguard] HARD CURRENT KILL: current=%s eff=%s max=%s shmem=%s dirty=%s\n",
+				fmtBytes(uint64(s.Current)), fmtBytes(uint64(eff)), fmtBytes(uint64(s.Max)), fmtBytes(uint64(s.Shmem)), fmtBytes(uint64(s.Dirty)))
+			continue
+		}
+
 		// Emergency band on effective pressure: pause first, then grace for writeback before kill.
 		if eff >= killAt {
 			newlyPaused := false
