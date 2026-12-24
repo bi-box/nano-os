@@ -62,6 +62,8 @@ type Server struct {
 	monMu   sync.Mutex
 	ddns    *ddns.Manager
 	ddnsMu  sync.Mutex
+
+	vaultState *vaultSessionState
 }
 
 func (s *Server) SetTunnelManager(tm *tunnel.Manager) { s.tun = tm }
@@ -72,11 +74,12 @@ func NewServer(st *store.Store, sc *sched.Service, dls *dl.Service, addr string,
 		return nil, "", err
 	}
 	s := &Server{
-		store: st,
-		sched: sc,
-		dl:    dls,
-		auth:  a,
-		addr:  addr,
+		store:      st,
+		sched:      sc,
+		dl:         dls,
+		auth:       a,
+		addr:       addr,
+		vaultState: &vaultSessionState{},
 	}
 	s.httpSrv = &http.Server{
 		Addr:              addr,
@@ -208,6 +211,7 @@ func (s *Server) routes() http.Handler {
 	s.registerDropRoutes(mux)
 	s.registerMonitorRoutes(mux)
 	s.registerDDNSRoutes(mux)
+	s.registerVaultRoutes(mux)
 
 	return s.middleware(mux)
 }

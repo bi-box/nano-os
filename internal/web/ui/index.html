@@ -347,6 +347,47 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
         <div id="ddnsList" style="margin-top:10px"></div>
       </div>
       <div class="card">
+        <h3 style="margin-top:0">🔐 加密密码库 + TOTP 动态口令（Vault）</h3>
+        <p class="muted">纯 Go 标准库 AES-256-GCM 加密落盘于 <code>data/vault.json</code>（0600），主密码经 PBKDF2-HMAC-SHA256（10 万轮）派生密钥，<strong>磁盘上不存任何明文密码或 TOTP 密钥</strong>。面板解锁后密钥只驻内存，<strong>闲置 10 分钟自动锁定并清零密钥</strong>。支持直接粘贴 <code>otpauth://...</code> 链接或 base32 密钥自动生成验证码（替代手机验证器/Bitwarden，0 常驻守护协程）。</p>
+        <div id="vltInitBox" class="hidden">
+          <div class="row" style="align-items:flex-end">
+            <div class="col"><label>设置主密码（至少 8 位，无法找回，请牢记）</label><input type="password" id="vltInitPass" autocomplete="new-password" placeholder="Master Password"></div>
+            <div style="flex:0"><button class="primary" onclick="vaultInit()">初始化保险库</button></div>
+          </div>
+        </div>
+        <div id="vltLockBox" class="hidden">
+          <div class="row" style="align-items:flex-end">
+            <div class="col"><label>输入主密码解锁</label><input type="password" id="vltUnlockPass" autocomplete="current-password" placeholder="Master Password" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
+            <div style="flex:0"><button class="primary" onclick="vaultUnlock()">解锁</button></div>
+          </div>
+        </div>
+        <div id="vltOpenBox" class="hidden">
+          <div class="row" style="align-items:center;margin-bottom:8px">
+            <span class="muted">🔓 已解锁（仅驻内存，10 分钟不用自动锁）</span>
+            <button class="sm" onclick="vaultLoadEntries(false)">刷新列表</button>
+            <button class="sm" onclick="vaultLock()">立即锁定并清内存</button>
+            <button class="sm" onclick="vaultChangeMasterPass()">修改主密码</button>
+            <label style="margin:0 0 0 auto"><input type="checkbox" id="vltShowPw" onchange="vaultRenderList()" style="width:auto"> 显示密码明文</label>
+          </div>
+          <input type="hidden" id="vltEditId">
+          <div class="row">
+            <div class="col"><label>标题 *</label><input id="vltTitle" placeholder="例如：达拉斯小鸡 root"></div>
+            <div class="col"><label>用户名</label><input id="vltUser" placeholder="root / 邮箱"></div>
+            <div class="col"><label>密码</label><input type="password" id="vltPass" autocomplete="off" placeholder="密码"></div>
+          </div>
+          <div class="row">
+            <div class="col"><label>关联 URL</label><input id="vltURL" placeholder="https://... 或 ssh://..."></div>
+            <div class="col"><label>TOTP 密钥（base32 或 otpauth:// 链接，可留空）</label><input id="vltTotp" autocomplete="off" placeholder="JBSWY3DPEHPK3PXP 或 otpauth://..."></div>
+            <div class="col"><label>备注</label><input id="vltNotes" placeholder="备注（可选）"></div>
+          </div>
+          <div class="row">
+            <button class="primary" onclick="vaultSaveEntry()">保存条目</button>
+            <button onclick="vaultResetForm()">清空表单</button>
+          </div>
+          <div id="vltList" style="margin-top:10px"></div>
+        </div>
+      </div>
+      <div class="card">
         <h3 style="margin-top:0">📦 文件闪传（临时分享 · 限时 / 一次性下载）</h3>
         <p class="muted">拖拽文件到虚线框（或选择文件 / 填远程直链拉取）→ 生成分享链接发给别人。<strong>对方无需登录面板</strong>即可下载；文件存在小鸡磁盘上（流式写入 32KiB 缓冲不占内存，受最低磁盘水位保护），默认 1 小时过期自动删除。适合临时把某个大文件从小鸡发给手机/另一台电脑。</p>
         <div id="dropZone" style="border:2px dashed var(--border,#888);border-radius:8px;padding:16px;text-align:center;cursor:pointer" onclick="el('dropFileInput').click()">
@@ -1121,12 +1162,189 @@ async function loadSettings() {
   loadDropList();
   loadMonitor();
   loadDDNS();
+  loadVaultStatus();
 }
 
 function fmtSize(n) {
   if (n >= 1048576) return (n/1048576).toFixed(2) + ' MiB';
   if (n >= 1024) return (n/1024).toFixed(1) + ' KiB';
   return n + ' B';
+}
+
+// ---------------- Encrypted Vault + TOTP ----------------
+let vltEntries = [];
+let vltTimer = null;
+
+function vaultStopTimer() {
+  if (vltTimer) { clearInterval(vltTimer); vltTimer = null; }
+}
+
+function vaultSetMode(mode) {
+  el('vltInitBox').classList.toggle('hidden', mode !== 'init');
+  el('vltLockBox').classList.toggle('hidden', mode !== 'lock');
+  el('vltOpenBox').classList.toggle('hidden', mode !== 'open');
+  if (mode !== 'open') {
+    vltEntries = [];
+    vaultStopTimer();
+    el('vltList').innerHTML = '';
+  } else if (!vltTimer) {
+    vltTimer = setInterval(() => { vaultLoadEntries(true); }, 5000);
+  }
+}
+
+async function loadVaultStatus() {
+  try {
+    const s = await api('/api/vault/status');
+    if (!s.exists) vaultSetMode('init');
+    else if (!s.unlocked) vaultSetMode('lock');
+    else { vaultSetMode('open'); await vaultLoadEntries(true); }
+  } catch (e) { /* tools tab not active or session expired */ }
+}
+
+async function vaultInit() {
+  const pw = el('vltInitPass').value;
+  if (pw.length < 8) { toast('主密码至少 8 位', 'err'); return; }
+  try {
+    await api('/api/vault/init', {method:'POST', body: JSON.stringify({password: pw})});
+    el('vltInitPass').value = '';
+    toast('保险库已初始化');
+    vaultSetMode('open');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function vaultUnlock() {
+  const pw = el('vltUnlockPass').value;
+  if (!pw) { toast('请输入主密码', 'err'); return; }
+  try {
+    await api('/api/vault/unlock', {method:'POST', body: JSON.stringify({password: pw})});
+    el('vltUnlockPass').value = '';
+    vaultSetMode('open');
+    await vaultLoadEntries(false);
+    toast('保险库已解锁');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function vaultLock() {
+  try { await api('/api/vault/lock', {method:'POST', body:'{}'}); } catch (e) {}
+  vaultSetMode('lock');
+  vaultResetForm();
+}
+
+function vaultCopyText(txt, label) {
+  const done = () => toast((label || '内容') + '已复制');
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => vaultCopyFallback(txt, done));
+  } else {
+    vaultCopyFallback(txt, done);
+  }
+}
+
+function vaultCopyFallback(txt, done) {
+  const ta = document.createElement('textarea');
+  ta.value = txt;
+  ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动复制', 'err'); }
+  document.body.removeChild(ta);
+}
+
+function vaultResetForm() {
+  ['vltEditId','vltTitle','vltUser','vltPass','vltURL','vltTotp','vltNotes'].forEach(id => el(id).value = '');
+}
+
+async function vaultLoadEntries(silent) {
+  try {
+    const r = await api('/api/vault/entries');
+    if (r.locked) { vaultSetMode('lock'); return; }
+    vltEntries = r.entries || [];
+    vaultRenderList();
+  } catch (e) { if (!silent) toast(e.message, 'err'); }
+}
+
+function vaultRenderList() {
+  if (!vltEntries.length) {
+    el('vltList').innerHTML = '<p class="muted">暂无条目。在上方添加密码、2FA TOTP 密钥或备注。</p>';
+    return;
+  }
+  const showPw = el('vltShowPw').checked;
+  el('vltList').innerHTML = vltEntries.map((e, idx) => {
+    const pwTxt = showPw ? esc(e.password || '') : '••••••••';
+    const totp = e.totp_code ? ('<b style="font-family:monospace;font-size:1.15em;letter-spacing:1px;color:var(--accent,#3b82f6)">' + esc(e.totp_code) + '</b> <span class="muted">(' + (e.totp_left||0) + 's)</span> <button class="sm" data-act="cpotp" data-idx="' + idx + '">复制口令</button>') : '<span class="muted">—</span>';
+    return '<div style="padding:8px 0;border-top:1px solid var(--border,#333)">'
+      + '<div class="row" style="align-items:center;margin:0">'
+      + '<div style="flex:1"><b>' + esc(e.title) + '</b> <span class="muted">' + esc(e.username || '') + '</span>'
+      + (e.url ? ' <a href="' + esc(e.url) + '" target="_blank" rel="noopener noreferrer" style="font-size:.85em">链接</a>' : '')
+      + '<div style="margin-top:3px;font-family:monospace;font-size:.9em">密码：' + pwTxt + '</div>'
+      + (e.notes ? '<div class="muted" style="font-size:.85em;margin-top:2px">备注：' + esc(e.notes) + '</div>' : '')
+      + '</div>'
+      + '<div style="flex:0;text-align:right">' + totp + '</div>'
+      + '</div>'
+      + '<div class="row" style="margin-top:5px">'
+      + '<button class="sm" data-act="cppw" data-idx="' + idx + '">复制密码</button>'
+      + '<button class="sm" data-act="edit" data-idx="' + idx + '">编辑</button>'
+      + '<button class="sm" data-act="del" data-idx="' + idx + '">删除</button>'
+      + '</div></div>';
+  }).join('');
+  el('vltList').querySelectorAll('button[data-act]').forEach(btn => {
+    btn.onclick = () => {
+      const e = vltEntries[Number(btn.getAttribute('data-idx'))];
+      if (!e) return;
+      const act = btn.getAttribute('data-act');
+      if (act === 'cppw') vaultCopyText(e.password || '', '密码');
+      else if (act === 'cpotp') vaultCopyText(e.totp_code || '', '动态口令');
+      else if (act === 'edit') vaultEditEntry(e);
+      else if (act === 'del') vaultDeleteEntry(e);
+    };
+  });
+}
+
+function vaultEditEntry(e) {
+  el('vltEditId').value = e.id;
+  el('vltTitle').value = e.title || '';
+  el('vltUser').value = e.username || '';
+  el('vltPass').value = e.password || '';
+  el('vltURL').value = e.url || '';
+  el('vltTotp').value = e.totp_secret || '';
+  el('vltNotes').value = e.notes || '';
+  el('vltTitle').focus();
+}
+
+async function vaultSaveEntry() {
+  const obj = {
+    id: el('vltEditId').value,
+    title: el('vltTitle').value,
+    username: el('vltUser').value,
+    password: el('vltPass').value,
+    url: el('vltURL').value,
+    totp_secret: el('vltTotp').value,
+    notes: el('vltNotes').value
+  };
+  if (!obj.title.trim()) { toast('请填写标题', 'err'); return; }
+  try {
+    await api('/api/vault/entries', {method:'POST', body: JSON.stringify(obj)});
+    vaultResetForm();
+    await vaultLoadEntries(true);
+    toast('条目已加密保存');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function vaultDeleteEntry(e) {
+  if (!confirm('确认删除条目「' + e.title + '」？')) return;
+  try {
+    await api('/api/vault/entries/' + encodeURIComponent(e.id), {method:'DELETE'});
+    await vaultLoadEntries(true);
+    toast('已删除');
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function vaultChangeMasterPass() {
+  const np = prompt('输入新的主密码（至少 8 位，将重新加密整个保险库）：');
+  if (np === null) return;
+  if (np.length < 8) { toast('新主密码至少 8 位', 'err'); return; }
+  try {
+    await api('/api/vault/password', {method:'POST', body: JSON.stringify({new_password: np})});
+    toast('主密码已更新');
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function uploadDropFiles(files) {

@@ -58,6 +58,8 @@ func main() {
 		cmdMonitor(args)
 	case "ddns":
 		cmdDDNS(args)
+	case "vault":
+		cmdVault(args)
 	case "backup":
 		cmdBackup(args)
 	case "decrypt-backup", "s3-decrypt":
@@ -102,6 +104,7 @@ func printHelp() {
   monitor --once [--data <目录>]        立即执行一轮监控巡检并打印存活/延迟/TLS 剩余天数（后台定时巡检随 serve 自动运行）
   ddns [--once | --ip] [--data <目录>]   DDNS 动态域名：检测本机公网 IPv4/IPv6 并自动更新 Cloudflare / 阿里云 DNS 的 A/AAAA 记录
                                          （--ip 仅探测并打印当前公网 IP；凭据与记录存 <data>/ddns.json 0600；后台定时检查随 serve 自动运行）
+  vault <init|list|add|get|rm|passwd|otp|status>   超轻加密密码库 + TOTP 动态口令（AES-256-GCM 落盘 <data>/vault.json 0600，主密码经 NANO_VAULT_PASS/stdin 传入）
 
 备份到对象存储 (S3 / Cloudflare R2 / Backblaze B2):
   backup --endpoint <URL> --bucket <桶> [--key <对象键>] [--data <目录>]
@@ -168,6 +171,7 @@ func cmdServe(args []string) {
 	go srv.StartDropCleaner(guardCtx)
 	go srv.StartMonitor(guardCtx)
 	go srv.StartDDNS(guardCtx)
+	go srv.StartVaultJanitor(guardCtx)
 
 	sc.Start()
 	go func() {
