@@ -563,3 +563,16 @@ python scripts/dev/smoke_remote.py
 - 体积与常驻占用：
   - 静态交叉编译二进制从 **`9,072,766 B`** → **`9,175,166 B`**（**+102,400 B / +100 KiB**，含全部 `internal/vault`、Web API、CLI 与面板 UI 代码；AES-GCM 与 SHA256 因 S3 备份已内置而零额外加密库开销）。
   - 部署后运行 `smoke_remote.py` 全套压测：**12/12 PASS，`kernel_oom_kill_total_delta = 0`**，压测后守护进程 `daemon_rss_mib = 12.49 MiB`（相比压测前未新增常驻 RSS 负担）。生产面板 `/api/vault/status` 返回 `{"exists":false,"unlocked":false,"count":0}`，留给用户首次使用时自设主密码。
+
+### 27.3 TOTP 热路径纯栈内存 HMAC 优化（提交 `dcbeaf2`）
+
+- 初版 `GenerateTOTP` 每次调用 `hmac.New`（内部堆分配 digest/ipad/opad）+ `decodeBase32`（`strings.Repeat` + 堆切片）+ `fmt.Sprintf`，分配 **512 B / 10 allocs**。
+- 重写为纯栈缓冲：栈 `[64]byte` 手写 bits 累积 base32 解码（自动兼容小写/空格清洗后存储的标准大写密钥，异常字符回退原标准库解码）、栈内 `K^0x36`/`K^0x5c` 拼接计数器块后直接调具体函数 `sha1.Sum` / `sha256.Sum256`（无 `hash.Hash` 接口逃逸）、栈 `[10]byte` 逆序填充数字（仅返回 `string(...)` 产生 **1 次字符串分配**）。数学上仍是标准 HMAC（块大小 64B，`len(K)>64` 时先哈希密钥），新增 `TestGenerateTOTPMatchesStdlibHMAC` 覆盖密钥长度 `10/20/32/63/64/65/100` B × `SHA1/SHA256` × `6/7/8` 位 × `30/60s` 周期 × 多时间戳与标准库 `crypto/hmac` 全对拍一致。
+- 达拉斯真机 1 vCPU 基准前后对比（同机 `-benchtime=1s` 实测）：
+
+| 基准 | 优化前 | 优化后 | 变化 |
+| --- | --- | --- | --- |
+| `BenchmarkVaultTOTPGenerate` | 4,864 ns/op，**512 B/op，10 allocs/op** | 5,448 ns/op，**8 B/op，1 alloc/op** | **分配字节 -98.4%、分配次数 -90%**（单次耗时在共享 vCPU 误差内基本持平） |
+| `BenchmarkVaultListAndTOTP50`（50 条列表+50 口令） | 423.3 µs/op，**34,025 B/op，504 allocs/op** | **182.5 µs/op**，**8,824 B/op，54 allocs/op** | **延迟 -56.9%，分配字节 -74.1%，分配次数 -89.3%** |
+
+- 优化后交叉编译二进制体积保持 **`9,175,166 B`**（无增长）；部署后真机 `smoke_remote.py` 第 5 轮（最终二进制）仍为 **12/12 PASS、`kernel_oom` 增量 0**，`nano vault otp` 线上输出正常。
