@@ -31,24 +31,22 @@ const (
 	// incoming SSH session (sshd-session+sh+rm) to unlink the tmpfs file without tripping
 	// the kernel cgroup OOM killer at 100%.
 	shmemCurrentKillPct = 86
-	// currentPausePct: when TRUE cgroup memory.current (incl. dirty/clean page cache left
-	// by prior jobs) reaches 85% of max, SIGSTOP all active job groups and kick sync()
-	// immediately. Stopped jobs cannot allocate another byte, freezing Current so kernel
-	// OOM cannot fire; writeback/eviction then drains dirty/clean cache during grace.
-	currentPausePct = 85
-	// currentResumePct: hysteresis exit — once Current drops below 72% after cache flush,
-	// SIGCONT all handles cleanly so innocent jobs (e.g. a sleep after a previous dd job's
-	// leftover dirty pages) are never falsely OOM-killed.
-	currentResumePct = 72
-	// currentGraceFlush / currentGraceShmem: sync() flushes dirty disk pages in a few hundred
-	// ms, but can NEVER free tmpfs shmem — so shmem-polluted pressure gets only 200ms grace.
-	currentGraceFlush = 800 * time.Millisecond
-	currentGraceShmem = 200 * time.Millisecond
-	// currentKillNowPct: emergency bypass — at 93% Current SIGKILL immediately even inside grace.
-	currentKillNowPct = 93
-	// maxShmemPauseBeforeKill: sync() can flush dirty disk pages but NEVER tmpfs shmem.
-	// Holding a paused shmem writer for the full 6s dirty-page grace gains nothing and
-	// keeps memory.current hovering near the hard wall; kill after 1.2s instead.
+	// currentReclaimPct: above 72% real memory.current, actively reclaim page cache via
+	// cgroup v2 memory.reclaim (measured <1ms per write, frees 5-11MB clean cache) and
+	// throttled sync() (dirty->clean so reclaim can evict it). Unlike sync() alone —
+	// which leaves clean pages inside memory.current — memory.reclaim actually lowers
+	// memory.current so dirty/anon allocations don't hit the 100% wall.
+	currentReclaimPct = 72
+	// currentStopPct / currentStopResumePct: if pressure still reaches 86% despite
+	// reclaim, briefly SIGSTOP handles so jobs cannot allocate while reclaim drains,
+	// and resume cleanly once Current falls below 74%. Kill only if still >=86% after
+	// grace (unreclaimable anon/shmem pressure), or instantly at >=93%.
+	currentStopPct           = 86
+	currentStopResumePct     = 74
+	currentGraceFlush        = 400 * time.Millisecond
+	currentGraceShmem        = 150 * time.Millisecond
+	currentKillNowPct        = 93
+	// maxShmemPauseBeforeKill bounds hysteresis-band hold for paused shmem writers.
 	maxShmemPauseBeforeKill = 1200 * time.Millisecond
 )
 
@@ -111,14 +109,14 @@ func decideCurrentBand(s memSample, heldFor time.Duration) currentBandDecision {
 	if s.Max <= 0 {
 		return curBandNormal
 	}
-	pauseAt := s.Max * currentPausePct / 100
-	resumeAt := s.Max * currentResumePct / 100
+	pauseAt := s.Max * currentStopPct / 100
+	resumeAt := s.Max * currentStopResumePct / 100
 	killNowAt := s.Max * currentKillNowPct / 100
 	if s.Current < pauseAt {
 		if s.Current < resumeAt {
 			return curBandResume
 		}
-		// Between 72% and 85%: keep holding paused jobs until fully drained below 72%.
+		// Between 74% and 86%: keep holding already-paused jobs until drained below 74%.
 		return curBandHold
 	}
 	if s.Current >= killNowAt {
