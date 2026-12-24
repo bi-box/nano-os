@@ -1,0 +1,206 @@
+package dl
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestYouTubeSingleStreamSendsPrefixRange(t *testing.T) {
+	fullData := bytes.Repeat([]byte("YT-AUDIO-140!"), 8192) // ~106 KiB
+	var mu sync.Mutex
+	var seenRanges []string
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtubei/v1/player":
+			resp := map[string]any{
+				"playabilityStatus": map[string]any{"status": "OK"},
+				"videoDetails": map[string]any{
+					"videoId": "dQw4w9WgXcQ", "title": "mock", "author": "u", "lengthSeconds": "200",
+				},
+				"streamingData": map[string]any{
+					"adaptiveFormats": []map[string]any{
+						{
+							"itag": 140, "url": srv.URL + "/aud.m4a", "mimeType": `audio/mp4; codecs="mp4a.40.2"`,
+							"bitrate": 128000, "contentLength": strconv.Itoa(len(fullData)),
+						},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/aud.m4a":
+			rng := r.Header.Get("Range")
+			mu.Lock()
+			seenRanges = append(seenRanges, rng)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "audio/mp4")
+			if rng == "" {
+				w.Header().Set("Content-Length", strconv.Itoa(len(fullData)))
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(fullData)
+				return
+			}
+			spec := strings.TrimPrefix(rng, "bytes=")
+			parts := strings.SplitN(spec, "-", 2)
+			start, _ := strconv.Atoi(parts[0])
+			if start < 0 || start >= len(fullData) {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(fullData)-1, len(fullData)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(fullData)-start))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(fullData[start:])
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	ctx := context.Background()
+	const ytURL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+	// 1. Empty client Range -> upstream gets bytes=0-, downstream gets normalized 200 with full body.
+	sp, err := s.OpenStream(ctx, ytURL, "aonly:140", "")
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	if sp.StatusCode != http.StatusOK || sp.ContentRange != "" || sp.ContentLength != int64(len(fullData)) {
+		sp.Close()
+		t.Fatalf("unexpected normalized StreamPlan: status=%d cr=%q clen=%d", sp.StatusCode, sp.ContentRange, sp.ContentLength)
+	}
+	var got bytes.Buffer
+	if _, err := sp.Stream(ctx, &got); err != nil {
+		t.Fatalf("sp.Stream: %v", err)
+	}
+	sp.Close()
+	if !bytes.Equal(got.Bytes(), fullData) {
+		t.Fatalf("body mismatch: got %d bytes want %d", got.Len(), len(fullData))
+	}
+
+	// 2. Explicit client Range -> passthrough 206 + Content-Range.
+	sp2, err := s.OpenStream(ctx, ytURL, "aonly:140", "bytes=1024-")
+	if err != nil {
+		t.Fatalf("OpenStream range: %v", err)
+	}
+	defer sp2.Close()
+	if sp2.StatusCode != http.StatusPartialContent || sp2.ContentRange == "" {
+		t.Fatalf("expected 206 with Content-Range, got status=%d cr=%q", sp2.StatusCode, sp2.ContentRange)
+	}
+	b2, err := io.ReadAll(sp2.body)
+	if err != nil || !bytes.Equal(b2, fullData[1024:]) {
+		t.Fatalf("range body mismatch: n=%d err=%v", len(b2), err)
+	}
+
+	// 3. SaveToFile without resume must also send Range upstream and write exact bytes.
+	destDir := t.TempDir()
+	out, err := s.SaveToFile(ctx, ytURL, "aonly:140", destDir, "", 1, nil)
+	if err != nil {
+		t.Fatalf("SaveToFile: %v", err)
+	}
+	gotFile, err := os.ReadFile(out)
+	if err != nil || !bytes.Equal(gotFile, fullData) {
+		t.Fatalf("saved file mismatch: n=%d err=%v", len(gotFile), err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seenRanges) < 3 || seenRanges[0] != "bytes=0-" || seenRanges[1] != "bytes=1024-" || seenRanges[2] != "bytes=0-" {
+		t.Fatalf("unexpected upstream Range sequence: %v", seenRanges)
+	}
+}
+
+func TestSaveToFileStallWatchdogRecovers(t *testing.T) {
+	oldTimeout := saveStallTimeout
+	saveStallTimeout = 300 * time.Millisecond
+	defer func() { saveStallTimeout = oldTimeout }()
+
+	full := bytes.Repeat([]byte("0123456789abcdef"), 4096) // 64 KiB
+	prefixLen := 4096
+	var hungOnce atomic.Bool
+	var totalGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", strconv.Itoa(len(full)))
+			return
+		}
+		totalGets.Add(1)
+		rng := r.Header.Get("Range")
+		if rng == "" && hungOnce.CompareAndSwap(false, true) {
+			// Send a small prefix then hang the connection open (trickle/stalled upstream).
+			w.Header().Set("Content-Length", strconv.Itoa(len(full)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(full[:prefixLen])
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			<-r.Context().Done()
+			return
+		}
+		start := 0
+		if rng != "" {
+			if _, err := fmt.Sscanf(rng, "bytes=%d-", &start); err != nil || start < 0 || start >= len(full) {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+		}
+		if rng == "" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(full)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(full)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(full)-1, len(full)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(full)-start))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(full[start:])
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var logsMu sync.Mutex
+	var logs strings.Builder
+	start := time.Now()
+	out, err := s.SaveToFile(ctx, srv.URL+"/stall.bin", "http", t.TempDir(), "", 1, func(f string, a ...any) {
+		logsMu.Lock()
+		logs.WriteString(fmt.Sprintf(f, a...))
+		logsMu.Unlock()
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("SaveToFile failed to recover from stall: %v\n%s", err, logs.String())
+	}
+	if elapsed > 8*time.Second {
+		t.Fatalf("stall recovery took too long: %s", elapsed)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil || !bytes.Equal(got, full) {
+		t.Fatalf("resumed content mismatch: n=%d err=%v", len(got), err)
+	}
+	if totalGets.Load() < 2 {
+		t.Fatalf("expected reconnect attempt, got %d requests", totalGets.Load())
+	}
+	logsMu.Lock()
+	defer logsMu.Unlock()
+	if !strings.Contains(logs.String(), "无数据到达") {
+		t.Fatalf("expected stall watchdog log entry, got: %s", logs.String())
+	}
+}

@@ -483,6 +483,16 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 			}
 			return nil, fmt.Errorf("all source URLs failed: %w", lastErr)
 		}
+		// YouTube googlevideo throttles bare open-ended GETs (no Range -> HTTP 200) on audio/single
+		// streams down to ~3 KB/s, whereas the canonical prefix range `bytes=0-` (HTTP 206) runs at
+		// 1+ MB/s. Send `bytes=0-` upstream when the client didn't supply a Range and normalize the
+		// response back to a plain 200 downstream (body starts at byte 0 with full length).
+		upRange := clientRange
+		syntheticRange := false
+		if upRange == "" && info.Site == "youtube" {
+			upRange = "bytes=0-"
+			syntheticRange = true
+		}
 		var lastErr error
 		for _, u := range urls {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -495,8 +505,8 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 				h.Set("Accept-Encoding", "identity")
 			}
 			req.Header = h
-			if clientRange != "" {
-				req.Header.Set("Range", clientRange)
+			if upRange != "" {
+				req.Header.Set("Range", upRange)
 			}
 			resp, err := client.Do(req)
 			if err != nil {
@@ -513,17 +523,18 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 			if ct == "" || strings.Contains(ct, "text/html") {
 				ct = plan.contentType
 			}
-			filename := plan.filename
-			if clientRange != "" && resp.StatusCode == http.StatusPartialContent {
-				// Browsers issuing Range often expect raw media, not attachment filename; caller decides Content-Disposition.
-				_ = filename
+			st := resp.StatusCode
+			cr := resp.Header.Get("Content-Range")
+			if syntheticRange && st == http.StatusPartialContent {
+				st = http.StatusOK
+				cr = ""
 			}
 			return &StreamPlan{
-				Filename:      filename,
+				Filename:      plan.filename,
 				ContentType:   ct,
-				StatusCode:    resp.StatusCode,
+				StatusCode:    st,
 				ContentLength: resp.ContentLength,
-				ContentRange:  resp.Header.Get("Content-Range"),
+				ContentRange:  cr,
 				AcceptRanges:  resp.Header.Get("Accept-Ranges"),
 				body:          resp.Body,
 			}, nil

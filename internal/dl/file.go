@@ -7,10 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"nano/internal/core"
 )
+
+// saveStallTimeout is how long a non-mux download body read may go without receiving
+// any bytes before we close the upstream connection and reconnect via Range.
+var saveStallTimeout = 25 * time.Second
 
 // SaveToFile downloads a parsed option to destDir via a .part temporary file on disk.
 // - Never touches tmpfs (/tmp); destination is an explicit disk directory.
@@ -187,14 +192,37 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 		var written int64
 		var interrupted error
 
+		// Stall watchdog: some upstreams trickle at ~2 KB/s or stop sending without closing TCP.
+		// If no bytes arrive for saveStallTimeout, close the body to unblock Read and let the
+		// outer loop reconnect with a Range resume from .part size.
+		stallTimeout := saveStallTimeout
+		var stalled atomic.Bool
+		stallTimer := time.AfterFunc(stallTimeout, func() {
+			stalled.Store(true)
+			sp.Close()
+		})
+		resetEvery := stallTimeout / 4
+		if resetEvery > 2*time.Second {
+			resetEvery = 2 * time.Second
+		}
+		if resetEvery < time.Millisecond {
+			resetEvery = time.Millisecond
+		}
+		lastTimerReset := time.Now()
+
 		for {
 			if err := ctx.Err(); err != nil {
+				stallTimer.Stop()
 				f.Close()
 				sp.Close()
 				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, err)
 			}
 			nr, rerr := sp.body.Read(buf)
 			if nr > 0 {
+				if nowT := time.Now(); nowT.Sub(lastTimerReset) >= resetEvery {
+					stallTimer.Reset(stallTimeout)
+					lastTimerReset = nowT
+				}
 				nw, werr := f.Write(buf[:nr])
 				written += int64(nw)
 				if werr != nil {
@@ -229,7 +257,7 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			}
 
 			if rerr != nil {
-				if errors.Is(rerr, io.EOF) {
+				if errors.Is(rerr, io.EOF) && !stalled.Load() {
 					if sp.ContentLength > 0 && written < sp.ContentLength {
 						interrupted = fmt.Errorf("truncated stream: got %d of %d bytes: %w", written, sp.ContentLength, io.ErrUnexpectedEOF)
 					}
@@ -237,6 +265,13 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 				}
 				interrupted = rerr
 				break
+			}
+		}
+		stallTimer.Stop()
+		if stalled.Load() {
+			logf("上游 %s 无数据到达（疑似被限速滴流），主动断开并断点续传\n", stallTimeout)
+			if interrupted == nil {
+				interrupted = fmt.Errorf("upstream stalled (no data for %s)", stallTimeout)
 			}
 		}
 
