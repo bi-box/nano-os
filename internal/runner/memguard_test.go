@@ -118,3 +118,26 @@ func TestAdjustPausedActionShmemCurrentWallAndShortGrace(t *testing.T) {
 		t.Fatalf("must not override actionResume, got %v", got)
 	}
 }
+
+func TestShouldManageWarnBandHysteresisShmem(t *testing.T) {
+	max := int64(64 << 20)
+	resumeAt := max * resumePct / 100
+	warnAt := max * warnPct / 100
+	mid := (resumeAt + warnAt) / 2 // e.g. 44.25 MiB (69%)
+	// Paused shmem job settling in hysteresis band MUST still be managed (for 1.2s kill).
+	if !shouldManageWarnBand(mid, max, 30<<20, false, 25<<20, 1) {
+		t.Fatal("paused shmem job in hysteresis band must stay under management")
+	}
+	// Same hysteresis pressure with NO paused jobs and no shmemHigh -> not managed.
+	if shouldManageWarnBand(mid, max, 30<<20, false, 0, 0) {
+		t.Fatal("hysteresis band with nothing paused should not enter management")
+	}
+	// Paused shmem job below resumePct -> let resume logic handle it (not managed here).
+	if shouldManageWarnBand(resumeAt-1, max, 30<<20, false, 25<<20, 1) {
+		t.Fatal("below resumePct should go to resume branch")
+	}
+	// Pure anon pressure (<4MiB nonAnon) never managed by non-anon guard.
+	if shouldManageWarnBand(warnAt+1<<20, max, 1<<20, false, 0, 0) {
+		t.Fatal("pure anonymous RSS pressure must be left to RSS watchdog")
+	}
+}

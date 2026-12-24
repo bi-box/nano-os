@@ -104,6 +104,26 @@ func adjustPausedAction(act guardAction, isPaused bool, s memSample, pauseDur ti
 	return act
 }
 
+// shouldManageWarnBand reports whether the guard should run per-handle pause/sync/kill
+// decisions this tick. Besides the normal effective-pressure warning band, it ALSO
+// enters when (a) shmemCurrentKillPct total-current pressure is reached (shmemHigh), or
+// (b) already-paused jobs coexist with unflushable shmem above resumePct — otherwise
+// a paused shmem writer settling at 62%-70% eff would sit in the hysteresis `else`
+// branch and bypass maxShmemPauseBeforeKill until eff flickered above warnPct >6s.
+func shouldManageWarnBand(eff, max, nonAnon int64, shmemHigh bool, shmem int64, numPaused int) bool {
+	if max <= 0 || nonAnon < 4<<20 {
+		return false
+	}
+	if shmemHigh && shmem >= emergencyShmemKillBytes {
+		return true
+	}
+	if eff >= max*warnPct/100 {
+		return true
+	}
+	// Hysteresis band (resumePct..warnPct): keep managing already-paused shmem holders.
+	return numPaused > 0 && shmem >= emergencyShmemKillBytes && eff >= max*resumePct/100
+}
+
 type memSample struct {
 	Current   int64 // memory.current (includes reclaimable clean cache)
 	Max       int64 // memory.max of tightest finite ancestor

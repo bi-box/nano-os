@@ -439,7 +439,7 @@ func runMemGuardLoop() {
 		// against each job's own MemLimitMB so it reports accurate "RSS watchdog" reasons.
 		needSync := false
 		shmemHigh := s.Shmem >= emergencyShmemKillBytes && s.Current >= s.Max*shmemCurrentKillPct/100
-		if (eff >= warnAt || shmemHigh) && s.NonAnon >= 4<<20 {
+		if shouldManageWarnBand(eff, s.Max, s.NonAnon, shmemHigh, s.Shmem, len(pausedAt)) {
 			for _, h := range handles {
 				ts, isP := pausedAt[h]
 				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s, now.Sub(ts))
@@ -457,7 +457,7 @@ func runMemGuardLoop() {
 					resumeHandle(h)
 					delete(pausedAt, h)
 				case actionKillJob:
-					reason := fmt.Sprintf("cgroup memory guard: job remained unflushable for >%s while effective pressure at %s / %s (tmpfs or dirty-cache pressure)", maxPauseBeforeKill, fmtBytes(uint64(eff)), fmtBytes(uint64(s.Max)))
+					reason := fmt.Sprintf("cgroup memory guard: unflushable pressure held %s (eff %s, current %s / %s, shmem %s); killed job to protect ceiling", now.Sub(ts).Round(time.Millisecond), fmtBytes(uint64(eff)), fmtBytes(uint64(s.Current)), fmtBytes(uint64(s.Max)), fmtBytes(uint64(s.Shmem)))
 					h.oomKilled.Store(true)
 					h.oomReason.Store(&reason)
 					signalHandleKill(h)
