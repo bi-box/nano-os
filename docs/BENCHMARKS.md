@@ -820,6 +820,7 @@ python scripts/dev/smoke_remote.py
   - 内存：server 空闲 `VmRSS 7,904 kB`、client `7,408 kB`；压测后 server `VmRSS=VmHWM 8,312 kB`、client `8,228 kB`（含完整 `nano` 二进制 ~9.5 MB 的 Go 运行时/只读段；rtun 自身仅 ~0.4–0.9 MB 增量）。全程 cgroup `memory.events` `max/oom/oom_kill` 增量 **0**，`memory.high = 52,342,784` 未动。
   - 断线重连：`kill -TERM` 服务端 → 客户端日志 `disconnected: EOF` → `connect: connection refused` → **2s 后自动重连成功**，`/api/health` 恢复 HTTP 200（7.46 ms）。
 - 二进制体积（同一工作树去掉 rtun 文件与 2 行接线对照，`CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`）：`9,420,926` → **`9,527,422 B`**（**+106,496 B / +104.0 KiB，+1.13%**）；sha256 `82688140…` 与上传件一致。`cmd/hub` 与 `cmd/panel` 不 import `internal/rtun`，常驻总面板不受影响。
+- 干净导出提交树（`git archive HEAD`，不含主会话未提交的 web 精简）同 flags 编译：`9,588,862 B`，`go vet`（win/linux）与 `./internal/rtun ./internal/web ./internal/dl` 测试全过，证明提交本身自洽可构建。
 
 ### 36.4 回归与协作现场
 - `go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`（含工作树中主会话未提交的 hub/panel 重构）全过；`internal/rtun` 连续 `-count=5` 通过。
