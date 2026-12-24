@@ -380,3 +380,38 @@ python scripts/dev/smoke_remote.py
 - 正确性回归：新增 `internal/mp4/mux_patch_test.go`（无 `base-data-offset` 的 tfhd 布局、moof 与 mdat 之间夹 `free` 盒、零分配断言、无 tfdt 回退计时）；原有 `TestLiveMuxInterleavingAndOffsets` 等全过。
 - 真机回归：部署后 `scripts/dev/e2e_media_test.py` **7/7 PASS**（B站 360P 合并流 8,746,488 bytes/80 组 moof；YouTube 144p 合并流 5,506,566 bytes/60 组 moof；1080p 抽样 12.6 MB 3.86s 后中断清理 active_jobs=0；后台落盘子进程峰值 VmRSS 14,368 KB）。守护进程在整套 e2e 后 `VmRSS 9,120 KB`、`VmHWM 14,656 KB`（2 轨流式合并期间峰值）。
 - 静态二进制体积：**8,695,934 bytes（8.29 MiB）**，与本轮改动前完全一致（纯替换实现，无新增依赖）；`go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全过。
+## 21. M3 文件闪传 `drop`（限时 / 一次性分享链接，2026-12-24 19:16 CST）
+
+- **背景**：三个核心功能经多轮优化后，按 ROADMAP M3 第 1 项（价值/内存比第一）实现原生文件闪传，替代 transfer.sh / 文件快递柜等外部服务。
+- **实现**：
+  - `internal/drop`：128-bit `crypto/rand` 不可猜测 ID（32 位 hex，严格校验防路径穿越）；上传用 32 KiB `sync.Pool` 缓冲流式写 `<data>/drop/<id>.part` 再原子 rename `.bin`，元数据 `<id>.json`（0600 原子写）；重启 `Open` 自动清理 `.part` 与孤儿 `.bin`。
+  - **内存与磁盘安全**：全程峰值堆 O(32 KiB)，与文件大小无关；上传前强制检查 `core.DiskFree` ≥ `minFreeMB + 1 MiB`（默认保留 ≥128 MiB 磁盘水位），单次上传上限取 `min(256 MiB, 剩余可用 - 保留水位)`，超限删除临时文件不留残骸；全部落 overlay 磁盘，绝不写 tmpfs `/tmp`。
+  - **并发安全一次性语义**：`ClaimDownload` 持锁原子扣减次数 + 内存墓碑 `Consumed`（保留 1 小时后由清理器回收，不进列表、不写盘），20 goroutine 并发抢同一一次性链接测试**恰好只有 1 个成功**；第一次下载后文件立即物理删除，后续请求返回 **410 Gone**。
+  - **动态清理协程**：`RunCleaner` 按最近到期时间动态休眠（15s~5min，无到期项每 2min 巡检一次），随 `guardCtx` 取消退出，空闲几乎零唤醒。
+  - **Web 集成**：公开下载 `GET /f/{id}`（非 `/api/` 前缀天然免登录），管理接口 `/api/drop*` 复用面板登录鉴权与 CSRF Origin 校验；公开下载强制 `Content-Disposition: attachment` 并对 html/svg/js 强制 `application/octet-stream`（防同源存储型 XSS）；限时链接支持 HTTP Range 断点续传，一次性链接 `Accept-Ranges: none` 防止多线程下载器绕过。
+  - **UI**：小工具页顶部新增「文件闪传」卡片，支持拖拽/点选上传、10 分钟/1 小时/24 小时/7 天时效、一次性开关、从 http(s) 直链拉取后分享、一键复制链接与删除。
+- **测试**：`internal/drop` 4 个单测 + `internal/web` 2 个 API 集成测试（未登录 401、跨源 403、公开免登录下载、Range 206、一次性第二次 410、从直链拉取）全过；内嵌 JS 经 `node --check` 语法校验通过。
+- **静态二进制**：`8,740,990 bytes`（较 517ba93 基线 8,695,934 bytes 增加 **45 KiB**）。
+
+## 22. M3 S3 备份端到端流式加密（AES-256-GCM 分帧 AEAD + 原子恢复，2026-12-24 19:25 CST）
+
+- **背景/威胁模型**：`state.json` 内含 B站 `SESSDATA`、YouTube Cookie、面板 Token 等敏感凭证，直接 tar.gz 明文上传第三方对象存储存在桶泄露/误公开风险。此前未提供加密能力，且原固定文件名 `<data>/tmp/nano-backup.tar.gz` 在手动与定时备份并发时会互相覆盖。
+- **格式与密码学设计（`internal/s3/crypto.go`，100% 标准库）**：
+  - 格式 `NCBK1`：26B 头（magic `NCBK1\n` 6B + 16B 随机 salt + 4B 随机 noncePrefix）。
+  - 密钥派生：`PBKDF2-HMAC-SHA256`（**100,000 轮**，32B 密钥，`crypto/pbkdf2` 标准库）。每次加密重新生成随机 salt 与 noncePrefix，相同明文两次加密输出完全不同（测试断言通过）。
+  - 分帧：`256 KiB` 明文一帧，AES-256-GCM 认证加密；每帧 nonce = `prefix(4B) || uint64BE(seq)`；**AAD = `uint64BE(seq) || eofFlag(1B)`**。
+    - `seq` 进 AAD → **防帧重排、防删中间帧、防拼接**；
+    - `eofFlag` 进 AAD + 解密器强制要求带 `eofFlag=1` 的合法末帧且其后 0 字节 → **防尾部截断、防追加尾随字节**。
+  - 分帧边界正确性：用 `io.ReadFull` + `bufio.Reader.Peek(1)` 判断满帧之后是否还有字节，保证「空流」「非满末帧」「恰好 256 KiB 整数倍」三种情况都恰好产生一个 `eofFlag=1` 末帧。
+  - 内存恒定：`EncryptStream` / `DecryptStream` 峰值缓冲固定为 `256 KiB + 32 KiB`（加解密各自约 560 KiB 工作缓冲，30 次左右小分配），**与备份文件总大小完全无关**，适配 64 MiB 小鸡。
+- **明文 tar.gz 零落盘（`internal/s3/backup.go`）**：
+  - `CreateEncryptedArchive`：通过 `io.Pipe` 把 `tar → gzip` 直接管道进 `EncryptStream` 写到 `<data>/tmp/nano-backup-<pid>.tar.gz.enc`（0600），**明文 tar/tar.gz 从不写磁盘**。任一环节报错立即删除不完整 `.enc` 文件。
+  - tar/gzip 元数据固定 epoch 时间戳与零 UID/GID → 相同状态生成可复现的 tar.gz 内容。
+  - `ExtractEncryptedArchive`：边解密边验证 GCM，但**先写入目标同目录的 `.nano-restore-*.tmp` 暂存文件**，只有全部 tar 条目读取完毕、GCM 末帧认证通过、管道 EOF 干净且无任何尾随字节后，才逐个 `os.Rename` 原子替换正式文件；路径严格校验拒绝 `..`/绝对路径，跳过软链/硬链。任何失败自动清理全部暂存文件，**原 `state.json` 等目标文件字节级不变**。
+  - 权限隔离：新增 `Target.EncryptKey` 存于 `data/backup_target.json`（0600），`Masked()` 恒返回 `"****"`；`handlePutBackupTarget` 对空/掩码口令自动沿用旧值；`buildChildEnv` **只对 `kind == "s3backup"`** 注入 `NANO_S3_ENCRYPT_KEY`（与 S3 密钥同样绝不放 argv、绝不传给 shell/download/sub 任务）。`backup_target.json` 本身不被打进备份包（测试显式断言）。
+  - CLI：`nano backup` 检测到 `NANO_S3_ENCRYPT_KEY` 自动输出 `.tar.gz.enc` 并用 `application/octet-stream` 上传；新增 `nano decrypt-backup --in <file> --out <dir>` 恢复命令。面板「异机备份」卡片新增端到端加密口令输入与恢复提示。
+- **测试与实测数据**：
+  - 单测：0 / 1 / 15 / 4096 / `256KiB-1` / `256KiB` / `256KiB+1` / `512KiB` / 非整数倍 / 3 帧以上共 11 种大小往返逐字节一致；错误密码、7 个位置单比特翻转、两帧互换、删中间帧、5 种长度截断、尾随垃圾字节**全部被拒绝**；错密码/篡改/截断/尾随下的原子恢复测试确认已存在的目标文件未被改动；`TestS3CredentialsScopedToS3BackupKind` 验证加密口令不泄露给其他任务类型。
+  - 基准 `BenchmarkEncryptDecryptStream1MiB`（含加解密各一次 10 万轮 PBKDF2 派生）：**29.15 ms/op（端到端约 36 MB/s）**、67 allocs/op（其中大头为测试侧两个 1 MiB `bytes.Buffer`）。对于只有几十 KB 的典型 `state.json + env.sh + scripts` 备份，加解密耗时约 30 ms、常驻内存增量 < 1 MiB。
+  - `go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS `node` 语法检查全部通过（本机无 C 编译器，`go test -race` 不适用，代码并发仅经 `io.Pipe` 单管道生产消费）。
+- **静态二进制**：`8,740,990` → **`8,822,910 bytes`**（+80 KiB，含 AES-GCM/PBKDF2 标准库代码与 CLI/UI）。

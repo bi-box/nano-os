@@ -29,6 +29,7 @@ func TestS3CredentialsScopedToS3BackupKind(t *testing.T) {
 	tgt := &s3.Target{
 		Endpoint: "https://example.r2.cloudflarestorage.com", Bucket: "bk",
 		AccessKey: "AKIATEST1234", SecretKey: "supersecretvalue99", Region: "auto",
+		EncryptKey: "enc-passphrase-123",
 	}
 	if err := s3.SaveTarget(st.Dir(), tgt); err != nil {
 		t.Fatal(err)
@@ -36,8 +37,8 @@ func TestS3CredentialsScopedToS3BackupKind(t *testing.T) {
 
 	envS3 := svc.buildChildEnv(&store.Run{ID: "r1", TaskID: "t1", Kind: "s3backup"}, store.DefaultSettings())
 	joinedS3 := strings.Join(envS3, "\n")
-	if !strings.Contains(joinedS3, "NANO_S3_ACCESS_KEY=AKIATEST1234") || !strings.Contains(joinedS3, "NANO_S3_SECRET_KEY=supersecretvalue99") {
-		t.Fatalf("s3backup child missing credentials:\n%s", joinedS3)
+	if !strings.Contains(joinedS3, "NANO_S3_ACCESS_KEY=AKIATEST1234") || !strings.Contains(joinedS3, "NANO_S3_SECRET_KEY=supersecretvalue99") || !strings.Contains(joinedS3, "NANO_S3_ENCRYPT_KEY=enc-passphrase-123") {
+		t.Fatalf("s3backup child missing credentials/encrypt key:\n%s", joinedS3)
 	}
 
 	// Shell / download / sub tasks must never receive S3 secrets.

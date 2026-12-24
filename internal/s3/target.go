@@ -13,12 +13,13 @@ import (
 // Stored separately from Settings in data/backup_target.json (0600) so it is
 // never exposed by the settings API or included in the state.json backup export.
 type Target struct {
-	Endpoint  string `json:"endpoint"`
-	Bucket    string `json:"bucket"`
-	Region    string `json:"region,omitempty"`
-	AccessKey string `json:"access_key"`
-	SecretKey string `json:"secret_key"`
-	Prefix    string `json:"prefix,omitempty"` // object key prefix, default "nano"
+	Endpoint   string `json:"endpoint"`
+	Bucket     string `json:"bucket"`
+	Region     string `json:"region,omitempty"`
+	AccessKey  string `json:"access_key"`
+	SecretKey  string `json:"secret_key"`
+	Prefix     string `json:"prefix,omitempty"`     // object key prefix, default "nano"
+	EncryptKey string `json:"encrypt_key,omitempty"` // optional AES-256-GCM passphrase for backup encryption
 }
 
 func TargetPath(dataDir string) string {
@@ -96,6 +97,9 @@ func (t *Target) Masked() Target {
 	c := *t
 	if c.SecretKey != "" {
 		c.SecretKey = maskSecret(c.SecretKey)
+	}
+	if c.EncryptKey != "" {
+		c.EncryptKey = "****"
 	}
 	if len(c.AccessKey) > 4 {
 		c.AccessKey = c.AccessKey[:len(c.AccessKey)-4] + "****"

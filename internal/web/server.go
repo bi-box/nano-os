@@ -23,6 +23,7 @@ import (
 	"nano/internal/core"
 	"nano/internal/cron"
 	"nano/internal/dl"
+	"nano/internal/drop"
 	"nano/internal/runner"
 	"nano/internal/s3"
 	"nano/internal/sched"
@@ -53,6 +54,8 @@ type Server struct {
 	speedMu sync.Mutex
 	httpSrv *http.Server
 	tun     *tunnel.Manager
+	drop    *drop.Store
+	dropMu  sync.Mutex
 }
 
 func (s *Server) SetTunnelManager(tm *tunnel.Manager) { s.tun = tm }
@@ -196,6 +199,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/terminal", s.handleTerminalExec)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
+	s.registerDropRoutes(mux)
 
 	return s.middleware(mux)
 }
@@ -1504,6 +1508,9 @@ func (s *Server) handlePutBackupTarget(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.AccessKey == "" || strings.Contains(in.AccessKey, "****") {
 			in.AccessKey = existing.AccessKey
+		}
+		if in.EncryptKey == "" || strings.Contains(in.EncryptKey, "****") {
+			in.EncryptKey = existing.EncryptKey
 		}
 	}
 	if err := s3.SaveTarget(s.store.Dir(), &in); err != nil {
