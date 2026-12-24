@@ -2,8 +2,10 @@ package mp4
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"strings"
@@ -37,8 +39,15 @@ type ChunkedOptions struct {
 	Total     int64 // known object size in bytes; must be > 0
 	ChunkSize int64 // closed-range window size; defaults to 1 MiB
 	Workers   int   // parallel range workers, clamped to 1..8
+	// Resume, when non-nil, resumes an interrupted download: chunks already marked done are
+	// never re-requested, the returned byte count includes them, and Progress reports
+	// cumulative bytes. If the state carries a content fingerprint, DownloadChunked first
+	// re-fetches that small closed range and returns ErrResumeMismatch when the remote object
+	// changed, so stale progress is never stitched onto a new file. The caller owns the
+	// state and is responsible for persisting it.
+	Resume *ChunkResumeState
 	// Progress is called after each completed chunk with the cumulative bytes downloaded
-	// in this call and the expected byte count (Total-StartAt). It may be invoked from
+	// (including resumed chunks) and the expected byte count (Total). It may be invoked from
 	// multiple worker goroutines concurrently.
 	Progress func(done, expected int64)
 }
@@ -71,14 +80,6 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 		o.Workers = chunkMaxWorkers
 	}
 
-	header := http.Header{}
-	if o.Header != nil {
-		header = o.Header.Clone()
-	}
-	if header.Get("Accept") == "" {
-		header.Set("Accept", "*/*")
-	}
-
 	totalChunks := (o.Total + o.ChunkSize - 1) / o.ChunkSize
 	workers := o.Workers
 	if int64(workers) > totalChunks {
@@ -88,8 +89,35 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	header := http.Header{}
+	if o.Header != nil {
+		header = o.Header.Clone()
+	}
+	if header.Get("Accept") == "" {
+		header.Set("Accept", "*/*")
+	}
+
+	resume := o.Resume
+	if resume != nil {
+		if resume.Total != o.Total || resume.ChunkSize != o.ChunkSize {
+			return 0, fmt.Errorf("mp4: resume state geometry (%d/%d) does not match request (%d/%d)",
+				resume.Total, resume.ChunkSize, o.Total, o.ChunkSize)
+		}
+		if off, n, sum, ok := resume.Probe(); ok {
+			if err := verifyResumeProbe(cctx, o.Client, o.URL, header, o.Total, off, n, sum); err != nil {
+				if ctx.Err() != nil {
+					return 0, ctx.Err()
+				}
+				return 0, err
+			}
+		}
+	}
+
 	var next atomic.Int64
 	var written atomic.Int64
+	if resume != nil {
+		written.Store(resume.DoneBytes())
+	}
 	var firstErr error
 	var errOnce sync.Once
 	setErr := func(err error) {
@@ -117,12 +145,24 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 				if idx >= totalChunks {
 					return
 				}
+				if resume != nil && resume.IsDone(int(idx)) {
+					continue
+				}
 				start := idx * o.ChunkSize
 				end := start + o.ChunkSize - 1
 				if end >= o.Total {
 					end = o.Total - 1
 				}
-				n, err := fetchRangeChunk(cctx, o.Client, o.URL, header, start, end, o.Total, w, buf)
+				// Fingerprint the first probe-sized window of one chunk (first writer wins) so a
+				// later resume can verify the remote object without re-downloading the file.
+				hashPrefix := 0
+				if resume != nil && !resume.HasProbe() {
+					hashPrefix = int(end - start + 1)
+					if hashPrefix > chunkProbeBytes {
+						hashPrefix = chunkProbeBytes
+					}
+				}
+				n, sum, err := fetchRangeChunk(cctx, o.Client, o.URL, header, start, end, o.Total, w, buf, hashPrefix)
 				if err != nil {
 					if ctx.Err() != nil {
 						setErr(ctx.Err())
@@ -133,6 +173,12 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 					}
 					setErr(err)
 					return
+				}
+				if resume != nil {
+					if len(sum) > 0 {
+						resume.SetProbe(start, sum)
+					}
+					resume.Mark(int(idx))
 				}
 				done := written.Add(n)
 				if o.Progress != nil {
@@ -149,8 +195,9 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 }
 
 // fetchRangeChunk downloads exactly [start,end] into w at offset start, retrying transient
-// failures (transport errors, 429, 5xx, truncated bodies) with bounded backoff.
-func fetchRangeChunk(ctx context.Context, client *http.Client, rawURL string, header http.Header, start, end, total int64, w io.WriterAt, buf []byte) (int64, error) {
+// failures (transport errors, 429, 5xx, truncated bodies) with bounded backoff. When
+// hashPrefix > 0 it also returns the SHA-256 of the first hashPrefix bytes of the chunk.
+func fetchRangeChunk(ctx context.Context, client *http.Client, rawURL string, header http.Header, start, end, total int64, w io.WriterAt, buf []byte, hashPrefix int) (int64, []byte, error) {
 	want := end - start + 1
 	var lastErr error
 	for attempt := 0; attempt < chunkMaxAttempts; attempt++ {
@@ -163,23 +210,23 @@ func fetchRangeChunk(ctx context.Context, client *http.Client, rawURL string, he
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return 0, ctx.Err()
+				return 0, nil, ctx.Err()
 			case <-timer.C:
 			}
 		}
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		req.Header = header.Clone()
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 		resp, err := client.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return 0, ctx.Err()
+				return 0, nil, ctx.Err()
 			}
 			lastErr = err
 			continue
@@ -189,27 +236,34 @@ func fetchRangeChunk(ctx context.Context, client *http.Client, rawURL string, he
 			s, e, tot, ok := parseContentRange(resp.Header.Get("Content-Range"))
 			if !ok || s != start || e < s || e > end {
 				resp.Body.Close()
-				return 0, fmt.Errorf("mp4: unexpected Content-Range %q for range %d-%d", resp.Header.Get("Content-Range"), start, end)
+				return 0, nil, fmt.Errorf("mp4: unexpected Content-Range %q for range %d-%d", resp.Header.Get("Content-Range"), start, end)
 			}
 			if tot > 0 && total > 0 && tot != total {
 				resp.Body.Close()
-				return 0, fmt.Errorf("mp4: upstream object size changed during download (%d != %d)", tot, total)
+				return 0, nil, fmt.Errorf("%w (%d != %d)", ErrObjectChanged, tot, total)
 			}
-			n, rerr := copyRangeToAt(w, start, resp.Body, buf, want)
+			var h hash.Hash
+			if hashPrefix > 0 {
+				h = sha256.New()
+			}
+			n, rerr := copyRangeToAt(w, start, resp.Body, buf, want, h, int64(hashPrefix))
 			resp.Body.Close()
 			if rerr != nil {
 				if ctx.Err() != nil {
-					return 0, ctx.Err()
+					return 0, nil, ctx.Err()
 				}
 				lastErr = rerr
 				continue // truncated/slow body: retry this chunk from scratch (WriteAt is idempotent)
 			}
-			return n, nil
+			if h == nil {
+				return n, nil, nil
+			}
+			return n, h.Sum(nil), nil
 		case http.StatusOK:
 			// Upstream ignored Range: abort immediately so the caller can use a plain stream.
 			_, _ = io.CopyN(io.Discard, resp.Body, 128)
 			resp.Body.Close()
-			return 0, ErrRangeUnsupported
+			return 0, nil, ErrRangeUnsupported
 		default:
 			status := resp.StatusCode
 			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 120))
@@ -218,26 +272,36 @@ func fetchRangeChunk(ctx context.Context, client *http.Client, rawURL string, he
 				// Some CDNs (e.g. OVH proof mirrors) rate-limit per-IP concurrent range
 				// requests. Retrying with N workers makes it worse: abort at once so the
 				// caller can switch to a single sequential stream.
-				return 0, ErrChunkedThrottled
+				return 0, nil, ErrChunkedThrottled
 			}
 			lastErr = fmt.Errorf("mp4: range %d-%d returned HTTP %d (body=%q)", start, end, status, strings.TrimSpace(string(snippet)))
 			if status >= 500 {
 				continue
 			}
-			return 0, lastErr
+			return 0, nil, lastErr
 		}
 	}
-	return 0, fmt.Errorf("mp4: range %d-%d failed after %d attempts: %w", start, end, chunkMaxAttempts, lastErr)
+	return 0, nil, fmt.Errorf("mp4: range %d-%d failed after %d attempts: %w", start, end, chunkMaxAttempts, lastErr)
 }
 
-// copyRangeToAt streams exactly want bytes from r to w at offset off using buf.
-func copyRangeToAt(w io.WriterAt, off int64, r io.Reader, buf []byte, want int64) (int64, error) {
+// copyRangeToAt streams exactly want bytes from r to w at offset off using buf. When h is
+// non-nil the first hashLimit bytes are also fed into it (single pass, no extra copy).
+func copyRangeToAt(w io.WriterAt, off int64, r io.Reader, buf []byte, want int64, h hash.Hash, hashLimit int64) (int64, error) {
 	var got int64
+	var hashed int64
 	for got < want {
 		n, rerr := r.Read(buf)
 		if n > 0 {
 			if _, werr := w.WriteAt(buf[:n], off+got); werr != nil {
 				return got, werr
+			}
+			if h != nil && hashed < hashLimit {
+				take := int64(n)
+				if hashed+take > hashLimit {
+					take = hashLimit - hashed
+				}
+				h.Write(buf[:take])
+				hashed += take
 			}
 			got += int64(n)
 		}

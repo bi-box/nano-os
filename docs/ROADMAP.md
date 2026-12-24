@@ -31,7 +31,7 @@
   - [ ] 支持用户填 PO Token / visitorData 解锁更高清晰度与受限视频（已有 Cookie/PO Token 字段透传，待补 visitorData 与测试）。
 - [x] fMP4 实时合并器热路径零分配重写（2026-12-24：字节级 box 扫描/改写 + 每轨复用缓冲；40 段 2 轨基准 4276→419 allocs/op（-90.2%）、堆分配 541,650→370,534 B/op（-31.6%），真机 e2e 7/7；见 BENCHMARKS §20）。
 - Web 流播放器内嵌预览（浏览器直接播合并流）、HLS/m3u8 直播流录制与切片任务。
-- 下载增强：[x] 分块并发 Range 下载器（2026-12-25 已完成：`internal/mp4/chunked.go` + `internal/dl/chunked_dl.go`，1 MiB 闭区间 × 默认 4 线程（`NANO_DL_WORKERS` 可调 1–8）、32 KiB 流式 `WriteAt` 常驻内存与文件大小无关、200/429 快速降级回顺序路径；目标机 B站 720P 单文件 5.19 → 12.48 MB/s 中位数（+2.4×），二进制 +28 KiB，见 BENCHMARKS §32）；[ ] 断点续传校验、WebDAV/SFTP/本地目录挂载上传（下载完自动推走再删本地文件——**解决 1GB 硬盘看 4K 的终极方案：边下边传 rclone 式搬运，缓冲区 2MB 封顶**）。
+- 下载增强：[x] 分块并发 Range 下载器（2026-12-25 已完成：`internal/mp4/chunked.go` + `internal/dl/chunked_dl.go`，1 MiB 闭区间 × 默认 4 线程（`NANO_DL_WORKERS` 可调 1–8）、32 KiB 流式 `WriteAt` 常驻内存与文件大小无关、200/429 快速降级回顺序路径；目标机 B站 720P 单文件 5.19 → 12.48 MB/s 中位数（+2.4×），二进制 +28 KiB，见 BENCHMARKS §32）；[x] 断点续传校验（2026-12-25 已完成：分块下载 72 字节位图状态 + 64 KiB 内容指纹跨签名 URL 续传、中断保留进度、远端变化自动丢弃旧进度，顺序路径 206 `Content-Range` 偏移校验与 416 自动重启；真机 12/19 块续传 sha256 一致、跳过 63% 流量，见 BENCHMARKS §33）；[ ] WebDAV/SFTP/本地目录挂载上传（下载完自动推走再删本地文件——**解决 1GB 硬盘看 4K 的终极方案：边下边传 rclone 式搬运，缓冲区 2MB 封顶**）。
 - 存储优化：`state.json` 增量 WAL 或 SQLite 取舍重评（仅当任务数 > 2000 时）。
 
 ### 🌱 M3 — “无数个牛到炸的小工具”候选池（按价值/内存比排序，每个做成 `nano <tool>` + 面板一键入口）

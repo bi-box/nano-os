@@ -280,6 +280,12 @@ func (r *RangeReader) Close() error {
 	return nil
 }
 
+// ParseContentRange parses an HTTP Content-Range header ("bytes start-end/total"; total is
+// -1 when "*" or unparsable). It is exported so downloaders can validate resume offsets.
+func ParseContentRange(h string) (start, end, total int64, ok bool) {
+	return parseContentRange(h)
+}
+
 // parseContentRange parses "bytes start-end/total" (total may be "*").
 func parseContentRange(h string) (start, end, total int64, ok bool) {
 	h = strings.TrimSpace(h)

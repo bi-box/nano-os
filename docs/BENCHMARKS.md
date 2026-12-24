@@ -703,3 +703,40 @@ python scripts/dev/smoke_remote.py
 \* 连续 12+ 次整文件下载后 B站 CDN 触发 IP 级整体限速（同轮后续 `workers=1` 也降到 1.19–1.40 MB/s），并非并发本身导致。取默认 **4 线程**：中位数 12.5–13.0 MB/s，相对顺序路径 5.19 MB/s 提升约 **2.4×**，且比 8 线程稳定（8 线程出现 4 MB/s 双峰）。
 - 真实降级验证：Cloudflare `speed.cloudflare.com/__down` 对 Range 回 200 → `ErrRangeUnsupported` 立即回退顺序路径（单测 + 真实请求均未写脏文件）；OVH `proof.ovh.net/files/100Mb.dat` 对并发 Range 回 429（`range 4194304-5242879 returned HTTP 429`）→ `ErrChunkedThrottled` 不重试直接放弃并发，改为单连接顺序下载。
 - 回归：`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...` 全过；真机 `scripts/dev/smoke_remote.py` **12/12 PASS**（`kernel_oom_kill_total_delta = 0`，守护进程 `VmRSS 8.03–10.14 MiB`、`memory.high=52,342,784` 未动）；`scripts/dev/e2e_media_test.py` **7/7 PASS**（YouTube 后台下载仍走原有单流 Range 路径，`peak_rss_kb=13,304`）。
+
+## 33. M2 分块并发下载断点续传 + 续传校验（`internal/mp4/chunked_resume.go` + `internal/dl`，2026-12-25 01:10 CST，接力第 16 轮）
+
+### 33.1 设计与安全边界
+- **分块进度位图**：`mp4.ChunkResumeState` 以 69 字节头（magic `NCR1` + 版本 + total/chunkSize/probeOff/probeLen + 32B SHA-256）加 1 bit/MiB 位图落盘到 `<dest>.part.c.state`（19 MiB 文件仅 **72 字节**，8 GiB 文件约 1 KiB）；tmp + rename 原子写，下载中最多每 1 s 落盘一次，失败/取消时强制落盘。`UnmarshalChunkResumeState` 严格校验几何、位图长度、越界/脏高位、probe 范围，损坏状态一律拒绝。
+- **续传校验（防拼接错文件）**：首个完成的分块在 `copyRangeToAt` 单遍拷贝中顺手计算其前 64 KiB 的 SHA-256（`chunkProbeBytes=64 KiB`，不额外读盘）。续传时先发**一个 64 KiB 闭区间请求**（`bytes=off-(off+65535)`）重取该窗口比对指纹；不一致返回 `ErrResumeMismatch`，`dl` 丢弃旧 `.c` + 状态、截断后从头重下（日志「指纹不一致…重新下载」）。校验通过后 worker 跳过位图已置位的分块，只请求缺失块，`Progress` 报告累计字节。
+- 续传接受条件：状态几何匹配、`DoneChunks>0`、磁盘 `.part.c` 大小 ∈ `[HighWater, total]`（防止位图声称完成而文件被截断留下零洞）。
+- **失败语义**：`ErrRangeUnsupported`（200）/`ErrChunkedThrottled`（429）/`ErrObjectChanged`（远端大小变化）→ 清理 `.c` + 状态并回退原顺序路径（行为不变）；**可重试中断**（网络/重试耗尽/签名 403/用户取消）且已有完成块 → 保留 `.c` + 状态并返回错误，下次重试自动续传；低磁盘水位仍立即清理保护磁盘；分块或顺序任一路径成功都会清理对侧残留文件。
+- **顺序路径续传校验（修 bug）**：旧版 `SaveToFile` 对 206 响应直接 `O_APPEND`，从不校验 `Content-Range` 起点——上游返回错位 206 会把错误字节拼到 `.part` 后静默损坏文件。现在 `resumeOffsetMatches` 要求 `Content-Range` 可解析、起点 == 本地 `.part` 字节数、`end < total`；不符则关闭该响应（不消费错位响应体）、截断 `.part` 后不带 Range 从 0 重下。416 同样视为旧分片失效（截断后重试 0 偏移；旧版会连吃 5 次 416 失败）。
+- 无新增常驻协程、配置字段或第三方依赖；`NANO_DL_WORKERS` 语义不变（1 关闭分块）。
+
+### 33.2 本地单测与基准（Windows / AMD Ryzen 5 5600）
+- 新增 `internal/mp4/chunked_resume_test.go`（8 项：状态编解码往返、10 种损坏状态拒绝、续传跳过已完成块且只发 probe + 缺失块请求、probe 不一致仅 1 请求即返回 `ErrResumeMismatch`、无指纹旧状态补采指纹、全部完成只校验 probe、几何不匹配、`ErrObjectChanged`）与 `internal/dl/resume_test.go`（12 项：中断保留进度→续传只取 4 MiB + 64 KiB / 5 请求、远端内容变化丢弃旧进度重下（9 请求 / 8 MiB + 64 KiB）、取消保留进度→续传、过短 `.c` 拒绝旧位图、`resumeOffsetMatches` 11 例表驱动、顺序 206 对齐通过、错位 206 不损坏文件、416 截断重试）。
+- 基准（`go test ./internal/mp4 -bench BenchmarkDownloadChunked -benchmem -benchtime=5x`）：
+
+| 基准 | ns/op | MB/s（按 8 MiB） | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchmarkDownloadChunked`（全量 8 块） | 5,453,220 | 1,538.29 | 237,014 | 921 |
+| `BenchmarkDownloadChunkedResume`（4 块已完成，probe + 4 块） | 7,357,760 | 1,140.10 | 261,324 | 679 |
+
+  续传路径请求数 5 vs 8；B/op 多约 24 KiB 来自 probe 校验的 32 KiB 临时读缓冲（`io.CopyN`），非常驻。
+
+### 33.3 目标机实测（达拉斯小鸡，独立测试二进制 = HEAD + 本轮改动，未替换生产二进制）
+- 二进制（同一干净导出树对照，`-gcflags=all=-l -ldflags="-s -w -buildid="`）：`8,581,246` → **`8,614,014 B`**（**+32,768 B / +32 KiB，+0.38%**），sha256 `9e210dc5…` 与目标机上传件一致。
+- 目标机单测（`TMPDIR=/opt/nano/data/r16tmp`，`GOGC=20 GOMEMLIMIT=24MiB`）：`.mp4-r16.test` 新增 8 项 + 原 chunked 10 项全 PASS；`.dl-r16.test` 新增 12 项 + 顺序 resume 等全 PASS。
+  - 踩坑记录：① 测试不能用 `/opt/nano/data/tmp` 当 `TMPDIR`——`nano serve` 重启时 `store.Open` 会清空 `data/tmp`，实测误杀 2 项测试；② 旧 `TestSaveToFileChunkedParallelGenericHTTP` 的 600 ms 墙钟断言在 1-vCPU 目标机因 overlay `fsync` 需 ~1.1 s 而误报（基线二进制同样 ~1.1–1.3 s，非本轮回归），已将断言放宽到 3 s，保留 `maxConc>=2` 作为并行硬证据。
+- 目标机基准（`-benchmem -benchtime=5x`）：`BenchmarkDownloadChunkedResume` 14,237,987 ns/op、237,054 B/op、609 allocs/op；全量 `BenchmarkDownloadChunked` 7,089,008 ns/op、224,390 B/op、865 allocs/op。
+- **真实 B 站 720P（`BV1sFUtzoErg --opt prog`，19,007,418 B）真机续传**：
+  - 全量基准下载（4 线程）：sha256 `d1d318a4…9714`，`VmHWM 14,340 kB`。
+  - 中断：2 线程运行到 ~2.4 s 时 `kill -9`；磁盘留 `.part.c` 15 MiB（含在途块）+ 72 字节状态（位图 `ff 0f 00` = 12/19 块已完成）。
+  - 续传（4 线程）：日志「分块断点续传：跳过 12/19 块（12.00 / 18.13 MiB），校验远端指纹后继续」→「完成（并发分块 4 线程）… 平均 12.06 MB/s, 用时 1.5s」，`VmHWM 13,580 kB`；只重新获取 7 块 + 1 次 64 KiB 指纹校验（跳过 12 MiB，占 63%）；最终 19,007,418 B、sha256 与全量下载**完全一致**，无 `.c/.state/.part` 残留。
+  - 每轮 `nano dl` 都会重新解析得到新的 B 站签名 URL；续传能跨不同签名 URL 生效，因为指纹校验只依赖对象大小 + 内容指纹，不绑定 URL。
+- 内存与系统：测试全程 `memory.events` `max/oom/oom_kill` 增量 **0**，`memory.high=52,342,784` 未动；测试后已删除全部 `/opt/nano/.xxx.test` 与临时目录。**未替换 `/opt/nano/nano`**：主会话正在部署 hub/panel 模块化重构（`nano hub` + `nano-mod-*`），本轮只上独立测试二进制，避免把未完成重构推上生产。
+
+### 33.4 回归与协作现场
+- `go vet ./...`、`GOOS=linux go vet ./...`、`go test ./...` 全过（含工作树中主会话的 hub/panel 未提交改动）；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o build/nano-linux-amd64 ./cmd/nano` 成功。
+- 工作树中主会话未提交的 `cmd/hub`、`cmd/panel`、`internal/auth`、`internal/web/mod_*.go`、`docs/BENCHMARKS.md §31` 全程未触碰、未卷入提交；本节以 HEAD blob 精确追加入库。

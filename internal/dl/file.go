@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nano/internal/core"
+	"nano/internal/mp4"
 )
 
 // saveStallTimeout is how long a non-mux download body read may go without receiving
@@ -136,6 +137,15 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			if ctx.Err() != nil {
 				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
 			}
+			// 416 on a Range resume means the local .part no longer matches the remote object
+			// (already complete, shrunk, or replaced). Drop the stale partial and retry from 0
+			// instead of looping on 416 until attempts run out.
+			if resumeFrom > 0 && strings.Contains(err.Error(), "416") {
+				logf("上游返回 416（本地分片 %.2f MiB 已失效或已完整），丢弃旧分片从 0 重试\n", float64(resumeFrom)/(1<<20))
+				if trerr := os.Truncate(part, 0); trerr == nil {
+					continue
+				}
+			}
 			if strings.Contains(err.Error(), "403") && site == "youtube" && refreshes < 2 {
 				refreshes++
 				s.cacheInvalidate(site, vid, input)
@@ -177,6 +187,7 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 				if err := os.Rename(part, dest); err != nil {
 					return "", fmt.Errorf("rename .part to final: %w", err)
 				}
+				removeChunkLeftovers(part)
 				secs := time.Since(start).Seconds()
 				if secs < 0.01 {
 					secs = 0.01
@@ -207,8 +218,21 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			continue
 		}
 		if sp.StatusCode == 206 && resumeFrom > 0 {
-			flags |= os.O_APPEND
-			logf("断点续传：从 %.2f MiB 继续（上游返回 206）\n", float64(resumeFrom)/(1<<20))
+			if resumeOffsetMatches(sp.ContentRange, resumeFrom) {
+				flags |= os.O_APPEND
+				logf("断点续传：从 %.2f MiB 继续（上游返回 206，Content-Range 偏移校验通过）\n", float64(resumeFrom)/(1<<20))
+			} else {
+				// The body of this 206 starts at an unproven offset: never append it. Drop
+				// the stale .part and re-request the object from byte 0 (no Range header).
+				cr := sp.ContentRange
+				sp.Close()
+				logf("上游 206 的 Content-Range %q 与本地 .part 偏移 %.2f MiB 不符，丢弃旧分片从 0 重新下载\n", cr, float64(resumeFrom)/(1<<20))
+				if trerr := os.Truncate(part, 0); trerr != nil {
+					return "", fmt.Errorf("resume Content-Range mismatch (%q) and cannot truncate partial: %w", cr, trerr)
+				}
+				lastErr = fmt.Errorf("resume Content-Range mismatch: %q for offset %d", cr, resumeFrom)
+				continue
+			}
 		} else {
 			if resumeFrom > 0 {
 				logf("上游未返回 206，重新从 0 开始写入\n")
@@ -326,6 +350,7 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			if err := os.Rename(part, dest); err != nil {
 				return "", fmt.Errorf("rename .part to final: %w", err)
 			}
+			removeChunkLeftovers(part)
 			secs := time.Since(start).Seconds()
 			if secs < 0.01 {
 				secs = 0.01
@@ -354,6 +379,32 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 }
 
 var errDiskWatermark = errors.New("disk free dropped below safety watermark")
+
+// removeChunkLeftovers deletes stale chunked-download temp/state files once the sequential
+// path has produced the final file.
+func removeChunkLeftovers(part string) {
+	_ = os.Remove(part + ".c")
+	_ = os.Remove(part + ".c.state")
+	_ = os.Remove(part + ".c.state.tmp")
+}
+
+// resumeOffsetMatches reports whether a 206 Content-Range header proves the response body
+// starts exactly at the local .part size and still describes the same object. A 206 without
+// a parseable Content-Range cannot prove alignment, so it is treated as a mismatch (the
+// caller restarts from byte 0 rather than appending at the wrong offset).
+func resumeOffsetMatches(contentRange string, offset int64) bool {
+	if contentRange == "" {
+		return false
+	}
+	start, end, total, ok := mp4.ParseContentRange(contentRange)
+	if !ok || start != offset || end < start {
+		return false
+	}
+	if total > 0 && (offset >= total || end >= total) {
+		return false
+	}
+	return true
+}
 
 // muxSaveWriter adapts the streaming muxer to a disk file: it periodically checks the
 // free-disk watermark and logs progress without buffering the whole stream in memory.
