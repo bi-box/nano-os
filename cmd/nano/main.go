@@ -56,6 +56,8 @@ func main() {
 		cmdProbe(args)
 	case "diag":
 		cmdDiag(args)
+	case "rss":
+		cmdRSS(args)
 	case "monitor":
 		cmdMonitor(args)
 	case "ddns":
@@ -104,6 +106,7 @@ func printHelp() {
   speed [--sec 4]                      Cloudflare 上下行带宽测速
   probe <https://... | host:port | 域名> HTTP / TLS 证书到期 / TCP / DNS 探测
   diag <trace|ports|whois> ...         网络诊断箱：TCP 逐跳追踪 / 端口连通矩阵 / WHOIS 域名到期
+  rss <add|list|fetch|items|read|rm|digest>  RSS/Atom 订阅聚合阅读器（流式解析、去重、摘要输出）
   monitor --once [--data <目录>]        立即执行一轮监控巡检并打印存活/延迟/TLS 剩余天数（后台定时巡检随 serve 自动运行）
   ddns [--once | --ip] [--data <目录>]   DDNS 动态域名：检测本机公网 IPv4/IPv6 并自动更新 Cloudflare / 阿里云 DNS 的 A/AAAA 记录
                                          （--ip 仅探测并打印当前公网 IP；凭据与记录存 <data>/ddns.json 0600；后台定时检查随 serve 自动运行）

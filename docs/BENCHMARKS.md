@@ -740,3 +740,48 @@ python scripts/dev/smoke_remote.py
 ### 33.4 回归与协作现场
 - `go vet ./...`、`GOOS=linux go vet ./...`、`go test ./...` 全过（含工作树中主会话的 hub/panel 未提交改动）；`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o build/nano-linux-amd64 ./cmd/nano` 成功。
 - 工作树中主会话未提交的 `cmd/hub`、`cmd/panel`、`internal/auth`、`internal/web/mod_*.go`、`docs/BENCHMARKS.md §31` 全程未触碰、未卷入提交；本节以 HEAD blob 精确追加入库。
+
+## 35. M3 RSS/订阅聚合阅读器（`internal/rss` + `nano rss`，2026-12-25 02:10 CST，接力第 17 轮）
+
+### 35.1 设计与低内存边界
+- 新增 `internal/rss`（`parse.go` / `fetch.go` / `rss.go`），100% 标准库（`encoding/xml` + `net/http` + `crypto/sha256`），**零后台协程、零常驻内存**，纯 CLI 按需执行；替代 Miniflux + Postgres（常驻 ~100MB）。
+- **流式解析**：`xml.Decoder.Token()` 逐 token 状态机，不建 DOM；根元素识别 RSS 2.0 / Atom 1.0 / RDF(RSS 1.0)，非订阅源直接报错。硬边界：单文档 **2 MiB**（超限返回明确错误 `errTooLarge`，不静默截断）、单字段 **8 KiB**、单次解析最多 **200 条**（超出条目按深度跳过）、标题 300 rune、摘要 400 rune；摘要用 `StripHTML` 边扫边转纯文本（去标签/解码常见命名与数字实体/折叠空白/丢弃控制字符防终端转义注入，带引号感知的属性跳过，单遍 O(n) 输出有界）。
+- **条件请求与安全**：`If-None-Match` / `If-Modified-Since` 304 短路；25s 客户端超时 + 默认 20s/源上下文超时；重定向最多 5 跳且仅允许 http/https；`Accept-Encoding` 交给 Go 自动 gzip 解压（解压后仍受 2 MiB 硬限）；`javascript:` 等非 http(s) 链接丢弃；`CharsetReader` 支持 UTF-8/Latin-1，GBK/Big5 明确提示改 UTF-8（不引第三方解码库）；`encoding/xml` Strict 模式，不解析外部实体。
+- **状态与去重**：`<data>/rss.json`（**0600**，tmp + rename 原子写）；上限 64 个源 / 每源 100 条 / 全局 800 条（`Normalize` 去重、清孤儿、按发布时间倒序、按源与全局裁剪）；条目 ID = `sha256(feedID + NUL + guid|link|title)` 前 16 hex，跨次抓取稳定；刷新合并保留已读标记；无 guid/link 的条目回退 link→title 去重；自动源名（首次抓取取站点标题）与用户自定义名（`Named`）区分；失败记录 `LastError`/`FailCount`，成功后清零。
+- **CLI**（`cmd/nano/rss.go` + `main.go` 2 行接线）：`nano rss add|list|fetch|items|read|rm|digest`，均支持 `--data` 与 `--json`；`fetch` 有任意源失败退出码 1（可接 Cron 告警）；`digest --since 24h --limit 20` 输出纯文本摘要，可直接作为定时任务推 Telegram / 邮件。
+
+### 35.2 本地单测与基准（Windows / AMD Ryzen 5 5600，目标机 1 vCPU 对照）
+- 新增 `internal/rss/parse_test.go` + `rss_test.go` 共 **22 项测试**：RSS2/Atom/RDF 解析、字段边界截断、嵌套 `<media:title>`/`<source>` 不串字段、`javascript:` 链接丢弃、Latin-1 解码与 GBK 明确报错、条目数上限、HTML 实体/标签/引号属性/截断 10 例表驱动、日期 6 种格式、恶意实体不 panic；`httptest` 条件 GET 304、500、重定向跟随/循环、超限、gzip 自动解压、超时、非订阅源；URL 规范化/重复/上限、0600 原子落盘往返/损坏/高版本拒绝；刷新去重+已读保留+304+错误恢复+自定义名保留、仅抓指定源+回调、ID 回退规则、上限与孤儿清理、已读/删除/查找/列表过滤、摘要窗口与截断。目标机同套单测 **22/22 PASS**。
+- 基准（`-benchmem -benchtime=20x`，合成 100 条 RSS ≈ 34.6 KiB）：
+
+| 基准 | 开发机 ns/op | 目标机 ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchmarkParseRSS100`（100 条流式解析） | 695,150（49.65 MB/s） | 4,463,334（7.73 MB/s） | 299,232 | 6,660 |
+| `BenchmarkStripHTML`（~3.7 KiB HTML） | 3,480（1075.86 MB/s） | 7,948（471.04 MB/s） | 1,792 | 1 |
+| `BenchmarkDigest800`（800 条摘要 limit 20） | 19,260 | 71,396 | 17,422 | 136 |
+| `BenchmarkLoad800`（读 800 条 `rss.json`） | 1,966,805 | 10,515,417 | ~827,000 | ~4,064 |
+| `BenchmarkMergeRefresh100`（稳态去重 100 条） | 23,370 | 91,897 | 37,480 | 111 |
+
+  100 条条目解析瞬时堆约 299 KiB（`encoding/xml` token 分配为主），与状态规模无关；`StripHTML` 单次 1 alloc。
+
+### 35.3 目标机实测（达拉斯小鸡，独立测试二进制 `/opt/nano/.nano-rss.test`，未替换生产二进制）
+- 二进制（同一工作树去掉 rss 文件对照，`CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`）：`9,257,086` → **`9,420,926 B`**（**+163,840 B / +160 KiB，+1.77%**；增量主要来自 `encoding/xml`）。sha256 `cfc5b723…` 与上传件一致。
+- 真实订阅源首次抓取（6 源，`--timeout 15`）：**1.10 s 完成，139 条，0 失败**；`rss.json` **86,654 B / 0600**（139 条约 623 B/条）。明细：
+
+| 源 | 类型 | 新增 | 耗时 | 文档字节 |
+| --- | --- | ---: | ---: | ---: |
+| 阮一峰的网络日志 | Atom | 3 | 194 ms | 71,103 |
+| V2EX | Atom | 50 | 166 ms | 121,303 |
+| The Go Blog | Atom | 10 | 122 ms | 325,308 |
+| Cloudflare Blog | RSS | 20 | 89 ms | 366,862 |
+| BBC News | RSS | 36 | 188 ms | 28,427 |
+| Hacker News: Front Page | RSS | 20 | 337 ms | 20,628 |
+
+- 二次抓取（条件请求 + 去重）：**新增 0 条**，阮一峰/V2EX/HN 走 **304**（HN 单源 3.67 s 为上游慢），其余 3 源 200 重解析后 0 新增；总计 4.61 s（含 HN 慢响应），已读标记保持不变。
+- 错误路径：`https://httpbin.org/status/500` → `失败 — HTTP 500 (237ms)`、退出码 1；不存在域名 → `lookup … no such host (22ms)`、退出码 1；`rss list` 显示 `[错误: …]`；`rss rm` 清理源及条目恢复正常。
+- 内存与系统：完整功能二进制执行 `rss fetch` 轮询 `/proc/<pid>/status` 得 `VmHWM = 14,692 kB`（含 `cmd/nano` 全功能基线，RSS 功能自身无常驻/无后台协程）；测试全程 cgroup `memory.events` `max/oom/oom_kill` 增量 **0**，`memory.high = 52,342,784` 未动。
+- 未替换 `/opt/nano/nano`：主会话已把生产切到 `nano hub` + `nano-mod-*` 模块化架构（工作树 `cmd/hub`、`cmd/panel`、`internal/auth`、`internal/web/mod_*.go` 未提交），本轮只上独立测试二进制并已删除；面板卡片/守护进程定时抓取待 hub 重构合入后接线。
+
+### 35.4 回归与协作现场
+- `go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./internal/rss`、`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o build/nano-linux-amd64 ./cmd/nano` 全过；目标机单测 22/22、基准全过。
+- 工作树中主会话未提交的 hub/panel 重构文件与 `docs/BENCHMARKS.md §31/§34` 全程未触碰、未卷入提交；本节与 `cmd/nano/main.go` 2 行接线以 HEAD blob 精确入库。

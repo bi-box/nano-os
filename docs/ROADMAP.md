@@ -40,7 +40,7 @@
 3. **✅ 超轻 Uptime Kuma 替代 `monitor`（已实现，2026-12-24，见 BENCHMARKS §23）**：HTTP/TCP：HTTP/TCP/Ping(ICMP 不可用时 TCP)/TLS 证书到期巡检 + 状态页公开页 + 异常 Webhook/TG 告警 + 连续失败防抖。预估 RSS 增量 < 2MB。
 4. **批量图片压缩/缩略图 `img`**（纯 Go `image/jpeg` + `image/png`，WebP 需无 CGO 编码方案评估）：证件照改尺寸、HEIC/相机大图压缩（限制并发 1、解码像素上限防内存爆）。注意：大图解码需严格 `RLIMIT` 子进程化。
 5. **Markdown → 静态站点 / 文档生成器 `site`**（纯 Go Markdown 子集渲染 + 模板，替代 Hugo/Node）：博客一键发布到内置静态目录。
-6. **RSS/订阅聚合与全文抓取 `rss`**（`encoding/xml` 流式解析 + HTML 正文提取）：低内存 RSS 阅读器 API + 定时摘要推 Telegram，替代 Miniflux+Postgres（~100MB）。
+6. **✅ RSS/订阅聚合阅读器 `rss`（已实现，2026-12-25，见 BENCHMARKS §35）**：`internal/rss` 流式 `xml.Decoder` 解析 RSS 2.0 / Atom / RDF（2 MiB 文档硬限、8 KiB 字段、200 条/次、`StripHTML` 边扫边转纯文本防终端转义注入），条件 GET 304、稳定条目 ID 去重+保留已读、`<data>/rss.json` 0600 原子写（64 源 / 每源 100 条 / 全局 800 条）、`nano rss add|list|fetch|items|read|rm|digest`（纯文本摘要可直接推 Telegram）；零常驻协程/零后台内存，二进制 +160 KiB，真机 6 源 139 条 1.10s 抓完。
 7. **✅ 密码库 / TOTP 动态口令保险柜 `vault`（已实现，2026-12-24，见 BENCHMARKS §27）**：纯标准库 AES-256-GCM + `crypto/pbkdf2`（PBKDF2-HMAC-SHA256 10 万轮），`data/vault.json` 0600 原子写、落盘零明文、主密码密钥只驻内存且锁定即清零、面板闲置 10 分钟自动锁，支持 `otpauth://` 解析、`nano vault` CLI 与面板卡片。二进制增量 +100 KiB，常驻协程仅 1 个分钟级看门。
 8. **短链接 + 访问统计 `s`**：带过期、密码、点击统计（内存环形计数 + 定期刷盘）。
 9. **Git 轻量同步器（无 git 二进制）**：直接调 GitHub/GitLab tarball API（已实现基础）+ 增量 diff 对比，替代 git pull（git 在 64MB 上 clone 大库会 OOM）。
