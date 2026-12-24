@@ -415,3 +415,10 @@ python scripts/dev/smoke_remote.py
   - 基准 `BenchmarkEncryptDecryptStream1MiB`（含加解密各一次 10 万轮 PBKDF2 派生）：**29.15 ms/op（端到端约 36 MB/s）**、67 allocs/op（其中大头为测试侧两个 1 MiB `bytes.Buffer`）。对于只有几十 KB 的典型 `state.json + env.sh + scripts` 备份，加解密耗时约 30 ms、常驻内存增量 < 1 MiB。
   - `go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS `node` 语法检查全部通过（本机无 C 编译器，`go test -race` 不适用，代码并发仅经 `io.Pipe` 单管道生产消费）。
 - **静态二进制**：`8,740,990` → **`8,822,910 bytes`**（+80 KiB，含 AES-GCM/PBKDF2 标准库代码与 CLI/UI）。
+
+### 22.1 达拉斯 64 MiB 小鸡真机实测（合并版本 8abf1c4 部署后，2026-12-24 19:26 CST）
+
+- 交叉编译 `internal/s3` 测试二进制传至 `/opt/nano/.s3.test`（跑完即删，未触碰 tmpfs `/tmp`）：全部加密/恢复/掩码测试 PASS。
+- 真机 CPU 为共享 vCPU Intel Xeon E5-2696 v3 @ 2.30GHz，`BenchmarkEncryptDecryptStream1MiB`（含 2 次 100k 轮 PBKDF2）：**262.98 ms/op（3.99 MB/s），最大进程 RSS 14,400 KB（14.06 MiB，含整个独立 Go 测试运行时与测试缓冲）**。典型几十 KB 备份加解密 CPU 时间约 15–25ms（PBKDF2 单次 ~130ms，对每天一次的备份可忽略，且抗离线暴力破解）。
+- 部署合并版后跑 `python scripts/dev/smoke_remote.py`：**12/12 PASS**（`docs/smoke_result.json`），内核 `oom_kill` 增量 **0**，套件后守护进程 `VmRSS = 10.53 MiB`、`cgroup memory.current = 27.82 MiB`，与未加闪传/加密前基线一致（新模块空闲仅占用常驻内存几百 KB 状态结构）。
+- 合并后静态二进制实测 **`8,822,910 bytes`（8.41 MiB）**，`go vet ./...`、`GOOS=linux go vet ./...`、全量 `go test -count=1 ./...` 全部通过。
