@@ -210,6 +210,33 @@ func (s *Service) probeYouTubeMediaURL(ctx context.Context, client *http.Client,
 	return resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusOK
 }
 
+// probeYouTubeQuota checks whether the egress IP is subject to Google's anonymous
+// 5 MiB streaming quota (range past 5 MiB answers 403 even with a fresh signature).
+func (s *Service) probeYouTubeQuota(ctx context.Context, client *http.Client, mediaURL string, prof ytClientProfile) bool {
+	if mediaURL == "" {
+		return true
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, mediaURL, nil)
+	if err != nil {
+		return true
+	}
+	req.Header.Set("Range", "bytes=5242880-6291455")
+	req.Header.Set("User-Agent", prof.UA)
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := client.Do(req)
+	if err != nil {
+		return true // never misreport a quota limit on transient network error
+	}
+	io.CopyN(io.Discard, resp.Body, 64)
+	resp.Body.Close()
+	// Only a real 206 starting at 5 MiB proves the quota is lifted; a 200 means the
+	// CDN ignored Range and must not be treated as a passing probe.
+	return resp.StatusCode == http.StatusPartialContent &&
+		strings.HasPrefix(resp.Header.Get("Content-Range"), "bytes 5242880-")
+}
+
 func ytFirstAudioURL(r *ytPlayerResp) string {
 	for _, f := range r.StreamingData.AdaptiveFormats {
 		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
@@ -475,6 +502,26 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 
 	if len(options) == 0 {
 		return nil, errors.New("YouTube 返回了播放状态但没有可直连的 H.264/MP4 格式")
+	}
+	// Surface Google's anonymous 5 MiB quota before the user downloads and ends up with
+	// a truncated fMP4 that plays audio but loses the video track.
+	quotaOK := true
+	if s.cfg().APIBase == "" && len(avcVideos) > 0 {
+		quotaOK = s.probeYouTubeQuota(ctx, client, avcVideos[0].URL, chosenProf)
+		if quotaOK && len(avcVideos) > 1 {
+			quotaOK = s.probeYouTubeQuota(ctx, client, avcVideos[1].URL, chosenProf)
+		}
+	}
+	if !quotaOK {
+		info.Warning = "当前 YouTube 出口被 Google 匿名风控限制：单个视频流仅前 5 MiB 可用，高清合并流会中途断裂（画面丢失、只剩声音）。请在面板「设置 → YouTube Cookie」填写你自己的 Cookie 解锁，或改选 360p 及以下低清档。"
+		for i := range options {
+			if (options[i].Kind == "mux" || options[i].Kind == "vonly") && options[i].SizeBytes > 5<<20 {
+				if options[i].Note != "" {
+					options[i].Note += " · "
+				}
+				options[i].Note += "[受限: 当前出口 5 MiB 配额，可能只剩声音]"
+			}
+		}
 	}
 	info.Options = options
 	return info, nil

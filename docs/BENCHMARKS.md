@@ -638,4 +638,11 @@ python scripts/dev/smoke_remote.py
 - 部署后用户视频 `1u921CXaVI4` 的 `/api/dl/stream?...&id=mux:136` 从 0B 恢复到 **200 / 6,041,641 B / `ftypdash` 有效 MP4 头**；`mux:136`（视频 9.6 MiB）在写到 5 MiB 后命中 `range 5242880-6291455 returned HTTP 403` 的匿名配额墙。
 - **未解决边界**：在当前达拉斯出口 IP 的匿名风控期内，>5 MiB 的 YouTube 高清流不能完整下载；需要用户在面板「设置 → YouTube Cookie」填入自己的 Cookie（登录态解除匿名配额），或等待出口 IP 信誉恢复。`AGENTS.md` §6 第 8 条已同步覆盖旧的 `bytes=0-` 铁律。
 
+### 29.5 补充：IPv4/IPv6 出口对照与「只有声音没有画面」成因（22:39–22:45）
+- 用户反馈下载到 17MB 文件但「只有声音没有画面」：这是 **fMP4 合并流中途 403 后的残缺文件**。`Mux` 先写含音视频双轨的 `ftyp+moov`（`BuildInitSegment`），音频轨（1.7 MiB）在 5 MiB 配额内完整传输，视频轨在 5 MiB 处 `range 5242880-6291455 returned HTTP 403` 断裂；HTTP 200 头已发出，浏览器把半截流保存成 MP4，播放器解得出完整音轨但画面缺失/卡在前段，并非合并算法 bug。
+- IPv4/IPv6 出口对照（`scripts/dev/yt_ipv6_probe.go` 实测）：强制 `tcp6` 签名 `ip=2602%3Afdb7%3A0%3Aaa3%3A%3A2c`、强制 `tcp4` 签名 `ip=104.28.194.6`，两者 `0-1048575` 均 206、`5242880-6291455` 与 `8388608-9437183` **均 403** → 5 MiB 配额绑账号/机器而非单一出口 IP，换出口无效。
+- 22:45 风控进一步收紧：连 `mux:134`（360p，4.8 MiB）也在 `range 1048576-2097151` 403，说明继续重试会加重 IP 惩罚，已停止探测。
+- 代码新增 `probeYouTubeQuota`（必须返回 `206` 且 `Content-Range: bytes 5242880-` 才算配额解除；200 忽略 Range 不算通过），受限时在 `MediaInfo.Warning` 与超 5 MiB 的 `Option.Note` 明确标出「可能只剩声音」，避免用户盲点下载得到坏文件。二进制 `9,187,454 B`。
+
+
 
