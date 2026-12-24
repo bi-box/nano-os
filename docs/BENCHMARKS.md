@@ -644,5 +644,32 @@ python scripts/dev/smoke_remote.py
 - 22:45 风控进一步收紧：连 `mux:134`（360p，4.8 MiB）也在 `range 1048576-2097151` 403，说明继续重试会加重 IP 惩罚，已停止探测。
 - 代码新增 `probeYouTubeQuota`（必须返回 `206` 且 `Content-Range: bytes 5242880-` 才算配额解除；200 忽略 Range 不算通过），受限时在 `MediaInfo.Warning` 与超 5 MiB 的 `Option.Note` 明确标出「可能只剩声音」，避免用户盲点下载得到坏文件。二进制 `9,187,454 B`。
 
+## 30. M3 网络诊断箱 `diag`（TCP 逐跳追踪 / 端口连通矩阵 / WHOIS 到期，2026-12-24 23:10 CST）
+
+### 30.1 设计与约束
+- 新增 `internal/netdiag`（`netdiag.go` / `whois.go` / `ttl_unix.go` / `ttl_windows.go`），零第三方依赖、**零后台协程、零磁盘写**，只有用户显式触发时才产生短暂 goroutine。
+- **TCP 逐跳追踪**：`net.Dialer.Control` 在 connect 前用 `setsockopt(IP_TTL)` / `IPV6_UNICAST_HOPS` 设置 TTL 1..maxHops；每跳并发 1..4 个 SYN，统计最小/平均 RTT 与丢包率；无 `CAP_NET_RAW` 读不到 ICMP TIME_EXCEEDED 载荷，因此**不显示中间跳 IP**（UI/CLI 明示），以握手成功或 `ECONNREFUSED` 判定到达目标并区分端口开放/关闭。上限 24 跳、单跳超时 ≤3s、总超时 20s。
+- **端口连通矩阵**：最多 8 主机 × 16 端口、固定 8 并发信号量，所有 goroutine 在启动前一次性 `wg.Add(total)`（规避 AGENTS.md §6.7 WaitGroup panic）。
+- **WHOIS 到期**：TCP/43 查询，内置 16 个常用 TLD 服务器表 + IANA 回退 + `Registrar WHOIS Server` 跳转；严格 ASCII 域名白名单正则拒绝 CRLF/注入；单次响应读取上限 64 KiB；支持 RFC3339、`02-Jan-2006` 等 9 种日期格式。
+- 接入：`nano diag <trace|ports|whois>`（不调用 `store.Open`）、`POST /api/diag`（登录 + CSRF 保护，body ≤8 KiB）、面板「小工具与全局设置 → 网络诊断箱」卡片。
+
+### 30.2 本地基准（Windows / AMD Ryzen 5 5600，`go test -bench . -benchmem -benchtime=3x`）
+| 基准 | ns/op | B/op | allocs/op |
+| --- | ---: | ---: | ---: |
+| `BenchmarkPortsMatrix8x16`（8 主机 × 16 端口，128 次 TCP dial） | 2,774,667 | 354,813 | 5,335 |
+| `BenchmarkTraceLocal`（2 跳 × 2 SYN） | 264,033 | 7,906 | 115 |
+| `BenchmarkNormalizeDomain` | 2,633 | 12,946 | 1 |
+
+8×16 全矩阵堆分配仅 346 KiB，远低于单次任务 <6 MiB 内存预算。
+
+### 30.3 真机实测（达拉斯小鸡，部署后）
+- 二进制：`9,187,454` → **`9,248,894 B`**（+61,440 B / +60 KiB），静态 `CGO_ENABLED=0`。
+- `nano diag trace 1.1.1.1 --port 443 --hops 12 --probes 3`：**5ms**，TTL=1 丢包（网关不回 ICMP 可读载荷）、TTL=2 到达且 `port_open=true`，输出逐跳 RTT/丢包与无 raw socket 说明。
+- `nano diag ports --hosts 127.0.0.1,1.1.1.1 --ports 22,80,443,8745 --timeout 800`：**99ms，6/8 开放**；`127.0.0.1:22` 66ms、`127.0.0.1:80` 1ms、443/8745 refused；`1.1.1.1` 四端口 10–11ms 全通。
+- `nano diag whois example.com`：**133ms**，服务器 `whois.iana.org`，到期 `2027-08-13`（剩余 231 天），注册商 `RESERVED-Internet Assigned Numbers Authority`。
+- 面板 `POST /api/diag`：trace 与 ports 均 200 且返回结构正确（127.0.0.1 1×3 矩阵 4ms，2/3 开放）；单测覆盖 401/CSRF 403/非法 kind/host 注入/mock TCP 43 WHOIS。
+- 守护进程内存：`VmRSS 12,276 kB` / `VmHWM 12,384 kB`，cgroup `memory.current 45,158,400 B`（低于 `memory.high 52,342,784 B`），`memory.events` 中 `oom 0 / oom_kill 0 / max 0 / high 2985`（节流事件正常）。
+- 部署后 `scripts/dev/smoke_remote.py`：**12/12 PASS**，`kernel_oom_kill_total_delta = 0`，套件后守护进程 `VmRSS 11.86 MiB` / `cgroup 30.31 MiB`。
+
 
 

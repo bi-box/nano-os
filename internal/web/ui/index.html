@@ -429,6 +429,30 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
         </div>
       </div>
       <div class="card" style="margin-top:16px">
+        <h3 style="margin-top:0">🧭 网络诊断箱（TCP 路由追踪 / 端口矩阵 / WHOIS 到期）</h3>
+        <p class="muted">纯 Go 标准库实现，无需 <code>CAP_NET_RAW</code>、不装 mtr/tcptraceroute/whois。TCP 逐跳追踪用 TTL 限定的 SYN 测逐跳 RTT 与丢包（无 raw socket 故不显示中间跳 IP）；端口矩阵并发上限 8；WHOIS 走 TCP 43 自动定位权威服务器并解析到期日。</p>
+        <div class="row">
+          <div class="col" style="flex:1"><label>诊断类型</label>
+            <select id="diagKind" onchange="diagKindChanged()">
+              <option value="trace">TCP 路由追踪（逐跳 RTT / 端口可达）</option>
+              <option value="ports">端口连通矩阵</option>
+              <option value="whois">WHOIS 域名到期查询</option>
+            </select>
+          </div>
+          <div class="col" style="flex:2" id="diagHostWrap"><label>目标主机</label><input id="diagHost" value="1.1.1.1" placeholder="域名或 IP"></div>
+          <div class="col" id="diagPortWrap"><label>目标端口</label><input id="diagPort" type="number" value="443" min="1" max="65535"></div>
+          <div class="col hidden" id="diagDomainWrap"><label>域名</label><input id="diagDomain" placeholder="example.com"></div>
+        </div>
+        <div class="row hidden" id="diagHostsRow">
+          <div class="col"><label>主机列表（逗号分隔，最多 8 个）</label><input id="diagHosts" value="127.0.0.1,1.1.1.1"></div>
+          <div class="col"><label>端口列表（逗号分隔，最多 16 个）</label><input id="diagPorts" value="22,80,443,8745"></div>
+        </div>
+        <div class="row" style="align-items:flex-end;margin-top:6px">
+          <button class="primary" onclick="runDiag()">开始诊断</button>
+        </div>
+        <pre class="code" id="diagOut" style="white-space:pre-wrap;margin-top:10px"></pre>
+      </div>
+      <div class="card" style="margin-top:16px">
         <h3 style="margin-top:0">解析 Cookie 与通知 / 调度参数</h3>
         <div class="row">
           <div class="col"><label>时区（默认 Asia/Shanghai）</label><input id="setTimezone"></div>
@@ -1143,6 +1167,53 @@ async function runProbe() {
   } catch (e) { el('probeOut').textContent = '失败: ' + e.message; }
 }
 window.runProbe = runProbe;
+
+function diagKindChanged() {
+  const k = el('diagKind').value;
+  el('diagHostWrap').classList.toggle('hidden', k !== 'trace');
+  el('diagPortWrap').classList.toggle('hidden', k !== 'trace');
+  el('diagDomainWrap').classList.toggle('hidden', k !== 'whois');
+  el('diagHostsRow').classList.toggle('hidden', k !== 'ports');
+}
+window.diagKindChanged = diagKindChanged;
+async function runDiag() {
+  const k = el('diagKind').value;
+  let body;
+  if (k === 'trace') {
+    body = {kind:'trace', host:el('diagHost').value, port:Number(el('diagPort').value) || 443};
+  } else if (k === 'ports') {
+    body = {kind:'ports',
+      hosts:el('diagHosts').value.split(',').map(s=>s.trim()).filter(Boolean),
+      ports:el('diagPorts').value.split(',').map(s=>Number(s.trim())).filter(n=>n>0)};
+  } else {
+    body = {kind:'whois', domain:el('diagDomain').value};
+  }
+  el('diagOut').textContent = '诊断中，请稍候...';
+  try {
+    const r = await api('/api/diag', {method:'POST', body});
+    const d = r.result;
+    let txt = '';
+    if (k === 'trace') {
+      txt = `TCP 追踪 ${d.target}:${d.port} (${d.ip})  可达=${d.reachable ? '是' : '否'}  端口开放=${d.port_open ? '是' : '否'}  耗时=${d.elapsed_ms}ms\n`;
+      txt += 'TTL   最小RTT  平均RTT  丢包   状态\n';
+      for (const h of d.hops) txt += `${String(h.ttl).padStart(3)}   ${String(h.min_rtt_ms).padStart(6)}ms ${String(h.rtt_ms).padStart(6)}ms  ${String(h.loss_pct).padStart(3)}%   ${h.note || ''}\n`;
+      txt += '说明: ' + d.note;
+    } else if (k === 'ports') {
+      txt = `端口矩阵  耗时=${d.elapsed_ms}ms  开放=${d.total_open}/${d.hosts.length * d.ports.length}\n`;
+      txt += 'HOST'.padEnd(28) + d.ports.map(p=>String(p).padStart(9)).join('') + '\n';
+      for (const row of d.hosts) {
+        txt += row.host.slice(0,27).padEnd(28) + row.cells.map(c=>c.open ? `${c.latency_ms}ms`.padStart(9) : String(c.error || 'fail').padStart(9)).join('') + '\n';
+      }
+    } else {
+      txt = `域名: ${d.domain}\nWHOIS: ${d.server}\n到期: ${d.expiry || '未识别'}${d.expiry ? `（剩余 ${d.days_left} 天）` : ''}\n`;
+      if (d.registrar) txt += `注册商: ${d.registrar}\n`;
+      if (d.note) txt += `说明: ${d.note}\n`;
+      txt += `耗时: ${d.elapsed_ms}ms`;
+    }
+    el('diagOut').textContent = txt;
+  } catch (e) { el('diagOut').textContent = '失败: ' + e.message; }
+}
+window.runDiag = runDiag;
 
 async function loadSettings() {
   const s = await api('/api/settings');

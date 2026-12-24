@@ -212,6 +212,7 @@ func (s *Server) routes() http.Handler {
 	s.registerMonitorRoutes(mux)
 	s.registerDDNSRoutes(mux)
 	s.registerVaultRoutes(mux)
+	s.registerDiagRoutes(mux)
 
 	return s.middleware(mux)
 }
