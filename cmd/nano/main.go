@@ -155,6 +155,7 @@ func cmdServe(args []string) {
 	defer tm.ShutdownChild()
 
 	guardCtx, cancelGuards := context.WithCancel(context.Background())
+	runner.EnsureKernelMemHigh() // kernel-native cgroup throttle protects daemon/sshd even before first job
 	defer cancelGuards()
 	sysmon.StartSSHDGuard(guardCtx)
 	// Telegram Bot long-polling control (only active when configured & enabled).

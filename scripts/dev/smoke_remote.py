@@ -228,7 +228,12 @@ def main() -> int:
 
         # 9. Post-restart memory & oom counters.
         ev_end = oom_stats()
-        _, ov_end = c.call("GET", "/api/overview")
+        ov_end = {}
+        for _ov_try in range(6):
+            _, ov_end = c.call("GET", "/api/overview", expect_ok=False)
+            if isinstance(ov_end, dict) and "daemon_rss_bytes" in ov_end:
+                break
+            time.sleep(0.5)
         record("post_suite_resource_health", ev_end.get("oom_kill", 0) == base_ev.get("oom_kill", 0), {
             "daemon_rss_mib": round(ov_end["daemon_rss_bytes"] / (1 << 20), 2),
             "cgroup_mem_current_mib": round(ev_end["current"] / (1 << 20), 2),

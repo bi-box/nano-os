@@ -39,7 +39,49 @@ var (
 
 func SetGuardSuspended(v bool) { guardSuspended.Store(v) }
 
+// EnsureKernelMemHigh applies the kernel-native cgroup v2 memory.high throttle on the
+// tightest finite cgroup (root on target). Idempotent; safe to call at daemon start and
+// on every job registration. Env NANO_MEM_HIGH_MB: "0" disables; positive integer sets
+// explicit MiB (capped below 80% of memory.max).
+func EnsureKernelMemHigh() {
+	if v := strings.TrimSpace(os.Getenv("NANO_MEM_HIGH_MB")); v == "0" || strings.EqualFold(v, "off") {
+		return
+	}
+	dir, ok := resolveGuardCgroupDir()
+	if !ok {
+		return
+	}
+	maxB, err := os.ReadFile(dir + "/memory.max")
+	if err != nil {
+		return
+	}
+	maxV, ok := parseInt64Bytes(maxB)
+	if !ok || maxV <= 0 || maxV > 512<<20 {
+		return // only apply on small-memory hosts (<=512 MiB)
+	}
+	target := kernelHighTargetBytes(maxV)
+	if v := strings.TrimSpace(os.Getenv("NANO_MEM_HIGH_MB")); v != "" {
+		if mb, err := strconv.ParseInt(v, 10, 64); err == nil && mb > 0 {
+			cand := mb << 20
+			if cand < maxV*80/100 {
+				target = cand
+			}
+		}
+	}
+	curB, _ := os.ReadFile(dir + "/memory.high")
+	wantStr := strconv.FormatInt(target, 10)
+	if strings.TrimSpace(string(curB)) == wantStr {
+		return // already set: avoid redundant cgroup writes
+	}
+	if err := os.WriteFile(dir+"/memory.high", []byte(wantStr), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "[nano-memguard] set memory.high failed: %v\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[nano-memguard] kernel memory.high set to %s (memory.max %s)\n", fmtBytes(uint64(target)), fmtBytes(uint64(maxV)))
+}
+
 func registerHandle(h *Handle) {
+	EnsureKernelMemHigh()
 	guardRegMu.Lock()
 	guardHandles[h] = struct{}{}
 	shouldStart := !guardRunning
@@ -135,15 +177,12 @@ func sampleCgroupMem(procCgroupPath, sysRoot string) (memSample, bool) {
 // guardSampler caches the resolved cgroup directory and reads memory.max/current/stat via
 // raw syscalls with byte parsing, so 5ms guard ticks allocate nothing beyond tiny path bytes.
 type guardSampler struct {
-	maxPath     string
-	curPath     string
-	statPath    string
-	reclaimPath string
-	reclaimFd   int // cached O_WRONLY fd for memory.reclaim (-1 if unavailable)
-	statBuf     []byte
-	maxBuf      [64]byte
-	curBuf      [64]byte
-	reclBuf     [32]byte
+	maxPath  string
+	curPath  string
+	statPath string
+	statBuf  []byte
+	maxBuf   [64]byte
+	curBuf   [64]byte
 }
 
 func newGuardSampler() *guardSampler {
@@ -151,50 +190,11 @@ func newGuardSampler() *guardSampler {
 	if !ok {
 		return nil
 	}
-	g := &guardSampler{
-		maxPath:     dir + "/memory.max",
-		curPath:     dir + "/memory.current",
-		statPath:    dir + "/memory.stat",
-		reclaimPath: dir + "/memory.reclaim",
-		reclaimFd:   -1,
-		statBuf:     make([]byte, 16<<10),
-	}
-	// cgroup v2 memory.reclaim is root-writable on this container (verified on target);
-	// if not permitted we degrade gracefully to pause/kill without active reclaim.
-	if fd, err := syscall.Open(g.reclaimPath, syscall.O_WRONLY|syscall.O_CLOEXEC, 0); err == nil {
-		g.reclaimFd = fd
-	}
-	return g
-}
-
-// reclaim asks the kernel to synchronously reclaim `amount` bytes of reclaimable page
-// cache in this cgroup. Takes <1ms on target for 8-16 MiB requests and — unlike sync() —
-// actually reduces memory.current because clean pages are freed, not just flushed.
-func (g *guardSampler) reclaim(amount int64) {
-	if amount <= 0 {
-		return
-	}
-	b := strconv.AppendInt(g.reclBuf[:0], amount, 10)
-	fd := g.reclaimFd
-	if fd < 0 {
-		// Try lazy open once (in case cgroup was mounted/delegated after startup).
-		if nfd, err := syscall.Open(g.reclaimPath, syscall.O_WRONLY|syscall.O_CLOEXEC, 0); err == nil {
-			g.reclaimFd = nfd
-			fd = nfd
-		} else {
-			return
-		}
-	}
-	for i := 0; i < 3; i++ {
-		_, err := syscall.Write(fd, b)
-		if err == nil || err != syscall.EINTR {
-			if err != nil && err != syscall.EBUSY {
-				// Persistent failure (e.g. unsupported): stop hammering every tick.
-				syscall.Close(fd)
-				g.reclaimFd = -1
-			}
-			return
-		}
+	return &guardSampler{
+		maxPath:  dir + "/memory.max",
+		curPath:  dir + "/memory.current",
+		statPath: dir + "/memory.stat",
+		statBuf:  make([]byte, 16<<10),
 	}
 }
 
@@ -339,6 +339,7 @@ func resolveGuardCgroupDir() (string, bool) {
 }
 
 func runMemGuardLoop() {
+	EnsureKernelMemHigh()
 	// 5ms sampling: a tmpfs bomb (dd writing ~2 GB/s) can jump from below the 70% warning
 	// band to the 80% emergency band within a single 25ms tick. Sampling is zero-alloc raw
 	// syscalls so 200Hz costs well under 1% of one vCPU.
@@ -346,7 +347,7 @@ func runMemGuardLoop() {
 	defer ticker.Stop()
 
 	pausedAt := map[*Handle]time.Time{}
-	var emergencySince, curHighSince time.Time
+	var emergencySince time.Time
 	lastLog := time.Now()
 	idleTicks := 0
 	lastSync := time.Time{}
@@ -368,7 +369,6 @@ func runMemGuardLoop() {
 				delete(pausedAt, h)
 			}
 			emergencySince = time.Time{}
-			curHighSince = time.Time{}
 			idleTicks++
 			if idleTicks > 400 { // ~2s idle
 				guardRegMu.Lock()
@@ -401,7 +401,6 @@ func runMemGuardLoop() {
 				delete(pausedAt, h)
 			}
 			emergencySince = time.Time{}
-			curHighSince = time.Time{}
 			continue
 		}
 
@@ -434,64 +433,15 @@ func runMemGuardLoop() {
 		killAt := s.Max * killPct / 100
 		warnAt := s.Max * warnPct / 100
 
-		// Active page-cache reclaim band: above 72% real memory.current, write to
-		// memory.reclaim to actually free clean cache and kick sync() for dirty pages.
-		reclaimAt := s.Max * currentReclaimPct / 100
-		if s.Current >= reclaimAt {
-			target := s.Max * 60 / 100
-			amount := s.Current - target
-			if amount > 24<<20 {
-				amount = 24 << 20
-			}
-			if amount < 4<<20 {
-				amount = 4 << 20
-			}
-			sampler.reclaim(amount)
-			doSync(now)
-		}
-
-		// Freeze-and-reclaim band at >=86% Current: SIGSTOP jobs so they cannot allocate
-		// while memory.reclaim drains cache; resume at <74%, kill if unflushable grace ends.
-		switch act := decideCurrentBand(s, time.Since(curHighSince)); act {
-		case curBandHold:
-			if curHighSince.IsZero() {
-				curHighSince = now
-				syscall.Sync()
-			}
-			// Handle pure reclaim-band continuation (72-86% Current when nothing paused):
-			if s.Current < s.Max*currentStopPct/100 && len(pausedAt) == 0 {
-				continue
-			}
+		// Fast-path tmpfs/shmem writer kill: sync() can never free tmpfs pages.
+		if shouldKillShmemJob(s) {
 			for _, h := range handles {
-				if _, isP := pausedAt[h]; !isP && s.Current >= s.Max*currentStopPct/100 {
-					pauseHandle(h)
-					pausedAt[h] = now
-				}
-			}
-			continue
-		case curBandResume:
-			curHighSince = time.Time{}
-			if len(pausedAt) > 0 && eff < s.Max*warnPct/100 {
-				for h := range pausedAt {
-					resumeHandle(h)
-					delete(pausedAt, h)
-				}
-				continue
-			}
-		case curBandKill:
-			holdDur := time.Duration(0)
-			if !curHighSince.IsZero() {
-				holdDur = now.Sub(curHighSince).Round(time.Millisecond)
-			}
-			for _, h := range handles {
-				reason := fmt.Sprintf("cgroup memory guard: memory.current %s stayed >=%d%% of %s after %s reclaim+pause grace (shmem %s); killed job to protect ceiling", fmtBytes(uint64(s.Current)), currentStopPct, fmtBytes(uint64(s.Max)), holdDur, fmtBytes(uint64(s.Shmem)))
+				reason := fmt.Sprintf("cgroup memory guard: unflushable tmpfs/shmem shmem=%s (current %s / %s); killed writer before ceiling", fmtBytes(uint64(s.Shmem)), fmtBytes(uint64(s.Current)), fmtBytes(uint64(s.Max)))
 				h.oomKilled.Store(true)
 				h.oomReason.Store(&reason)
 				signalHandleKill(h)
 				delete(pausedAt, h)
 			}
-			curHighSince = time.Time{}
-			syscall.Sync()
 			continue
 		}
 
@@ -543,14 +493,10 @@ func runMemGuardLoop() {
 		// unreclaimable slab). Pure anonymous RSS growth is handled by the per-handle RSS watchdog
 		// against each job's own MemLimitMB so it reports accurate "RSS watchdog" reasons.
 		needSync := false
-		shmemHigh := s.Shmem >= emergencyShmemKillBytes && s.Current >= s.Max*shmemCurrentKillPct/100
-		if shouldManageWarnBand(eff, s.Max, s.NonAnon, shmemHigh, s.Shmem, len(pausedAt)) {
+		if eff >= warnAt && s.NonAnon >= 4<<20 {
 			for _, h := range handles {
 				ts, isP := pausedAt[h]
-				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s, now.Sub(ts))
-				if shmemHigh && !isP && act == actionNone {
-					act = actionPauseAndSync
-				}
+				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s)
 				switch act {
 				case actionPauseAndSync:
 					pauseHandle(h)
@@ -562,7 +508,7 @@ func runMemGuardLoop() {
 					resumeHandle(h)
 					delete(pausedAt, h)
 				case actionKillJob:
-					reason := fmt.Sprintf("cgroup memory guard: unflushable pressure held %s (eff %s, current %s / %s, shmem %s); killed job to protect ceiling", now.Sub(ts).Round(time.Millisecond), fmtBytes(uint64(eff)), fmtBytes(uint64(s.Current)), fmtBytes(uint64(s.Max)), fmtBytes(uint64(s.Shmem)))
+					reason := fmt.Sprintf("cgroup memory guard: job remained unflushable for >%s while effective pressure at %s / %s (tmpfs or dirty-cache pressure)", maxPauseBeforeKill, fmtBytes(uint64(eff)), fmtBytes(uint64(s.Max)))
 					h.oomKilled.Store(true)
 					h.oomReason.Store(&reason)
 					signalHandleKill(h)
