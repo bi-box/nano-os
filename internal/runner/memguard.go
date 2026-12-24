@@ -96,9 +96,9 @@ func kernelHighTargetBytes(max int64) int64 {
 	if max <= 0 {
 		return 0
 	}
-	h := max * 68 / 100
-	if h < 16<<20 {
-		h = 16 << 20 // don't set absurdly tiny high on very small cgroups
+	h := max * 78 / 100
+	if h < 24<<20 {
+		h = max * 65 / 100
 	}
 	if h >= max {
 		h = max * 80 / 100
@@ -114,7 +114,7 @@ func shouldKillShmemJob(s memSample) bool {
 	if s.Max <= 0 || s.Shmem < emergencyShmemKillBytes {
 		return false
 	}
-	return s.Current >= s.Max*60/100 || s.Effective >= s.Max*warnPct/100
+	return s.Current >= s.Max*50/100 || s.Effective >= s.Max*warnPct/100
 }
 
 type memSample struct {

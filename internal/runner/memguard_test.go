@@ -99,11 +99,12 @@ func TestAdjustPausedActionShortensGraceAtHardWall(t *testing.T) {
 func TestKernelHighTargetBytesAndShmemKill(t *testing.T) {
 	max := int64(64 << 20)
 	h := kernelHighTargetBytes(max)
-	if h != max*68/100 {
+	if h != max*78/100 {
 		t.Fatalf("unexpected high target %d", h)
 	}
-	// Leaves ~20 MiB headroom below 64 MiB max for panel/sshd bursts.
-	if max-h < 19<<20 {
+	// Leaves ~14 MiB headroom below 64 MiB max and sits well above normal working set
+	// (~25-35 MiB) so sshd/panel never sit in memory.high penalty sleeps in steady state.
+	if max-h < 13<<20 {
 		t.Fatalf("headroom too small: %d bytes", max-h)
 	}
 	if kernelHighTargetBytes(0) != 0 {
@@ -115,7 +116,7 @@ func TestKernelHighTargetBytesAndShmemKill(t *testing.T) {
 		t.Fatal("small shmem must not trigger kill")
 	}
 	// High shmem + Current >= 60% triggers kill.
-	if !shouldKillShmemJob(memSample{Current: 40 << 20, Max: max, Shmem: 8 << 20}) {
+	if !shouldKillShmemJob(memSample{Current: 33 << 20, Max: max, Shmem: 8 << 20}) {
 		t.Fatal("8MiB shmem at 40MiB current should trigger kill")
 	}
 	// High shmem but very low total pressure (Current 20MiB, eff 25MiB) does not kill.
