@@ -45,7 +45,7 @@
 8. **短链接 + 访问统计 `s`**：带过期、密码、点击统计（内存环形计数 + 定期刷盘）。
 9. **Git 轻量同步器（无 git 二进制）**：直接调 GitHub/GitLab tarball API（已实现基础）+ 增量 diff 对比，替代 git pull（git 在 64MB 上 clone 大库会 OOM）。
 10. **✅ 定时备份到对象存储（S3 兼容 PUT，含 AES-256-GCM 端到端加密，BENCHMARKS §22）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。
-11. **内网穿透客户端（纯 Go WebSocket/TCP 反向隧道 `tunnel`）**：小鸡在 NAT 后，用 `tunnel` 连到任何有公网的服务器暴露本地端口（替代 frpc ~15MB RSS）。
+11. **✅ 纯 Go 反向隧道 `rtun`（已实现，2026-12-25，见 BENCHMARKS §36）**：单二进制服务端 + 客户端，NR1 协议（HMAC-SHA256 双向挑战应答 + 令牌/随机数派生 AES-256-GCM 全帧加密 + 16 KiB 帧多路复用 + 128 KiB/流信用窗口 + FIN 半关闭 + 32 并发流上限），服务端新客户端原子替换旧连接、客户端 1s→30s 指数退避重连；`nano rtun keygen|server|client`，令牌存 `<data>/rtun.key` 0600 且绝不经命令行传参。真机 1 MiB 回显 90 MB/s、100/100 请求 200、空闲 RSS 7.4–7.9 MB、二进制仅 +104 KiB（替代 frpc ~15MB RSS / ssh -R）。
 12. **✅ 网络诊断箱 `diag`（已实现，2026-12-24，见 BENCHMARKS §30）**：纯 Go 标准库 TCP 逐跳 TTL 追踪（`Dialer.Control` 设 `IP_TTL`/`IPV6_UNICAST_HOPS`，无需 `CAP_NET_RAW`、不读 ICMP 中间跳 IP，靠握手成功/RST 判定到达）、主机×端口连通矩阵（8 并发上限）、TCP/43 WHOIS 域名到期查询（IANA/内置 TLD 表 + 注册商跳转）；`nano diag <trace|ports|whois>` + 面板「网络诊断箱」卡片，零后台协程、零磁盘写。
 13. **✅ Telegram Bot 控制端（已内置进面板，2026-12-24 实现）**：`internal/tgbot` + `nano` 守护进程内置 long polling（无需 `nano bot` 单独进程、零公网回调、不占 80 端口）。支持 `/status` `/tasks` `/runs` `/run` `/stop` `/dl` `/save` `/help`；严格 `chat_id` 白名单鉴权（陌生人一律静默忽略，仅 `/id` 回显其自身 Chat ID 便于首次配置）；启动 `offset=-1` 跳过积压防重启重放；token 存 `data/tgbot.json`(0600) 打码显示，面板支持一键测试连接并发送测试消息。
 

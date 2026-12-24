@@ -785,3 +785,43 @@ python scripts/dev/smoke_remote.py
 ### 35.4 回归与协作现场
 - `go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./internal/rss`、`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o build/nano-linux-amd64 ./cmd/nano` 全过；目标机单测 22/22、基准全过。
 - 工作树中主会话未提交的 hub/panel 重构文件与 `docs/BENCHMARKS.md §31/§34` 全程未触碰、未卷入提交；本节与 `cmd/nano/main.go` 2 行接线以 HEAD blob 精确入库。
+
+## 36. M3 纯 Go 反向隧道 `rtun`（服务端 + 客户端单二进制，AES-256-GCM 全帧加密，2026-12-25 03:20 CST，接力第 18 轮）
+
+### 36.1 设计与协议（`internal/rtun`，100% 标准库，零第三方依赖）
+- 目标：小鸡在 NAT 后 / 无公网 IPv4 时，用一台有公网 IPv4 的 VPS 做入口，替代 frpc（~15MB RSS）/ ssh -R（依赖系统 ssh）。同一二进制两种角色：`nano rtun server`（公网端：`--control` 接客户端、`--public` 给访问者）与 `nano rtun client`（内网端：把服务端公网连接转发到 `--target`，默认 `127.0.0.1:80`）。
+- 握手（明文，仅 132 字节）：客户端发 `NR1\n` → 服务端回 32B 随机数 S → 客户端发 32B 随机数 C + `HMAC-SHA256(token, "NR1 client\x00"||S||C)` → 服务端校验后回 `HMAC-SHA256(token, "NR1 server\x00"||C||S)`。双向认证 + 防重放；错误令牌/坏 magic 直接断开，不进会话。
+- **全程加密（无需证书）**：双方用令牌与新鲜随机数派生两把方向密钥 `K(c→s)=HMAC(token,"NR1 key c2s\x00"||S||C)`、`K(s→c)=HMAC(token,"NR1 key s2c\x00"||C||S)`；每一帧用 AES-256-GCM 加密，12B nonce = 方向帧计数器（每方向独立递增），12B 帧头作为 AAD。任何篡改（帧头长度、密文、乱序重放）都会在 GCM Open 失败并立即断开会话。**为什么不用 TLS**：先实现了可选 TLS，实测 `crypto/tls` 服务端/证书校验路径把二进制抬高 +456 KiB（+4.96%）；换成令牌派生 AEAD 后只 +104 KiB（+1.13%），而且默认就加密，不会出现"忘了开 TLS 明文裸奔"。
+- 帧格式：12B 头 `type(1) flags(1) rsv(2) streamID(4) ctLen(4)` + 密文（ctLen = 明文长度 + 16B tag，明文载荷上限 16 KiB）。类型：`OPEN`（服务端→客户端开流）、`DATA`、`FIN`（半关闭）、`RST`（复位）、`WINDOW`（4B 大端信用增量）、`PING/PONG`（15s 心跳，45s 无帧判定空闲断线）。
+- 多路复用与流控：单条控制连接承载最多 32 条并发流（`--max-streams` 可调）。每流每方向初始接收窗口 128 KiB；接收方把数据写入本地 socket 后按 ≥32 KiB 阈值或队列排空时回 `WINDOW` 信用，发送方用 `takeSendCredit` 阻塞等待；`pumpOutbound` 按可用信用拆帧，避免小窗口死锁。单流最坏缓冲 = 窗口大小（32 流 × 128 KiB = 4 MiB 理论上限，实际远低）。
+- 内存细节：16 KiB 帧载荷走 `sync.Pool`（`frameBuf` 16400B 含 tag）；<1 KiB 的 DATA 复制成精确大小切片，防止"每字节一帧"钉住 16 KiB 池缓冲；每流排队块上限 4096。每流 2 个 goroutine（读本地→加密发 DATA/FIN；收 DATA→写本地并回信用），无 `WaitGroup` 并发 Add/Wait。
+- 生命周期：半关闭双向传播（`CloseWrite`）；目标拨号失败/写本地失败 → `RST` 并清理；服务端对同一令牌的新连接**原子替换**旧会话（旧公网连接立即关闭，旧客户端记录 `replaced by a new client`）；无客户端时公网连接立即关闭；客户端断线指数退避重连（1s→2s→…→30s，75%~125% 抖动，稳定 30s 后重置）。
+- 凭据安全：`nano rtun keygen` 生成 32B 随机令牌（base64url 43 字符）写入 `<data>/rtun.key` **0600**（tmp+rename+fsync）；`NANO_RTUN_TOKEN` 环境变量优先；**命令行不提供 `--token`**（防 `ps` 泄露），日志只打印 `sha256:xxxxxxxx…(32B)` 指纹。
+- CLI（`cmd/nano/rtun.go` + `main.go` 2 行接线，不调用 `store.Open`）：`nano rtun keygen [--out 文件] [--print]`、`nano rtun server --control :7443 --public :8080`、`nano rtun client --server vps:7443 --target 127.0.0.1:80`。
+
+### 36.2 单测与基准（15 项，本地 + 目标机全过）
+- `internal/rtun/rtun_test.go`：错误令牌/坏 magic 拒绝且服务端仍可用、单流回显+半关闭 EOF、2 MiB 上下行双向 sha256、请求-响应半关闭（对端读到 EOF 才回包）、16 并发流 64 KiB 校验+流表清零、maxStreams=2 拒绝第 3 条并释放后恢复、新客户端替换旧客户端（旧会话/旧公网连接立即断开、新流走新目标）、无客户端立即关公网连接、畸形帧（超长 ctLen / 未知类型 / 篡改密文）断会话且服务端可恢复、1 字节小包 5000 次流控、目标拨号失败 RST 且会话存活、**MITM 嗅探代理验证线上无明文载荷**（`TOP-SECRET-PAYLOAD-MARKER` 不出现，仅 `NR1\n` 握手可见）、客户端取消即停并让服务端掉线、令牌文件 0600/解析/脱敏、帧头编解码。
+- 基准 `BenchmarkEchoThroughput`（1 MiB 回显 = 2 MiB 隧道流量，含 AES-256-GCM 加解密与多路复用层）：
+
+| 环境 | 耗时/op | 吞吐 | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| 开发机（Ryzen 5 5600，10x） | 2.29 ms | **457.06 MB/s** | 47,976 | 974 |
+| 目标机（1 vCPU，10x 连续 3 轮） | 11.74 / 11.58 / 11.93 ms | **89.32 / 90.55 / 87.90 MB/s** | 23.6–26.2 KB | 916–937 |
+
+  每 1 MiB 回显的净开销约 24 KB（≈2.3%，主要为每帧 `SetWriteDeadline` 定时器与测试侧 channel），加解密本身零额外分配（帧缓冲池化）。
+
+### 36.3 目标机实测（达拉斯小鸡，独立二进制 `/opt/nano/.nano-r18` 与 `/opt/nano/.rtun.test`，未替换生产二进制）
+- 单测：`/opt/nano/.rtun.test` **15/15 PASS**（`TMPDIR=/opt/nano/data/r18tmp`）；基准见上表。
+- 真实 CLI 端到端（server+client 均跑在小鸡，`--target 127.0.0.1:80` 指向生产 `nano hub`，经隧道访问面板）：
+  - `rtun keygen`：`/opt/nano/data/r18/rtun.key` 权限 **600**、44 字节（43 字符令牌 + 换行）。
+  - 启动：server `控制 127.0.0.1:17443 | 公网 127.0.0.1:18080`；client 1.2s 内连上；日志只出现令牌指纹。
+  - 隧道访问生产面板：`/api/health` → **HTTP 200**，43 B，5.7–30.8 ms；首页 UI（gzip 4,547 B）→ HTTP 200，7.3–11.4 ms。
+  - 连续 100 次 `/api/health`：**100/100 HTTP 200**，平均 **10.06 ms**（含每次 curl 进程启动），总计 1.01 s。
+  - 内存：server 空闲 `VmRSS 7,904 kB`、client `7,408 kB`；压测后 server `VmRSS=VmHWM 8,312 kB`、client `8,228 kB`（含完整 `nano` 二进制 ~9.5 MB 的 Go 运行时/只读段；rtun 自身仅 ~0.4–0.9 MB 增量）。全程 cgroup `memory.events` `max/oom/oom_kill` 增量 **0**，`memory.high = 52,342,784` 未动。
+  - 断线重连：`kill -TERM` 服务端 → 客户端日志 `disconnected: EOF` → `connect: connection refused` → **2s 后自动重连成功**，`/api/health` 恢复 HTTP 200（7.46 ms）。
+- 二进制体积（同一工作树去掉 rtun 文件与 2 行接线对照，`CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`）：`9,420,926` → **`9,527,422 B`**（**+106,496 B / +104.0 KiB，+1.13%**）；sha256 `82688140…` 与上传件一致。`cmd/hub` 与 `cmd/panel` 不 import `internal/rtun`，常驻总面板不受影响。
+
+### 36.4 回归与协作现场
+- `go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...`（含工作树中主会话未提交的 hub/panel 重构）全过；`internal/rtun` 连续 `-count=5` 通过。
+- 未替换 `/opt/nano/nano`：主会话的 hub/panel 模块化重构仍在工作树未提交，本轮仅上传独立测试二进制，跑完已删除（`/opt/nano/.nano-r18`、`/opt/nano/.rtun.test`、`/opt/nano/data/r18*` 均已清理），生产 `nano hub` 健康 200、cgroup 22.4 MB、`memory.high` 未动。
+- 待 hub 合入后接线：面板「小工具」卡片（server/client 配置、状态与启停）与配置持久化；当前 CLI 已完整可用。工作树中主会话未提交文件全程未触碰，`cmd/nano/main.go`、`docs/BENCHMARKS.md`、`docs/ROADMAP.md` 以 HEAD blob 精确入库。
