@@ -380,6 +380,9 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
           <div class="col"><label>Access Key</label><input id="s3AK" autocomplete="off" placeholder="Access Key ID"></div>
           <div class="col"><label>Secret Key</label><input id="s3SK" type="password" autocomplete="new-password" placeholder="留空表示沿用已保存的密钥"></div>
         </div>
+        <div class="row">
+          <div class="col"><label>端到端加密口令（强烈建议，防 Cookie/Token 在云端明文泄露）</label><input id="s3EncKey" type="password" autocomplete="new-password" placeholder="设置后上传 AES-256-GCM 加密流（.enc），留空沿用已保存口令"></div>
+        </div>
         <div class="row" style="align-items:center">
           <button class="primary" onclick="saveS3Target(false)">保存备份配置</button>
           <button onclick="saveS3Target(true)">保存并立即备份一次</button>
@@ -1172,7 +1175,7 @@ async function loadS3Target() {
     el('s3Bucket').value = t.bucket || '';
     el('s3Region').value = t.region || 'auto';
     el('s3Prefix').value = t.prefix || 'nano';
-    el('s3TargetHint').textContent = '已配置目标：桶 ' + t.bucket + '，Access Key ' + t.access_key + '（密钥已保存，留空不改）';
+    el('s3TargetHint').textContent = '已配置目标：桶 ' + t.bucket + '，Access Key ' + t.access_key + '（密钥已保存，留空不改）；' + (t.encrypt_key ? '已开启端到端加密（恢复：NANO_S3_ENCRYPT_KEY=口令 nano decrypt-backup --in 备份文件 --out 目录）' : '未加密');
   } catch (e) { el('s3TargetHint').textContent = '读取配置失败：' + e.message; }
 }
 
@@ -1184,10 +1187,12 @@ async function saveS3Target(runNow) {
       region: el('s3Region').value.trim() || 'auto',
       prefix: el('s3Prefix').value.trim() || 'nano',
       access_key: el('s3AK').value.trim(),
-      secret_key: el('s3SK').value
+      secret_key: el('s3SK').value,
+      encrypt_key: el('s3EncKey').value
     })});
     el('s3AK').value = '';
     el('s3SK').value = '';
+    el('s3EncKey').value = '';
     toast('备份配置已保存');
     await loadS3Target();
     if (runNow) {
@@ -1207,10 +1212,12 @@ async function setupS3Cron() {
       region: el('s3Region').value.trim() || 'auto',
       prefix: el('s3Prefix').value.trim() || 'nano',
       access_key: el('s3AK').value.trim(),
-      secret_key: el('s3SK').value
+      secret_key: el('s3SK').value,
+      encrypt_key: el('s3EncKey').value
     })});
     el('s3AK').value = '';
     el('s3SK').value = '';
+    el('s3EncKey').value = '';
     const list = await api('/api/tasks');
     const tasks = list.tasks || list || [];
     const exist = (Array.isArray(tasks) ? tasks : []).find(t => t.kind === 's3backup');

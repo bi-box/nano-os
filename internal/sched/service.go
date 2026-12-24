@@ -699,8 +699,12 @@ func (s *Service) execute(runID string) {
 			args = append(args, "--endpoint", tgt.Endpoint, "--bucket", tgt.Bucket)
 			if strings.TrimSpace(run.Command) != "" {
 				args = append(args, "--key", strings.TrimSpace(run.Command))
-			} else if tgt.Prefix != "" {
-				args = append(args, "--key", tgt.Prefix+"/backup.tar.gz")
+			} else {
+				suffix := ".tar.gz"
+				if tgt.EncryptKey != "" {
+					suffix = ".tar.gz.enc"
+				}
+				args = append(args, "--key", tgt.Prefix+"/backup"+suffix)
 			}
 		}
 		ro.Args = args
@@ -861,6 +865,9 @@ func (s *Service) buildChildEnv(run *store.Run, settings store.Settings) []strin
 			base = append(base, "NANO_S3_ACCESS_KEY="+tgt.AccessKey, "NANO_S3_SECRET_KEY="+tgt.SecretKey)
 			if tgt.Region != "" {
 				base = append(base, "NANO_S3_REGION="+tgt.Region)
+			}
+			if tgt.EncryptKey != "" {
+				base = append(base, "NANO_S3_ENCRYPT_KEY="+tgt.EncryptKey)
 			}
 		}
 	}

@@ -53,6 +53,8 @@ func main() {
 		cmdProbe(args)
 	case "backup":
 		cmdBackup(args)
+	case "decrypt-backup", "s3-decrypt":
+		cmdDecryptBackup(args)
 	case "sys":
 		cmdSys(args)
 	case "api":
@@ -94,7 +96,9 @@ func printHelp() {
 备份到对象存储 (S3 / Cloudflare R2 / Backblaze B2):
   backup --endpoint <URL> --bucket <桶> [--key <对象键>] [--data <目录>]
          凭证走环境变量 NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY / NANO_S3_REGION
-         将 state.json + env.sh + scripts/ 打包 tar.gz 流式上传（内存恒定、不落 /tmp）
+         设置 NANO_S3_ENCRYPT_KEY 时启用 AES-256-GCM 流式端到端加密（明文 tar.gz 绝不落盘）
+  decrypt-backup --in <backup.tar.gz.enc> --out <恢复目录>
+         解密并校验备份（密码取 NANO_S3_ENCRYPT_KEY），全部帧认证通过后才原子落盘恢复
 
 内部沙箱入口（由守护进程调用）:
   __run --fsize-mb N --cpu-sec N -- <命令...>
@@ -355,22 +359,52 @@ func cmdBackup(args []string) {
 		fatal("data dir: %v", err)
 	}
 	// Archive goes to <data>/tmp on real disk (never tmpfs /tmp), removed after upload.
+	// Per-PID filename avoids collisions between overlapping manual/scheduled backups.
 	_ = os.MkdirAll(filepath.Join(absData, "tmp"), 0o700)
-	archive := filepath.Join(absData, "tmp", "nano-backup.tar.gz")
-	size, err := s3.CreateArchive(absData, archive)
+	pass := os.Getenv("NANO_S3_ENCRYPT_KEY")
+	suffix := ".tar.gz"
+	if pass != "" {
+		suffix += ".enc"
+	}
+	archive := filepath.Join(absData, "tmp", fmt.Sprintf("nano-backup-%d%s", os.Getpid(), suffix))
+	var size int64
+	if pass != "" {
+		size, err = s3.CreateEncryptedArchive(absData, archive, pass)
+	} else {
+		size, err = s3.CreateArchive(absData, archive)
+	}
 	if err != nil {
 		fatal("create archive: %v", err)
 	}
 	defer os.Remove(archive)
 	objKey := *key
 	if objKey == "" {
-		objKey = fmt.Sprintf("nano/backup-%d.tar.gz", time.Now().Unix())
+		objKey = fmt.Sprintf("nano/backup-%d%s", time.Now().Unix(), suffix)
 	}
 	cred := s3.Credentials{AccessKey: access, SecretKey: secret, Region: *region}
 	if err := s3.UploadBackup(nil, *endpoint, cred, *bucket, objKey, archive); err != nil {
 		fatal("upload backup: %v", err)
 	}
-	fmt.Printf("备份成功: %s -> %s/%s (%s)\n", core.FormatBytes(uint64(size)), *bucket, objKey, *endpoint)
+	mode := "未加密"
+	if pass != "" {
+		mode = "AES-256-GCM 加密"
+	}
+	fmt.Printf("备份成功 (%s): %s -> %s/%s (%s)\n", mode, core.FormatBytes(uint64(size)), *bucket, objKey, *endpoint)
+}
+
+func cmdDecryptBackup(args []string) {
+	fs := flag.NewFlagSet("decrypt-backup", flag.ExitOnError)
+	inPath := fs.String("in", "", "encrypted .tar.gz.enc file to decrypt and restore")
+	outDir := fs.String("out", "", "destination directory (state.json / env.sh / scripts/ restored here)")
+	fs.Parse(args)
+	pass := os.Getenv("NANO_S3_ENCRYPT_KEY")
+	if *inPath == "" || *outDir == "" || pass == "" {
+		fatal("usage: NANO_S3_ENCRYPT_KEY=<pass> nano decrypt-backup --in <file.tar.gz.enc> --out <dir>")
+	}
+	if err := s3.ExtractEncryptedArchive(*inPath, pass, *outDir); err != nil {
+		fatal("decrypt-backup failed: %v", err)
+	}
+	fmt.Printf("恢复成功: %s -> %s (全部分帧 GCM 认证通过)\n", *inPath, *outDir)
 }
 
 func cmdSys(args []string) {

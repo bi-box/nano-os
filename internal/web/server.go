@@ -1509,6 +1509,9 @@ func (s *Server) handlePutBackupTarget(w http.ResponseWriter, r *http.Request) {
 		if in.AccessKey == "" || strings.Contains(in.AccessKey, "****") {
 			in.AccessKey = existing.AccessKey
 		}
+		if in.EncryptKey == "" || strings.Contains(in.EncryptKey, "****") {
+			in.EncryptKey = existing.EncryptKey
+		}
 	}
 	if err := s3.SaveTarget(s.store.Dir(), &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
