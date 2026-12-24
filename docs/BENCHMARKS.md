@@ -438,3 +438,12 @@ python scripts/dev/smoke_remote.py
   3. **公开快照零历史深拷贝**：初版 `PublicSnapshot` 调 `List()` 把 20 目标 × 360 条历史样本全部深拷贝（实测 **194.6 KB/op、25 allocs/op、24.1 µs/op**），只为算一个可用率。改为锁内直接算 `uptime24h` 后，实测降至 **`1,544 B/op`、`4 allocs/op`、`4.59 µs/op`**（分配内存 **-99.2%**，速度 **5.2×**）。
 - **隐私脱敏**：公开 `/status` 与 `/status.json` 只输出名称、状态、24h 可用率、延迟、正数 TLS 剩余天数，**绝不输出 URL（可能是内网 `10.x` 地址）、Webhook、错误详情或 `Public=false` 的监控项**（Web 集成测试 `TestMonitorAPIAuthPublicSanitizationAndCRUD` 断言响应体不含内网 URL 与私有监控名）。管理接口全部位于 `/api/` 下，受登录会话 + 跨源 Origin CSRF 拒绝保护（测试覆盖未登录 401、跨源 403）。
 - **测试与体积**：`internal/monitor` 7 个单测/benchmark + `internal/web` 集成测试全过；`go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS 语法检查通过。静态二进制 `8,966,270 bytes`（8.55 MiB）。
+
+### 23.1 达拉斯 64 MiB 小鸡真机实测（2026-12-24 19:32 CST）
+
+- 部署 `d2de8ca` 到真机后通过本机 loopback 完整走通「建监控 → 立即检测 → 免登录公开状态页 → CLI 巡检 → 清理」链路：
+  - 公网 HTTPS 目标 `https://www.cloudflare.com`：探测 **HTTP 200，延迟 273 ms，TLS 证书剩余 59 天**（`Probe` 真实抓取对端证书 `NotAfter`）；
+  - 私有内网 TCP 目标 `127.0.0.1:22`：9 ms 探测通；免登录 `GET /status.json` **只返回了 `Public=true` 的 `Cloudflare HTTPS`（含名称、状态、24h 可用率、延迟、TLS 天数），完全没有 `127.0.0.1` 或私有监控名**，断言 `NO_INTERNAL_IP_LEAK` 通过；
+  - CLI `/opt/nano/nano monitor --once --data /opt/nano/data` 正常并发串行输出两项结果（不调用 `store.Open`）；
+  - 状态文件 `<data>/monitor.json` 实测 **845 bytes**、权限 `0600`；测试完删除全部测试监控项与 cookie 文件，磁盘无残留。
+- 守护进程内存表现：并发手动探测 + CLI 同时运行高峰瞬时 `VmRSS = 12.87 MiB`（`VmHWM` 12.87 MiB），Go GC 周期与 scavenger 回收后**稳态回落至 `10.24 MiB`**（`smaps_rollup` 实测，与未加 monitor 的基线 ~10.2–10.5 MiB 一致，无持续内存增长）；`HeapAlloc` 稳态仅 ~1 MiB。
