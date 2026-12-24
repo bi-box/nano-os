@@ -57,6 +57,21 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 				break
 			}
 		}
+		// Direct HTTP links only expose a single "http" option (no mux/prog), so pick it
+		// instead of failing with "option \"\" not available".
+		if !found {
+			for _, o := range info.Options {
+				if o.Kind == "http" {
+					opt = o
+					found = true
+					break
+				}
+			}
+		}
+		if !found && len(info.Options) == 1 {
+			opt = info.Options[0]
+			found = true
+		}
 	} else {
 		for _, o := range info.Options {
 			if o.ID == optID {
@@ -88,6 +103,15 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 	var lastErr error
 	refreshes := 0
 	site, vid := ClassifyURL(ExtractURL(input))
+
+	// Parallel closed-range download for eligible single-file options (non-YouTube, non-mux,
+	// known size >= 4 MiB, no .part to resume). Falls through to the sequential loop below
+	// whenever the upstream ignores Range or the option is ineligible.
+	if workers := dlWorkers(); workers > 1 {
+		if dest2, handled, cerr := s.saveChunked(ctx, info, opt, plan, part, dest, destDir, minFreeMB, workers, start, logf); handled {
+			return dest2, cerr
+		}
+	}
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {

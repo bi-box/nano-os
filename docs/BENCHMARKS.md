@@ -673,3 +673,33 @@ python scripts/dev/smoke_remote.py
 
 
 
+
+## 32. M2 分块并发 Range 下载器（`internal/mp4/chunked.go` + `internal/dl/chunked_dl.go`，2026-12-25 00:20 CST，接力第 15 轮）
+
+### 32.1 设计与安全边界
+- 新增 `mp4.DownloadChunked`：**1 MiB 闭区间**（`bytes=start-end`，绝不发开区间/裸 GET）+ 最多 8 个 worker，每个 chunk 用 32 KiB 缓冲流式 `WriteAt` 直写磁盘偏移，**常驻内存与文件大小无关**（不缓存整块）。逐块 4 次退避重试（传输错误 / 5xx / 截断响应，`WriteAt` 幂等）；`Content-Range` 起始偏移不符或对象总大小变化立即失败。
+- 两个快速降级哨兵：`ErrRangeUnsupported`（上游对 Range 回 200 / 探测无 total）与 `ErrChunkedThrottled`（HTTP 429 **不重试**直接放弃并发，避免 N 个 worker 把 CDN 限速器越惹越怒）。`ProbeRangeTotal` 用 `bytes=0-0` 单请求从 `Content-Range` 学总大小（B站 DASH 单轨无 sizeHint 时使用）。
+- 接入 `dl.SaveToFile`：仅对**非 YouTube、非 mux、总大小 ≥ 4 MiB、且没有可续传 `.part`** 的单文件选项启用；写独立 `*.part.c` 临时文件 → 校验写入字节数 == 总大小 → `Sync` + 原子 `rename`；任何失败/降级删除临时文件并回退原有顺序路径（RangeReader、断点续传、25s 滴流看门狗、YouTube 签名刷新全部保持不变）。
+- 并发数由环境变量 `NANO_DL_WORKERS` 控制（默认 4，1 关闭，上限 8）；无新增常驻协程、配置字段或第三方依赖；进度日志每 2s 输出并同步检查磁盘水位（低于水位立即取消并保护性中止）。
+- 顺带修复：`SaveToFile` 默认选项选择不识别 `http` kind，导致 `nano dl <直链> -o 目录`（不带 `--opt`）报 `option "" not available`；现按 mux/prog → http → 唯一选项 选择。
+
+### 32.2 本地单测与基准（Windows / AMD Ryzen 5 5600）
+- 新增 `internal/mp4/chunked_test.go`（10 项）与 `internal/dl/chunked_dl_test.go`（7 项）：并发度断言、只发闭区间断言、200/429/403/503/截断重试/大小变更/取消、`NANO_DL_WORKERS` 解析、小文件与 `.part` 续传跳过并发、429 不重试立即回退。
+- `BenchmarkDownloadChunked`（8 MiB、4 worker、loopback，复用 WriterAt 只计引擎分配）：**4.53 ms/op（1852.9 MB/s）、240,822 B/op、931 allocs/op**（8 块 × 约 30 KiB HTTP 请求/响应对象，约占传输量 2.9%）。
+
+### 32.3 目标机实测（达拉斯小鸡，部署后）
+- 二进制：`8,478,846` → **`8,507,518 B`**（+28,672 B / +28 KiB，+0.34%），静态 `CGO_ENABLED=0`，目标机 sha256 与本地构建一致。
+- 真实二进制 `nano dl BV1sFUtzoErg --opt prog`（720P 单文件 18.1 MiB）：日志 `完成（并发分块 4 线程）... 平均 6.48 MB/s, 用时 2.8s`（含 B站 API 解析），产物 19,007,418 B 与 `opt.SizeBytes` 完全一致、`ftyp isom` 头合法，子进程 `VmHWM 13,856 kB`。
+- 面板 `POST /api/dl/save`（后台子进程）同一视频：`run_status=success`、`peak_rss_kb=14,284`、`duration_ms=8000`，日志含 `并发分块 4 线程: 已下载 7.00 / 18.13 MiB ...` 与 `完成（并发分块 4 线程）`，下载列表文件 `19,007,418 B / partial=false`。
+- 同机并发度对照（同一 19,007,418 B URL、1 MiB 闭区间、测试二进制 `VmHWM 14,416 kB`，交替轮次）：
+
+| workers | 各轮速度 (MB/s) | 中位数 |
+| --- | --- | --- |
+| 1（OpenStream 顺序单连接） | 5.19, 10.55, 10.80, 1.19, 1.40 | 5.19（1.2–10.8 剧烈波动） |
+| 2 | 2.94, 4.56, 4.73, 3.48, 3.39 | 3.48 |
+| 4（默认） | 14.83, 2.66\*, 12.48, 11.42, 12.97 | 12.48 |
+| 8 | 13.96, 2.91\*, 19.99, 4.06, 19.85 | 13.96（4↔20 双峰） |
+
+\* 连续 12+ 次整文件下载后 B站 CDN 触发 IP 级整体限速（同轮后续 `workers=1` 也降到 1.19–1.40 MB/s），并非并发本身导致。取默认 **4 线程**：中位数 12.5–13.0 MB/s，相对顺序路径 5.19 MB/s 提升约 **2.4×**，且比 8 线程稳定（8 线程出现 4 MB/s 双峰）。
+- 真实降级验证：Cloudflare `speed.cloudflare.com/__down` 对 Range 回 200 → `ErrRangeUnsupported` 立即回退顺序路径（单测 + 真实请求均未写脏文件）；OVH `proof.ovh.net/files/100Mb.dat` 对并发 Range 回 429（`range 4194304-5242879 returned HTTP 429`）→ `ErrChunkedThrottled` 不重试直接放弃并发，改为单连接顺序下载。
+- 回归：`go vet ./...`、`GOOS=linux go vet ./...`、`go test -count=1 ./...` 全过；真机 `scripts/dev/smoke_remote.py` **12/12 PASS**（`kernel_oom_kill_total_delta = 0`，守护进程 `VmRSS 8.03–10.14 MiB`、`memory.high=52,342,784` 未动）；`scripts/dev/e2e_media_test.py` **7/7 PASS**（YouTube 后台下载仍走原有单流 Range 路径，`peak_rss_kb=13,304`）。
