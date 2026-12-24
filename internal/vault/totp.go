@@ -1,14 +1,12 @@
 package vault
 
 import (
-	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash"
 	"net/url"
 	"strconv"
 	"strings"
@@ -95,30 +93,111 @@ func GenerateTOTP(secret string, digits, period int, alg string, now time.Time) 
 	if digits < 6 || digits > 8 {
 		digits = 6
 	}
-	var newHash func() hash.Hash
+	useSHA256 := false
 	switch strings.ToUpper(alg) {
 	case "", "SHA1":
-		newHash = sha1.New
 	case "SHA256":
-		newHash = sha256.New
+		useSHA256 = true
 	default:
 		return TOTPResult{}, fmt.Errorf("unsupported TOTP algorithm %q", alg)
 	}
-	key, err := decodeBase32(secret)
-	if err != nil || len(key) == 0 {
-		return TOTPResult{}, errors.New("invalid base32 TOTP secret")
+	// Stack-only base32 decode + pure stack HMAC using sha1.Sum / sha256.Sum256.
+	// Avoids hmac.New's heap digest/ipad/opad allocations and strings.Repeat / fmt.Sprintf.
+	var keyBuf [64]byte
+	nKey := 0
+	var acc uint32
+	bits := 0
+	clean := len(secret) > 0 && len(secret) <= 128
+	for i := 0; clean && i < len(secret); i++ {
+		c := secret[i]
+		if c == '=' {
+			break // ignore trailing standard base32 padding
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		var v byte
+		switch {
+		case c >= 'A' && c <= 'Z':
+			v = c - 'A'
+		case c >= '2' && c <= '7':
+			v = c - '2' + 26
+		default:
+			clean = false
+		}
+		if !clean {
+			break
+		}
+		acc = (acc << 5) | uint32(v)
+		bits += 5
+		if bits >= 8 {
+			bits -= 8
+			if nKey >= len(keyBuf) {
+				clean = false
+				break
+			}
+			keyBuf[nKey] = byte(acc >> uint(bits))
+			nKey++
+		}
+	}
+	var kFull []byte
+	var kBuf [32]byte
+	if clean && nKey > 0 {
+		kFull = keyBuf[:nKey]
+	} else {
+		k2, err := decodeBase32(secret)
+		if err != nil || len(k2) == 0 {
+			return TOTPResult{}, errors.New("invalid base32 TOTP secret")
+		}
+		kFull = k2
+	}
+	// Prepare HMAC key block (block size is 64 bytes for both SHA1 and SHA256).
+	var kBlock [64]byte
+	if len(kFull) > 64 {
+		if useSHA256 {
+			s := sha256.Sum256(kFull)
+			copy(kBuf[:], s[:])
+		} else {
+			s := sha1.Sum(kFull)
+			copy(kBuf[:20], s[:])
+		}
+		copy(kBlock[:], kBuf[:])
+	} else {
+		copy(kBlock[:], kFull)
 	}
 	unix := now.Unix()
 	if unix < 0 {
 		unix = 0
 	}
 	counter := uint64(unix) / uint64(period)
-	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], counter)
-	mac := hmac.New(newHash, key)
-	_, _ = mac.Write(msg[:])
-	sum := mac.Sum(nil)
-	offset := sum[len(sum)-1] & 0x0f
+
+	// inner = H((K^ipad) || counterBE8); outer = H((K^opad) || inner).
+	var innerMsg [72]byte
+	binary.BigEndian.PutUint64(innerMsg[64:], counter)
+	for i := 0; i < 64; i++ {
+		innerMsg[i] = kBlock[i] ^ 0x36
+	}
+	var outerMsg [104]byte // 64 + max hash size (32 for SHA256, 20 for SHA1)
+	for i := 0; i < 64; i++ {
+		outerMsg[i] = kBlock[i] ^ 0x5c
+	}
+	var sum [32]byte
+	if useSHA256 {
+		is := sha256.Sum256(innerMsg[:])
+		copy(outerMsg[64:], is[:])
+		osum := sha256.Sum256(outerMsg[:64+len(is)])
+		sum = osum
+	} else {
+		is := sha1.Sum(innerMsg[:])
+		copy(outerMsg[64:], is[:])
+		osum := sha1.Sum(outerMsg[:64+len(is)])
+		copy(sum[:20], osum[:])
+	}
+	sumLen := 20
+	if useSHA256 {
+		sumLen = 32
+	}
+	offset := sum[sumLen-1] & 0x0f
 	bin := (uint32(sum[offset])&0x7f)<<24 |
 		uint32(sum[offset+1])<<16 |
 		uint32(sum[offset+2])<<8 |
@@ -128,7 +207,12 @@ func GenerateTOTP(secret string, digits, period int, alg string, now time.Time) 
 		mod *= 10
 	}
 	codeNum := bin % mod
-	code := fmt.Sprintf("%0*d", digits, codeNum)
+	var numBuf [10]byte
+	for i := digits - 1; i >= 0; i-- {
+		numBuf[i] = byte('0') + byte(codeNum%10)
+		codeNum /= 10
+	}
+	code := string(numBuf[:digits])
 	rem := period - int(unix%int64(period))
 	return TOTPResult{Code: code, Remaining: rem, Period: period, Digits: digits}, nil
 }

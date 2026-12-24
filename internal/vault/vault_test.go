@@ -1,6 +1,13 @@
 package vault
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"hash"
 	"bytes"
 	"encoding/base32"
 	"encoding/base64"
@@ -243,6 +250,58 @@ func BenchmarkVaultListAndTOTP50(b *testing.B) {
 		for _, e := range list {
 			if _, err := GenerateTOTP(e.TOTPSecret, e.TOTPDigits, e.TOTPPeriod, e.TOTPAlg, now); err != nil {
 				b.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestGenerateTOTPMatchesStdlibHMAC(t *testing.T) {
+	refCode := func(t *testing.T, rawKey []byte, digits, period int, alg string, now time.Time) string {
+		t.Helper()
+		var counterB [8]byte
+		binary.BigEndian.PutUint64(counterB[:], uint64(now.Unix())/uint64(period))
+		var mh hash.Hash
+		if alg == "SHA256" {
+			mh = hmac.New(sha256.New, rawKey)
+		} else {
+			mh = hmac.New(sha1.New, rawKey)
+		}
+		mh.Write(counterB[:])
+		sum := mh.Sum(nil)
+		off := sum[len(sum)-1] & 0x0f
+		bin := (uint32(sum[off])&0x7f)<<24 | uint32(sum[off+1])<<16 | uint32(sum[off+2])<<8 | uint32(sum[off+3])
+		mod := uint32(1)
+		for i := 0; i < digits; i++ {
+			mod *= 10
+		}
+		return fmt.Sprintf("%0*d", digits, bin%mod)
+	}
+
+	rnd := make([]byte, 120)
+	if _, err := rand.Read(rnd); err != nil {
+		t.Fatal(err)
+	}
+	times := []int64{0, 1, 29, 30, 59, 1700000000, 20000000000}
+	for _, keyLen := range []int{10, 20, 32, 63, 64, 65, 100} {
+		secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(rnd[:keyLen])
+		for _, alg := range []string{"SHA1", "SHA256", "sha256"} {
+			for _, period := range []int{30, 60} {
+				for _, digits := range []int{6, 7, 8} {
+					for _, ts := range times {
+						got, err := GenerateTOTP(secret, digits, period, alg, time.Unix(ts, 0))
+						if err != nil {
+							t.Fatalf("GenerateTOTP keyLen=%d err=%v", keyLen, err)
+						}
+						normAlg := "SHA1"
+						if strings.EqualFold(alg, "SHA256") {
+							normAlg = "SHA256"
+						}
+						want := refCode(t, rnd[:keyLen], digits, period, normAlg, time.Unix(ts, 0))
+						if got.Code != want {
+							t.Fatalf("mismatch keyLen=%d alg=%s period=%d digits=%d ts=%d: got %s want %s", keyLen, alg, period, digits, ts, got.Code, want)
+						}
+					}
+				}
 			}
 		}
 	}
