@@ -447,3 +447,20 @@ python scripts/dev/smoke_remote.py
   - CLI `/opt/nano/nano monitor --once --data /opt/nano/data` 正常并发串行输出两项结果（不调用 `store.Open`）；
   - 状态文件 `<data>/monitor.json` 实测 **845 bytes**、权限 `0600`；测试完删除全部测试监控项与 cookie 文件，磁盘无残留。
 - 守护进程内存表现：并发手动探测 + CLI 同时运行高峰瞬时 `VmRSS = 12.87 MiB`（`VmHWM` 12.87 MiB），Go GC 周期与 scavenger 回收后**稳态回落至 `10.24 MiB`**（`smaps_rollup` 实测，与未加 monitor 的基线 ~10.2–10.5 MiB 一致，无持续内存增长）；`HeapAlloc` 稳态仅 ~1 MiB。
+## 24. M3 动态域名 DDNS `ddns`（Cloudflare + 阿里云 DNS，IPv6/IPv4 自动更新，2026-12-24 20:18 CST）
+
+- **功能**：`internal/ddns` + Web API `GET/PUT /api/ddns`、`POST /api/ddns/run` + CLI `nano ddns [--once | --ip]` + 面板「小工具与设置 → 动态域名 DDNS」卡片。检测本机公网 IPv4/IPv6 并自动维护 Cloudflare / 阿里云 DNS 的 A / AAAA 记录，替代 ddns-go（~50MB RSS）。
+- **实现要点（100% 标准库）**：
+  - **公网 IP 探测**：优先枚举本机网卡公网地址（严格过滤 loopback / RFC1918 / 链路本地 / 组播 / IPv6 ULA `fc00::/7` / CGNAT `100.64/10` / IPv4-mapped），NAT 容器无公网网卡时回退外部回显（默认 `api6.ipify.org` → `v6.ident.me`，`api.ipify.org` → `ipv4.ident.me`），可自定义 `ip_url`（仅 http/https）。同一轮检查按记录类型只解析一次 IP，避免重复请求。
+  - **Cloudflare**：`Authorization: Bearer` Token；自动从最长后缀逐级匹配 Zone（也可显式填 `zone`）；先查 `dns_records?type=&name=`，内容一致则**零写 API**；不一致 `PUT` 更新并**保留运维原有 proxied 开关**；不存在则 `POST` 新增。Zone ID 进程内缓存。
+  - **阿里云 DNS**：手写 POP RPC 签名（RFC3986 编码 + HMAC-SHA1 + Base64，`DescribeSubDomainRecords` / `UpdateDomainRecord` / `AddDomainRecord`），签名实现用 **Python hmac/hashlib 独立生成的测试向量**（`gwHkr6AqpSFCMNF7TD29fqn8BZU=`）校验；更新时保留原 RR / Line / TTL；新增需根域名 `zone`（缺失给出明确中文错误）。
+  - **内存与写放大**：单调度协程 5s tick + 内联执行一轮（同一时刻最多一轮在途，并发手动触发返回明确错误，无 goroutine/定时器风暴）；`<data>/ddns.json`（0600 原子 rename）只在增删改配置或「IP 变化 / 状态翻转 / 错误出现或恢复」时写盘，**IP 稳定时例行检查 0 次磁盘写**（测试用 mtime 断言）。
+  - **凭据安全**：Token / AccessKeySecret 仅存 `ddns.json`（0600），API 恒返回 `"****"`；面板提交空值或 `****` 视为沿用旧凭据；切换服务商自动清除不属于当前服务商的旧凭据（也可清空 provider 彻底擦除）。子命令 `nano ddns` 直接读 JSON，**不调用 store.Open**，不触碰守护进程数据库；凭据不进 argv、不进日志。
+- **测试**：`internal/ddns` 12 个单测（签名向量、RFC3986、IP 公网性过滤、外部回显校验、Cloudflare 增/改/无变化不写 API/错误与恢复/代理开关保留、阿里云增/改/无变化/签名错误/缺 zone、配置校验归一化、服务商切换清凭据、并发执行互斥、调度器自动触发与取消退出）+ `internal/web` 集成测试（未登录 401、跨源 403、PUT/GET 脱敏、空 token 沿用、非法配置 400、空配置 run 400）全过；内嵌 JS `node --check` 通过。
+- **基准（开发机 Ryzen 5 5600，1s × 3 次取稳定值）**：`BenchmarkViewMasked`（20 条记录脱敏视图）**347.9 ns/op、3,456 B/op、1 alloc**；`BenchmarkSaveConfig20Records` **610.8 µs/op、6,192 B/op、13 allocs**；`BenchmarkRunOnceCloudflareNoop`（本地 httptest 模拟完整 API 往返）**68.8 µs/op、10,291 B/op、131 allocs**。
+- **达拉斯 64 MiB 小鸡实测**：
+  - 同机 `internal/ddns` 测试/基准二进制（`/opt/nano/.ddns.test`，跑完即删，未碰 `/tmp`）：核心测试全 PASS；基准 `BenchmarkViewMasked` **3,254 ns/op、3,456 B/op、1 alloc**，`BenchmarkSaveConfig20Records` **293.8 µs/op、5,497 B/op、14 allocs**，`BenchmarkRunOnceCloudflareNoop` **298.2 µs/op、10,158 B/op、128 allocs**；含 Go 测试运行时最大 RSS **16,784 KB**。
+  - 真机 `nano ddns --ip`：实测识别 **A = 104.28.194.6、AAAA = 2602:fdb7:0:aa3::2c**（容器网卡仅私网 IPv4 + ULA IPv6，验证外部回显回退链路真实可用），耗时 **0.36s**，进程最大 RSS **13,252 KB**（一次性 CLI，含 Go runtime）。
+  - 真实面板 API（`nano api`）：`GET/PUT /api/ddns` 写入 0600 `ddns.json`（`-rw-------`），响应 token 恒为 `"****"`；部署后守护进程 `VmRSS = 9,496 KB`（空闲调度 tick 5s 检查空记录表即返回，无增量内存）。
+  - **已知现场（非本轮 DDNS 改动）**：部署时 HEAD 含另一会话正在调优的 memguard 提交（`9cd5fc9` 等）；同一二进制跑 `smoke_remote.py` 时在 `timeout_reaps_process_group` / `rlimit_fsize_prevents_disk_fill` 等重内存用例中出现 `oom_killed` 而非预期状态（cgroup `memory.current` 瞬时 54.5 MiB 触发 85% 未刷盘保护），`memory.events oom_kill` 有增长；DDNS 空闲不占内存、不参与该路径，按并发安全铁律未改动 `internal/runner`。
+- **静态二进制**：基线 `9cd5fc9` 交叉编译 **`8,974,462 bytes`** → 本轮 **`9,072,766 bytes`**（**+98,304 bytes / +96 KiB**，含 Cloudflare/Aliyun 客户端、签名、调度器、Web API、CLI 与面板 UI 全部代码）。`go vet ./...`（Windows + `GOOS=linux`）、全量 `go test -count=1 ./...`、JS 语法检查全部通过。

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"nano/internal/core"
+	"nano/internal/ddns"
 	"nano/internal/dl"
 	"nano/internal/monitor"
 	"nano/internal/runner"
@@ -55,6 +56,8 @@ func main() {
 		cmdProbe(args)
 	case "monitor":
 		cmdMonitor(args)
+	case "ddns":
+		cmdDDNS(args)
 	case "backup":
 		cmdBackup(args)
 	case "decrypt-backup", "s3-decrypt":
@@ -97,6 +100,8 @@ func printHelp() {
   speed [--sec 4]                      Cloudflare 上下行带宽测速
   probe <https://... | host:port | 域名> HTTP / TLS 证书到期 / TCP / DNS 探测
   monitor --once [--data <目录>]        立即执行一轮监控巡检并打印存活/延迟/TLS 剩余天数（后台定时巡检随 serve 自动运行）
+  ddns [--once | --ip] [--data <目录>]   DDNS 动态域名：检测本机公网 IPv4/IPv6 并自动更新 Cloudflare / 阿里云 DNS 的 A/AAAA 记录
+                                         （--ip 仅探测并打印当前公网 IP；凭据与记录存 <data>/ddns.json 0600；后台定时检查随 serve 自动运行）
 
 备份到对象存储 (S3 / Cloudflare R2 / Backblaze B2):
   backup --endpoint <URL> --bucket <桶> [--key <对象键>] [--data <目录>]
@@ -162,6 +167,7 @@ func cmdServe(args []string) {
 	go srv.StartTGBot(guardCtx)
 	go srv.StartDropCleaner(guardCtx)
 	go srv.StartMonitor(guardCtx)
+	go srv.StartDDNS(guardCtx)
 
 	sc.Start()
 	go func() {
@@ -457,6 +463,72 @@ func cmdMonitor(args []string) {
 			cert = fmt.Sprintf("  TLS剩余=%d天", res.State.TLSDaysLeft)
 		}
 		fmt.Printf("  %-24s %-7s %5dms  24h可用率=%.1f%%%s  %s\n", res.Target.Name, res.State.Status, res.State.LastMS, res.Uptime24h, cert, res.State.LastMsg)
+	}
+}
+
+func cmdDDNS(args []string) {
+	fs := flag.NewFlagSet("ddns", flag.ExitOnError)
+	once := fs.Bool("once", false, "run one forced update cycle for all enabled records now")
+	showIP := fs.Bool("ip", false, "print detected public IPv4/IPv6 addresses and exit")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "nano data directory")
+	fs.Parse(args)
+	if *showIP {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		for _, typ := range []string{"A", "AAAA"} {
+			ip, err := ddns.DetectPublicIP(ctx, typ, "")
+			if err != nil {
+				fmt.Printf("  %-4s 探测失败: %v\n", typ, err)
+				continue
+			}
+			fmt.Printf("  %-4s %s\n", typ, ip)
+		}
+		return
+	}
+	absData, err := filepath.Abs(*dataDir)
+	if err != nil {
+		fatal("data dir: %v", err)
+	}
+	// Never call store.Open here: subcommands must not touch the daemon's live DB.
+	m, err := ddns.Open(absData)
+	if err != nil {
+		fatal("open ddns: %v", err)
+	}
+	v := m.View()
+	if !*once {
+		if len(v.Records) == 0 {
+			fmt.Println("尚未配置 DDNS 记录（可在面板「小工具与设置 → 动态域名 DDNS」或 PUT /api/ddns 配置）。")
+			return
+		}
+		fmt.Printf("服务商=%s，共 %d 条记录（后台定时检查随 nano serve 自动运行）：\n", v.Provider, len(v.Records))
+		for _, r := range v.Records {
+			en := "启用"
+			if !r.Enabled {
+				en = "暂停"
+			}
+			fmt.Printf("  %s %-32s [%s] 间隔=%ds 当前IP=%s 状态=%s %s\n", r.Type, r.Name, en, r.IntervalSec, r.LastIP, r.Status, r.LastError)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	results, runErr := m.RunOnce(ctx, true)
+	if len(results) == 0 && runErr != nil {
+		fatal("ddns: %v", runErr)
+	}
+	for _, res := range results {
+		if res.Error != "" {
+			fmt.Printf("  %-4s %-32s 失败: %s\n", res.Type, res.Name, res.Error)
+			continue
+		}
+		tag := "未变化"
+		if res.Changed {
+			tag = "已更新"
+		}
+		fmt.Printf("  %-4s %-32s %s  IP=%s  %s\n", res.Type, res.Name, tag, res.IP, res.Message)
+	}
+	if runErr != nil {
+		os.Exit(1)
 	}
 }
 
