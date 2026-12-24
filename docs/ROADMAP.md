@@ -41,7 +41,7 @@
 4. **批量图片压缩/缩略图 `img`**（纯 Go `image/jpeg` + `image/png`，WebP 需无 CGO 编码方案评估）：证件照改尺寸、HEIC/相机大图压缩（限制并发 1、解码像素上限防内存爆）。注意：大图解码需严格 `RLIMIT` 子进程化。
 5. **Markdown → 静态站点 / 文档生成器 `site`**（纯 Go Markdown 子集渲染 + 模板，替代 Hugo/Node）：博客一键发布到内置静态目录。
 6. **RSS/订阅聚合与全文抓取 `rss`**（`encoding/xml` 流式解析 + HTML 正文提取）：低内存 RSS 阅读器 API + 定时摘要推 Telegram，替代 Miniflux+Postgres（~100MB）。
-7. **密码库 / 机密令牌保险柜 `vault`**（AES-GCM + Argon2/PBKDF2，纯标准库 `crypto/aes`/`crypto/cipher`）：替代 Vaultwarden 的一半场景（单人/小团队加密记事与 TOTP 动态口令生成！TOTP 仅 `crypto/hmac` 20 行）。
+7. **✅ 密码库 / TOTP 动态口令保险柜 `vault`（已实现，2026-12-24，见 BENCHMARKS §27）**：纯标准库 AES-256-GCM + `crypto/pbkdf2`（PBKDF2-HMAC-SHA256 10 万轮），`data/vault.json` 0600 原子写、落盘零明文、主密码密钥只驻内存且锁定即清零、面板闲置 10 分钟自动锁，支持 `otpauth://` 解析、`nano vault` CLI 与面板卡片。二进制增量 +100 KiB，常驻协程仅 1 个分钟级看门。
 8. **短链接 + 访问统计 `s`**：带过期、密码、点击统计（内存环形计数 + 定期刷盘）。
 9. **Git 轻量同步器（无 git 二进制）**：直接调 GitHub/GitLab tarball API（已实现基础）+ 增量 diff 对比，替代 git pull（git 在 64MB 上 clone 大库会 OOM）。
 10. **✅ 定时备份到对象存储（S3 兼容 PUT，含 AES-256-GCM 端到端加密，BENCHMARKS §22）**：纯标准库手写 AWS SigV4 签名（`crypto/hmac`/`sha256` ~40 行），把面板配置/脚本目录加密打包流式传到 Cloudflare R2 / Backblaze B2（`PutObject` 流式 Body 无需落临时盘）。**极推荐优先做，用户感知极强**。

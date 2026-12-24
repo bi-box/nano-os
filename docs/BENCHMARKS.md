@@ -533,3 +533,33 @@ python scripts/dev/smoke_remote.py
      - 修复后：`run_status="success"`，文件完整 **3,449,447 B**，**`duration_ms = 1,685`（含子进程启动 + YouTube 解析 + 下载 + rename，总耗时 1.69 秒，端到端提升 >170 倍）**，子进程峰值 RSS **`13,464 KB`（13.15 MiB）**，下载后 Range 请求返回 `206`、1024 B 精确。
    - 浏览器无 Range 直连 `/api/dl/stream?id=aonly:140`（经本地 SOCKS 到面板再回传）：返回 **`status=200`**，完整收到 **3,449,447 B**，耗时 **3.49s（0.94 MB/s）**，`Content-Type: audio/mp4`。
    - 同一最终二进制再跑 `smoke_remote.py`：**12/12 PASS**、`kernel_oom_delta=0`。
+
+## 27. M3 加密密码库 + TOTP 动态口令 `vault`（2026-12-24 21:22 CST，提交 `7114eb4`）
+
+### 27.1 设计与安全边界（100% Go 标准库，零第三方依赖）
+
+- 存储与加密：`<data>/vault.json` 单文件 JSON 信封（`version / kdf_iter / salt(16B随机) / nonce(12B随机) / data`），内层 `entries` JSON 用 **AES-256-GCM**（附加 AAD `"nano-vault-envelope-v1"` 防跨格式重放）加密；每次写入新随机 nonce，写同目录 `.vault-*.tmp`（`0600` + `fsync`）后原子 `os.Rename`，失败保留原文件与内存一致状态（写盘成功后才提交 map）。
+- 密钥派生：Go 1.26 标准库 `crypto/pbkdf2.Key(sha256.New, pass, salt, 100_000, 32)`。主密码至少 8 字符，**绝不写盘**；CLI 仅从环境变量 `NANO_VAULT_PASS` 或 stdin 读取（**不接受命令行密码参数，`ps` 不可见**）；Web 面板登录+CSRF 中间件保护，主密码只经 HTTPS/内网 POST body 传递且服务端不落日志。
+- 内存驻留与自动清零：
+  - 解锁后密钥与解密条目仅驻内存；`Store.Lock()` 用循环把 `key` 切片底层字节**逐字节覆写为 0** 并置 `nil`、清空 `entries`（有单测断言原切片引用全部归零）。
+  - 面板端 `StartVaultJanitor` 仅 **1 个每分钟醒一次的极简协程**（约 8 KiB 栈，其余时间 0 CPU），**闲置 10 分钟自动锁定清零**；改主密码用新随机 salt 派生新密钥，成功原子落盘后才清零旧密钥。
+  - 解锁暴力破解防护：PBKDF2 派生过程在 `vaultSessionState.mu` 内串行执行（防止并发请求在 1 vCPU 上并行跑 PBKDF2 耗尽 CPU）；连续错 3 次触发指数退避（2s 起、封顶 30s，返回 `429` + `Retry-After`）。
+- TOTP（`internal/vault/totp.go`）：RFC 4226/6238 `crypto/hmac`（SHA1/SHA256），支持 `otpauth://` URI 解析（secret/digits 6–8/period 10–600s/algorithm）与裸 base32（自动去空格/`-`、大写、补 `=` padding），base32 密钥 <10B 拒绝。CLI `nano vault otp <secret>` 无需解锁即可当独立验证器使用。
+- CLI 与面板：`nano vault init|status|list|add|get|rm|passwd|otp`（子命令不调 `store.Open`，不碰运行中的面板 DB）；面板「小工具与设置」卡片支持一键复制密码/口令（含 `navigator.clipboard` 不可用时的纯 HTTP 回退复制，兼容 IPv6 HTTP 入口）、明文显示开关、编辑合并未改字段、每 5s 静默刷新口令倒计时，锁定时立即清空浏览器端条目缓存。
+
+### 27.2 测试与真机实测数据（达拉斯 1 vCPU Xeon E5-2696 v3 / 64 MiB）
+
+- 正确性与安全测试：
+  - **RFC 6238 官方 SHA1 全部 6 组时间向量**（`T=59 / 1111111109 / 1111111111 / 1234567890 / 2000000000 / 20000000000` 的 8 位与 6 位期望值）全部精确匹配；`otpauth://` 解析与错误输入拒绝单测通过。
+  - 加密生命周期测试：磁盘原始字节断言**不包含**任何明文密码、TOTP 密钥、条目标题或主密码；权限 `0600`；目录内无残留 `.tmp`；错密码拒绝；篡改密文任意字节后 GCM 认证失败；`Lock()` 后原 key 切片字节全 0；`ChangePassword` 后旧密码失效、新密码可解且数据完整。
+  - Web API 集成测试覆盖未登录 401、跨域 Origin 403、CRUD+TOTP 返回、磁盘零明文、锁定后读返回 `locked:true` 写返回 403、改密、错误密码 3 次后第 4 次返回 429。
+- 真机交叉编译 Linux 测试二进制实测（临时放 `/opt/nano/vault.test`、`/opt/nano/web.test`，`TMPDIR=/opt/nano/data/tmp` 指向 overlay，跑完即删；未写 `/tmp`）：
+  - `vault.test` 全部测试 + `web.test` 中 `TestVaultWebAPI` 在 Linux 小鸡上全部 PASS（耗时 2.30s，含多次 PBKDF2）。
+  - `BenchmarkVaultDeriveKey`（10 万轮 PBKDF2 派生 32B 密钥）：**237.5 ms/op，794 B/op，11 allocs/op**（1 vCPU 上每次解锁约 0.24s，体感无延迟；且天然串行防并行暴力破解 CPU 洪峰）。
+  - `BenchmarkVaultTOTPGenerate`：**4,864 ns/op（4.86 µs），512 B/op，10 allocs/op**。
+  - `BenchmarkVaultListAndTOTP50`（50 条目 `List` 深拷贝 + 计算 50 个 TOTP 口令）：**423.3 µs/op，34,025 B/op（33.2 KiB），504 allocs/op**（瞬态分配，GC 即回收，不常驻）。
+- 真机 CLI 端到端验证（overlay 临时目录 `/opt/nano/.vtest_cli`，测完即删，未在生产 `data` 留测试保险库）：
+  - 无状态 `nano vault otp JBSWY3DPEHPK3PXP` 输出 6 位口令；`init` 建库文件实测权限 `600`；`add` 写入条目（1 条目信封 466 B）后 `grep` 验证密文文件**搜不到任何测试密码或 base32 密钥**；`list` 默认打码 `****` 且正确输出 TOTP 口令，`get` 输出完整字段；`rm` 删除正常。
+- 体积与常驻占用：
+  - 静态交叉编译二进制从 **`9,072,766 B`** → **`9,175,166 B`**（**+102,400 B / +100 KiB**，含全部 `internal/vault`、Web API、CLI 与面板 UI 代码；AES-GCM 与 SHA256 因 S3 备份已内置而零额外加密库开销）。
+  - 部署后运行 `smoke_remote.py` 全套压测：**12/12 PASS，`kernel_oom_kill_total_delta = 0`**，压测后守护进程 `daemon_rss_mib = 12.49 MiB`（相比压测前未新增常驻 RSS 负担）。生产面板 `/api/vault/status` 返回 `{"exists":false,"unlocked":false,"count":0}`，留给用户首次使用时自设主密码。
