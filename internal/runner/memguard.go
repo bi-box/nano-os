@@ -25,6 +25,16 @@ const (
 	// emergencyShmemKillBytes: tmpfs/shmem pages cannot be reclaimed by sync(), so an
 	// emergency driven by shmem must kill the writer immediately.
 	emergencyShmemKillBytes = 4 << 20
+	// shmemCurrentKillPct: for a PAUSED job with unflushable shmem present, once total
+	// cgroup memory.current (which ALSO counts file page cache!) reaches this share of
+	// max we must kill immediately. Waiting longer leaves too little headroom for an
+	// incoming SSH session (sshd-session+sh+rm) to unlink the tmpfs file without tripping
+	// the kernel cgroup OOM killer at 100%.
+	shmemCurrentKillPct = 86
+	// maxShmemPauseBeforeKill: sync() can flush dirty disk pages but NEVER tmpfs shmem.
+	// Holding a paused shmem writer for the full 6s dirty-page grace gains nothing and
+	// keeps memory.current hovering near the hard wall; kill after 1.2s instead.
+	maxShmemPauseBeforeKill = 1200 * time.Millisecond
 )
 
 type guardAction int
@@ -77,11 +87,18 @@ func hardWallBytes(max int64) int64 {
 	return (max*emergencyHardWallPct + 99) / 100
 }
 
-// adjustPausedAction shortens the 6s pause grace for an already-paused job when its
-// unflushable shmem pressure sits at the hard wall: holding it longer gains nothing and
-// keeps the kernel OOM killer one allocation away from killing the daemon.
-func adjustPausedAction(act guardAction, isPaused bool, s memSample) guardAction {
-	if isPaused && act == actionHoldPause && s.Shmem >= emergencyShmemKillBytes && s.Current >= hardWallBytes(s.Max) {
+// adjustPausedAction shortens the 6s dirty-page pause grace for an already-paused job
+// when it is holding unflushable tmpfs/shmem (>= emergencyShmemKillBytes; idle cgroups
+// have only ~12 KB shmem). Holding such a writer never reclaims tmpfs pages via sync():
+// kill it when memory.current approaches 86% (leaving headroom for cleanup processes),
+// or after maxShmemPauseBeforeKill (1.2s), whichever comes first.
+func adjustPausedAction(act guardAction, isPaused bool, s memSample, pauseDur time.Duration) guardAction {
+	if !isPaused || act != actionHoldPause || s.Shmem < emergencyShmemKillBytes || s.Max <= 0 {
+		return act
+	}
+	if s.Current >= hardWallBytes(s.Max) ||
+		s.Current >= s.Max*shmemCurrentKillPct/100 ||
+		pauseDur >= maxShmemPauseBeforeKill {
 		return actionKillJob
 	}
 	return act

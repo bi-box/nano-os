@@ -80,18 +80,41 @@ func TestEmergencyNeedsImmediateKill(t *testing.T) {
 func TestAdjustPausedActionShortensGraceAtHardWall(t *testing.T) {
 	max := int64(64 << 20)
 	atWall := memSample{Current: hardWallBytes(max), Max: max, Effective: 50 << 20, Shmem: 40 << 20}
-	if got := adjustPausedAction(actionHoldPause, true, atWall); got != actionKillJob {
+	if got := adjustPausedAction(actionHoldPause, true, atWall, time.Second); got != actionKillJob {
 		t.Fatalf("paused unflushable job at hard wall should be killed, got %v", got)
 	}
 	headroom := memSample{Current: 45 << 20, Max: max, Effective: 50 << 20, Shmem: 40 << 20}
-	if got := adjustPausedAction(actionHoldPause, true, headroom); got != actionHoldPause {
+	if got := adjustPausedAction(actionHoldPause, true, headroom, time.Second); got != actionHoldPause {
 		t.Fatalf("paused job with headroom should keep grace, got %v", got)
 	}
 	dirtyOnly := memSample{Current: hardWallBytes(max), Max: max, Effective: 50 << 20, Dirty: 40 << 20}
-	if got := adjustPausedAction(actionHoldPause, true, dirtyOnly); got != actionHoldPause {
+	if got := adjustPausedAction(actionHoldPause, true, dirtyOnly, time.Second); got != actionHoldPause {
 		t.Fatalf("dirty-only pressure should keep writeback grace, got %v", got)
 	}
-	if got := adjustPausedAction(actionPauseAndSync, false, atWall); got != actionPauseAndSync {
+	if got := adjustPausedAction(actionPauseAndSync, false, atWall, 0); got != actionPauseAndSync {
 		t.Fatalf("unpaused job should still be paused first, got %v", got)
+	}
+}
+
+func TestAdjustPausedActionShmemCurrentWallAndShortGrace(t *testing.T) {
+	max := int64(64 << 20)
+	at86 := memSample{Current: max * 86 / 100, Max: max, Effective: 46 << 20, Shmem: 30 << 20}
+	// Below the old 92% hardWall (86% < 92%), unflushable shmem must STILL trigger kill.
+	if got := adjustPausedAction(actionHoldPause, true, at86, 100*time.Millisecond); got != actionKillJob {
+		t.Fatalf("paused shmem job at 86%% current should be killed, got %v", got)
+	}
+	// Below 86% current but held >=1.2s (shmem cannot be flushed by sync) -> kill.
+	at80 := memSample{Current: max * 80 / 100, Max: max, Effective: 46 << 20, Shmem: 25 << 20}
+	if got := adjustPausedAction(actionHoldPause, true, at80, maxShmemPauseBeforeKill); got != actionKillJob {
+		t.Fatalf("paused shmem job held past 1.2s should be killed, got %v", got)
+	}
+	// Same pause duration (1.2s) for dirty-page-only pressure (shmem < 4MiB) keeps grace.
+	dirtyOnly := memSample{Current: max * 75 / 100, Max: max, Effective: 46 << 20, Shmem: 1 << 20, Dirty: 20 << 20}
+	if got := adjustPausedAction(actionHoldPause, true, dirtyOnly, maxShmemPauseBeforeKill); got != actionHoldPause {
+		t.Fatalf("dirty-page job must keep 6s sync grace, got %v", got)
+	}
+	// Never override resume: if pressure dropped below resumePct, resume the job.
+	if got := adjustPausedAction(actionResume, true, at86, 5*time.Second); got != actionResume {
+		t.Fatalf("must not override actionResume, got %v", got)
 	}
 }

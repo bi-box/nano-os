@@ -438,10 +438,14 @@ func runMemGuardLoop() {
 		// unreclaimable slab). Pure anonymous RSS growth is handled by the per-handle RSS watchdog
 		// against each job's own MemLimitMB so it reports accurate "RSS watchdog" reasons.
 		needSync := false
-		if eff >= warnAt && s.NonAnon >= 4<<20 {
+		shmemHigh := s.Shmem >= emergencyShmemKillBytes && s.Current >= s.Max*shmemCurrentKillPct/100
+		if (eff >= warnAt || shmemHigh) && s.NonAnon >= 4<<20 {
 			for _, h := range handles {
 				ts, isP := pausedAt[h]
-				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s)
+				act := adjustPausedAction(decideGuardAction(eff, s.Max, isP, now.Sub(ts)), isP, s, now.Sub(ts))
+				if shmemHigh && !isP && act == actionNone {
+					act = actionPauseAndSync
+				}
 				switch act {
 				case actionPauseAndSync:
 					pauseHandle(h)
