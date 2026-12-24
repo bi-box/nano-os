@@ -342,3 +342,16 @@ python scripts/dev/smoke_remote.py
 
 - **其它**：`internal/mp4` 新增 `BenchmarkMuxLiveStream` / `BenchmarkMuxVideoOnly`（真实闭区间 Range HTTP 输入，本地基线 40 段 128KiB+16KiB：**635 MB/s、637 KB/op、4374 allocs/op**；纯视频 2152 MB/s），供后续合并器优化对照。
 - 静态二进制体积：**8,695,934 bytes（8.29 MiB）**，较上轮 8,683,646 bytes 增加 12,288 bytes（12 KiB，含新采样器/安全逻辑）；`go vet ./...`（Windows + linux/amd64）、全量 `go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全部通过。
+
+## 20. M3 文件闪传 `drop`（限时 / 一次性分享链接，2026-12-24 19:16 CST）
+
+- **背景**：三个核心功能经多轮优化后，按 ROADMAP M3 第 1 项（价值/内存比第一）实现原生文件闪传，替代 transfer.sh / 文件快递柜等外部服务。
+- **实现**：
+  - `internal/drop`：128-bit `crypto/rand` 不可猜测 ID（32 位 hex，严格校验防路径穿越）；上传用 32 KiB `sync.Pool` 缓冲流式写 `<data>/drop/<id>.part` 再原子 rename `.bin`，元数据 `<id>.json`（0600 原子写）；重启 `Open` 自动清理 `.part` 与孤儿 `.bin`。
+  - **内存与磁盘安全**：全程峰值堆 O(32 KiB)，与文件大小无关；上传前强制检查 `core.DiskFree` ≥ `minFreeMB + 1 MiB`（默认保留 ≥128 MiB 磁盘水位），单次上传上限取 `min(256 MiB, 剩余可用 - 保留水位)`，超限删除临时文件不留残骸；全部落 overlay 磁盘，绝不写 tmpfs `/tmp`。
+  - **并发安全一次性语义**：`ClaimDownload` 持锁原子扣减次数 + 内存墓碑 `Consumed`（保留 1 小时后由清理器回收，不进列表、不写盘），20 goroutine 并发抢同一一次性链接测试**恰好只有 1 个成功**；第一次下载后文件立即物理删除，后续请求返回 **410 Gone**。
+  - **动态清理协程**：`RunCleaner` 按最近到期时间动态休眠（15s~5min，无到期项每 2min 巡检一次），随 `guardCtx` 取消退出，空闲几乎零唤醒。
+  - **Web 集成**：公开下载 `GET /f/{id}`（非 `/api/` 前缀天然免登录），管理接口 `/api/drop*` 复用面板登录鉴权与 CSRF Origin 校验；公开下载强制 `Content-Disposition: attachment` 并对 html/svg/js 强制 `application/octet-stream`（防同源存储型 XSS）；限时链接支持 HTTP Range 断点续传，一次性链接 `Accept-Ranges: none` 防止多线程下载器绕过。
+  - **UI**：小工具页顶部新增「文件闪传」卡片，支持拖拽/点选上传、10 分钟/1 小时/24 小时/7 天时效、一次性开关、从 http(s) 直链拉取后分享、一键复制链接与删除。
+- **测试**：`internal/drop` 4 个单测 + `internal/web` 2 个 API 集成测试（未登录 401、跨源 403、公开免登录下载、Range 206、一次性第二次 410、从直链拉取）全过；内嵌 JS 经 `node --check` 语法校验通过。
+- **静态二进制**：`8,740,990 bytes`（较 517ba93 基线 8,695,934 bytes 增加 **45 KiB**）。

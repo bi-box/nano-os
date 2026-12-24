@@ -292,6 +292,33 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
     <!-- Tools & Settings -->
     <section id="page-tools" class="page hidden">
       <div class="topbar"><h1>小工具与全局设置</h1></div>
+      <div class="card">
+        <h3 style="margin-top:0">📦 文件闪传（临时分享 · 限时 / 一次性下载）</h3>
+        <p class="muted">拖拽文件到虚线框（或选择文件 / 填远程直链拉取）→ 生成分享链接发给别人。<strong>对方无需登录面板</strong>即可下载；文件存在小鸡磁盘上（流式写入 32KiB 缓冲不占内存，受最低磁盘水位保护），默认 1 小时过期自动删除。适合临时把某个大文件从小鸡发给手机/另一台电脑。</p>
+        <div id="dropZone" style="border:2px dashed var(--border,#888);border-radius:8px;padding:16px;text-align:center;cursor:pointer" onclick="el('dropFileInput').click()">
+          <div>点击选择文件，或直接拖拽文件到这里上传</div>
+          <input type="file" id="dropFileInput" style="display:none" onchange="uploadDropFiles(this.files)">
+        </div>
+        <div class="row" style="margin-top:10px">
+          <div class="col"><label>有效期</label>
+            <select id="dropTTL">
+              <option value="600">10 分钟</option>
+              <option value="3600" selected>1 小时</option>
+              <option value="86400">24 小时</option>
+              <option value="604800">7 天</option>
+            </select>
+          </div>
+          <div class="col" style="display:flex;align-items:flex-end;padding-bottom:6px">
+            <label style="margin:0"><input type="checkbox" id="dropOnce" style="width:auto"> 一次性链接（被下载一次后立即销毁）</label>
+          </div>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <input id="dropURL" class="col" placeholder="也可以填入 http(s) 直链，拉取到小鸡后生成闪传分享">
+          <button onclick="createDropFromURL()">从直链拉取并分享</button>
+          <button onclick="loadDropList()">刷新列表</button>
+        </div>
+        <div id="dropList" style="margin-top:10px"></div>
+      </div>
       <div class="grid4" style="grid-template-columns:1fr 1fr">
         <div class="card" style="margin-bottom:0">
           <h3 style="margin-top:0">🚀 带宽测速（Cloudflare）</h3>
@@ -476,6 +503,14 @@ el('loginForm').addEventListener('submit', async e => {
   } catch (err) {
     el('loginErr').textContent = err.message;
     el('loginErr').classList.remove('hidden');
+  }
+});
+window.addEventListener('DOMContentLoaded', () => {
+  const dz = el('dropZone');
+  if (dz) {
+    dz.ondragover = (e) => { e.preventDefault(); dz.style.borderColor = '#4f8cff'; };
+    dz.ondragleave = () => { dz.style.borderColor = ''; };
+    dz.ondrop = (e) => { e.preventDefault(); dz.style.borderColor = ''; if (e.dataTransfer && e.dataTransfer.files.length) uploadDropFiles(e.dataTransfer.files); };
   }
 });
 el('logoutBtn').onclick = async () => {
@@ -1026,6 +1061,65 @@ async function loadSettings() {
   el('setNotifyOK').checked = !!s.notify_on_success;
   loadS3Target();
   loadTgBot();
+  loadDropList();
+}
+
+function fmtSize(n) {
+  if (n >= 1048576) return (n/1048576).toFixed(2) + ' MiB';
+  if (n >= 1024) return (n/1024).toFixed(1) + ' KiB';
+  return n + ' B';
+}
+
+async function uploadDropFiles(files) {
+  for (const f of files) {
+    try {
+      const ttl = el('dropTTL').value, once = el('dropOnce').checked ? '1' : '0';
+      const r = await api('/api/drop?name=' + encodeURIComponent(f.name) + '&ttl=' + ttl + '&once=' + once, {
+        method: 'POST', headers: {'Content-Type': f.type || 'application/octet-stream'}, body: f
+      });
+      toast('已生成分享：' + f.name);
+    } catch (e) { toast('上传失败 ' + f.name + '：' + e.message, 'err'); }
+  }
+  el('dropFileInput').value = '';
+  await loadDropList();
+}
+
+async function createDropFromURL() {
+  const u = el('dropURL').value.trim();
+  if (!u) return toast('请填写直链 URL', 'err');
+  try {
+    await api('/api/drop/from-url', {method:'POST', body: JSON.stringify({
+      url: u, ttl_sec: parseInt(el('dropTTL').value), once: el('dropOnce').checked
+    })});
+    el('dropURL').value = '';
+    toast('拉取并分享成功');
+    await loadDropList();
+  } catch (e) { toast('拉取失败：' + e.message, 'err'); }
+}
+
+async function loadDropList() {
+  try {
+    const r = await api('/api/drop');
+    const items = r.items || [];
+    if (!items.length) { el('dropList').innerHTML = '<p class="muted">暂无有效分享。</p>'; return; }
+    const origin = location.origin;
+    el('dropList').innerHTML = items.map(it => {
+      const link = origin + '/f/' + it.id;
+      const left = Math.max(0, Math.floor((it.expires_at*1000 - Date.now())/1000));
+      const leftTxt = left > 3600 ? Math.round(left/3600) + ' 小时' : (left > 60 ? Math.round(left/60) + ' 分钟' : left + ' 秒');
+      return '<div class="row" style="align-items:center;border-bottom:1px solid rgba(128,128,128,0.15);padding:6px 0">'
+        + '<div class="col"><div><b>' + esc(it.name) + '</b> <span class="muted">(' + fmtSize(it.size) + (it.once ? ' · 一次性' : '') + ' · 剩 ' + leftTxt + ')</span></div>'
+        + '<div class="muted" style="word-break:break-all;font-size:12px">' + esc(link) + '</div></div>'
+        + '<button class="sm" onclick="navigator.clipboard.writeText(\'' + link + '\').then(()=>toast(\'链接已复制\'))">复制链接</button>'
+        + '<button class="sm danger" onclick="deleteDrop(\'' + it.id + '\')">删除</button>'
+        + '</div>';
+    }).join('');
+  } catch (e) { el('dropList').innerHTML = '<p class="muted">加载失败：' + esc(e.message) + '</p>'; }
+}
+
+async function deleteDrop(id) {
+  try { await api('/api/drop/' + encodeURIComponent(id), {method:'DELETE'}); await loadDropList(); toast('已删除'); }
+  catch (e) { toast(e.message, 'err'); }
 }
 
 async function loadTgBot() {
