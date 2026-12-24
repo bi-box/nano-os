@@ -37,20 +37,33 @@ type RangeReader struct {
 	done      bool
 }
 
-const defaultRangeChunk = 4 << 20 // 4 MiB closed-range windows
+// 1 MiB closed-range windows: B站 overseas CDN requires closed ranges, and Google's
+// ANDROID 20.x googlevideo signed URLs answer 403 to any Range > 1 MiB (or open-ended/GET).
+// Measured on the Dallas target: 0-1048575 -> 206 @28 MB/s, 0-2097151 -> 403.
+const defaultRangeChunk = 1 << 20
 
 func OpenRangeReader(ctx context.Context, client *http.Client, rawURL string, header http.Header, chunkSize int64) (*RangeReader, int64, error) {
+	return OpenRangeReaderFrom(ctx, client, rawURL, header, chunkSize, 0)
+}
+
+// OpenRangeReaderFrom starts a bounded closed-range stream at startOffset (used for
+// YouTube Range passthrough without ever sending an open-ended Range upstream).
+func OpenRangeReaderFrom(ctx context.Context, client *http.Client, rawURL string, header http.Header, chunkSize, startOffset int64) (*RangeReader, int64, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	if chunkSize <= 0 {
 		chunkSize = defaultRangeChunk
 	}
+	if startOffset < 0 {
+		startOffset = 0
+	}
 	r := &RangeReader{
 		ctx:       ctx,
 		client:    client,
 		url:       rawURL,
 		chunkSize: chunkSize,
+		pos:       startOffset,
 		total:     -1,
 	}
 	if header != nil {
@@ -62,13 +75,13 @@ func OpenRangeReader(ctx context.Context, client *http.Client, rawURL string, he
 		r.header.Set("Accept", "*/*")
 	}
 
-	resp, err := r.doRange(0, chunkSize-1)
+	resp, err := r.doRange(startOffset, startOffset+chunkSize-1)
 	if err != nil {
 		return nil, -1, err
 	}
 	if resp.StatusCode == http.StatusPartialContent {
 		start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
-		if ok && start == 0 {
+		if ok && start == startOffset {
 			r.total = total
 			r.cur = resp.Body
 			r.curRemain = end - start + 1

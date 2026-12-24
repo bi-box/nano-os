@@ -181,6 +181,44 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	return &out, nil
 }
 
+// probeYouTubeMediaURL verifies that a player response hands out media URLs that
+// actually answer 200/206. Google sometimes returns status=OK with signed URLs that
+// immediately answer 403 (PO-token-throttled); retrying the same URLs cannot succeed.
+func (s *Service) probeYouTubeMediaURL(ctx context.Context, client *http.Client, mediaURL string, prof ytClientProfile) bool {
+	if mediaURL == "" || s.cfg().APIBase != "" {
+		return true // skip live probe against local mock servers
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, mediaURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", prof.UA)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "identity")
+	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
+	req.Header.Set("Range", "bytes=0-1023")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	io.CopyN(io.Discard, resp.Body, 1024)
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusOK
+}
+
+func ytFirstAudioURL(r *ytPlayerResp) string {
+	for _, f := range r.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
+			return f.URL
+		}
+	}
+	return ""
+}
+
 func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, error) {
 	vid := ExtractYouTubeID(rawURL)
 	if vid == "" {
@@ -194,31 +232,75 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 	var chosen *ytPlayerResp
 	var chosenProf ytClientProfile
 	var reasons []string
-	for _, prof := range ytProfiles {
-		r, err := s.requestYouTube(ctx, client, vid, prof)
-		if err != nil {
-			reasons = append(reasons, prof.Name+": "+err.Error())
-			continue
-		}
-		usable := 0
-		for _, f := range append(append([]ytFormat(nil), r.StreamingData.Formats...), r.StreamingData.AdaptiveFormats...) {
-			if f.URL != "" {
-				usable++
+	for i, prof := range ytProfiles {
+		// When both ANDROID 20.x profiles are blocked by Google's bot challenge, the legacy
+		// ANDROID_VR profiles are blocked too. Stop early instead of hammering the egress IP.
+		if i >= 2 && len(reasons) >= 2 {
+			allBot := true
+			for _, rsn := range reasons {
+				if !strings.Contains(rsn, "LOGIN_REQUIRED") {
+					allBot = false
+					break
+				}
+			}
+			if allBot {
+				break
 			}
 		}
-		if r.PlayabilityStatus.Status == "OK" && usable > 0 {
-			chosen = r
-			chosenProf = prof
+		// Google intermittently answers the ANDROID 20.x player API with LOGIN_REQUIRED
+		// or hands out signed URLs that return 403. Retry transient challenges on the
+		// leading profiles before falling through.
+		attempts := 1
+		if prof.Name == "ANDROID" {
+			attempts = 3
+		}
+		var lastReason string
+		for a := 0; a < attempts; a++ {
+			r, err := s.requestYouTube(ctx, client, vid, prof)
+			retryable := false
+			if err != nil {
+				lastReason = prof.Name + ": " + err.Error()
+				retryable = true
+			} else {
+				usable := 0
+				for _, f := range append(append([]ytFormat(nil), r.StreamingData.Formats...), r.StreamingData.AdaptiveFormats...) {
+					if f.URL != "" {
+						usable++
+					}
+				}
+				if r.PlayabilityStatus.Status == "OK" && usable > 0 {
+					if s.probeYouTubeMediaURL(ctx, client, ytFirstAudioURL(r), prof) {
+						chosen, chosenProf = r, prof
+						break
+					}
+					lastReason = fmt.Sprintf("%s(OK 但媒体直链 403，需换签名)", prof.Name)
+					retryable = true
+				} else {
+					rsn := r.PlayabilityStatus.Status
+					if r.PlayabilityStatus.Reason != "" {
+						rsn += ": " + r.PlayabilityStatus.Reason
+					}
+					lastReason = fmt.Sprintf("%s(%s, 可用直链%d)", prof.Name, rsn, usable)
+					retryable = r.PlayabilityStatus.Status == "LOGIN_REQUIRED"
+				}
+			}
+			if a+1 < attempts && retryable {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(time.Duration(a+1) * 350 * time.Millisecond):
+				}
+				continue
+			}
 			break
 		}
-		rsn := r.PlayabilityStatus.Status
-		if r.PlayabilityStatus.Reason != "" {
-			rsn += ": " + r.PlayabilityStatus.Reason
+		reasons = append(reasons, lastReason)
+		if chosen != nil {
+			break
 		}
-		reasons = append(reasons, fmt.Sprintf("%s(%s, 可用直链%d)", prof.Name, rsn, usable))
 	}
 	if chosen == nil {
-		return nil, fmt.Errorf("YouTube 当前所有解析客户端均未返回明文流: %s。可在设置中填写 YouTube Cookie 或 PO Token 后重试。", strings.Join(reasons, "; "))
+		return nil, fmt.Errorf("YouTube 暂时被 Google 风控（当前出口 IP 触发 bot 校验或签名 403），通常 1–2 分钟后自动恢复，请稍后重试；也可在设置中填写 YouTube Cookie: %s", strings.Join(reasons, "; "))
 	}
 
 	durSec, _ := strconv.ParseInt(chosen.VideoDetails.LengthSeconds, 10, 64)

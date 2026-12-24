@@ -107,6 +107,9 @@ ls -lh build/nano-linux-amd64
    - 禁止手工把 `memory.high` 改成 ≤44M 后留着：当 tmpfs `shmem`（不可回收、无 swap）+ 常驻 anon 高于 `memory.high` 时，内核会对 cgroup 内所有进程（含 sshd、PID 1）施加回收惩罚睡眠，造成 **SYN 能握手但 sshd 不发 banner、nano 假死的 livelock**。
    - **真失联时的自主带外恢复（不催用户、不碰同账号其它机器）**：商家独角鲸云 API `https://api.fuckip.me/api/v1`（Bearer token 可从本机 Chrome `Local Storage/leveldb` 只读副本的 `auth-storage` 获取，用完即删本地副本；走本地 SOCKS5）。`GET /vms` 找用户实例（`/machines` 是市场列表），核对 `machine_entry_ipv6=2602:fdb7:0:aa3::2c` 与 `id=2e998856-f6eb-476e-8255-c18186abb3c7` 后调 `POST /vms/{id}/restart`。restart 同步返回 400（agent 30s 超时）但后台仍异步执行，约 2 分钟恢复 `running`；容器重启会清空 tmpfs `/tmp` 并把 `memory.high` 复位为 `max`，overlay 数据（`/opt/nano`）无损。
 
-8. **YouTube 单流裸 GET（无 Range）会被 googlevideo 限速到 ~3 KB/s**：
-   - googlevideo 对 `aonly`/`vonly` 裸单流不带 `Range` 的请求（返回 200）压到 ~2.6 KB/s，而对 `Range: bytes=0-`（返回 206）给到 ~1–1.8 MB/s。`OpenStream` 已对 YouTube 单流自动补 `Range: bytes=0-` 并把合成 206 归一化回 200 给下游，**不要再删掉这段逻辑**，也不要在 `SaveToFile` 里绕过 `OpenStream` 直接发裸 GET。
+8. **YouTube 媒体流必须用 ≤1 MiB 闭区间 Range（2026-12-24 22:20 实测覆盖旧 `bytes=0-` 策略）**：
+   - Google 对达拉斯出口 IP 的 `ANDROID 20.x` googlevideo 签名 URL 施加严格限制：裸 GET、`Range: bytes=0-`、以及 >1 MiB 的 Range 一律 **HTTP 403**；`0-1048575`（1 MiB 闭区间）为 **206 @28 MB/s**，且**每个签名 URL 仅前 5 MiB 可用**（`5242880-6291455` 起全部 403，换新签名 URL 也一样，是 IP 级匿名预览配额）。
+   - 因此 `mp4.defaultRangeChunk = 1 << 20`，`OpenRangeReaderFrom` 支持客户端 Range 起始偏移；`OpenStream` 对 YouTube 全部单流（prog/vonly/aonly）与 mux 都走 1 MiB 闭区间 reader，向下游呈现 200/206。**不要再改回 `bytes=0-` 或 4 MiB 块**。
+   - `parseYouTube` 的 `ANDROID 20.x` player API 请求必须显式 `Accept-Encoding: identity`（否则 Go TLS 指纹 + gzip 触发 `LOGIN_REQUIRED`），并对 `LOGIN_REQUIRED` / 签名 403 做 3 次短退避重试；全 `LOGIN_REQUIRED` 时提前停止，不要轰炸 6 档已封的 `ANDROID_VR`。
+   - 超过 5 MiB 的视频在当前出口被匿名风控时**无法完整下载**，需用户自己的 YouTube Cookie（面板「设置 → YouTube Cookie」）或等 IP 信誉恢复；不要向用户承诺免 Cookie 无限高清。
    - `SaveToFile` 有 25s 零数据滴流看门狗（`saveStallTimeout`），超时主动关连接并按 `.part` Range 断点续传，不要把 `Read` 循环改回无看门狗版本。

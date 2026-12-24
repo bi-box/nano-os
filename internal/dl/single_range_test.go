@@ -17,7 +17,10 @@ import (
 	"time"
 )
 
-func TestYouTubeSingleStreamSendsPrefixRange(t *testing.T) {
+// TestYouTubeSingleStreamSendsBoundedClosedRange locks in the 1 MiB closed-range strategy
+// required by Google's ANDROID 20.x googlevideo URLs (open-ended Range / bare GET / >1 MiB
+// windows all answer 403).
+func TestYouTubeSingleStreamSendsBoundedClosedRange(t *testing.T) {
 	fullData := bytes.Repeat([]byte("YT-AUDIO-140!"), 8192) // ~106 KiB
 	var mu sync.Mutex
 	var seenRanges []string
@@ -47,23 +50,26 @@ func TestYouTubeSingleStreamSendsPrefixRange(t *testing.T) {
 			seenRanges = append(seenRanges, rng)
 			mu.Unlock()
 			w.Header().Set("Content-Type", "audio/mp4")
-			if rng == "" {
-				w.Header().Set("Content-Length", strconv.Itoa(len(fullData)))
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(fullData)
+			// Mimic Google ANDROID 20.x: bare GET, open-ended Range, and >1 MiB windows -> 403.
+			if rng == "" || strings.HasSuffix(rng, "-") {
+				w.WriteHeader(http.StatusForbidden)
 				return
 			}
 			spec := strings.TrimPrefix(rng, "bytes=")
 			parts := strings.SplitN(spec, "-", 2)
 			start, _ := strconv.Atoi(parts[0])
-			if start < 0 || start >= len(fullData) {
-				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			end, _ := strconv.Atoi(parts[1])
+			if start < 0 || start >= len(fullData) || end-start+1 > 1<<20 {
+				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(fullData)-1, len(fullData)))
-			w.Header().Set("Content-Length", strconv.Itoa(len(fullData)-start))
+			if end >= len(fullData) {
+				end = len(fullData) - 1
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(fullData)))
+			w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
 			w.WriteHeader(http.StatusPartialContent)
-			_, _ = w.Write(fullData[start:])
+			_, _ = w.Write(fullData[start : end+1])
 		default:
 			http.NotFound(w, r)
 		}
@@ -119,7 +125,8 @@ func TestYouTubeSingleStreamSendsPrefixRange(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seenRanges) < 3 || seenRanges[0] != "bytes=0-" || seenRanges[1] != "bytes=1024-" || seenRanges[2] != "bytes=0-" {
+	if len(seenRanges) < 3 || seenRanges[0] != "bytes=0-1048575" ||
+		!strings.HasPrefix(seenRanges[1], "bytes=1024-") || seenRanges[2] != "bytes=0-1048575" {
 		t.Fatalf("unexpected upstream Range sequence: %v", seenRanges)
 	}
 }

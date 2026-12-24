@@ -601,3 +601,41 @@ python scripts/dev/smoke_remote.py
 - 真机 `bili_probe` 实测 `BV1sFUtzoErg`：`accept_quality=[120,116,80,64,32,16]` 但 `quality=64`；未登录 `dash.video` 只有 `id=32`（480P，avc1/hvc1）与 `id=16`（360P），`durl` 单文件给到 720P。这是 **B站未登录的官方策略**，1080P+ 必须配置 `SESSDATA`。
 - `internal/dl/bilibili.go` 的 `Warning` 文案改为准确描述「未登录 DASH 合并流最高 480P、单文件最高 720P」，并指明填写入口为面板「设置 → B 站 Cookie」；`AGENTS.md` §5 同步更新。
 
+## 29. YouTube「下载栏 0B」深度排查：概率性 bot 挑战 + 1 MiB 闭区间 + 5 MiB 匿名配额（2026-12-24 22:05–22:30 CST）
+
+### 29.1 用户现场与日志
+- 用户视频 `https://www.youtube.com/watch?v=1u921CXaVI4`（"【廖俊涛CUT】《谁》"，112s），Chrome 下载栏显示 0B、文件落在 `D:\Google下载`。
+- 面板 `/api/runs` 找到用户 22:05:34 触发的后台下载 `r_nbazd9rz`（`mux:137`）：`status=failed, exit_code=1, duration=1342ms`，日志为 8 个客户端全 `LOGIN_REQUIRED`。
+- 但当时手动 `nano dl -info` 同一视频连续 5 次中 **2 次失败 / 3 次成功** → Google 对出口 IP 是**概率性** bot 挑战，单次请求失败率 ~40%。
+
+### 29.2 三层风控实测（脚本 `scripts/dev/yt_range_probe.sh` / `yt_offset_probe.sh` / `yt_rotation_probe.sh`）
+1. **player API 层**：`ANDROID 20.10.38` 的概率性 `LOGIN_REQUIRED`；在 22:14 高频探测后曾短暂升级为连续 8×4=32 次全 `LOGIN_REQUIRED` 的 IP 级临时封禁（冷却约 3–5 分钟后自动恢复）。
+2. **媒体 Range 层**（同一签名 URL 对照）：
+   | 请求 | 结果 |
+   | --- | --- |
+   | `Range: bytes=0-1023` | **206 @11–36 KB/s**（小样本） |
+   | `Range: bytes=0-1048575`（1 MiB 闭区间） | **206 @28.45 MB/s** |
+   | `Range: bytes=0-2097151`（2 MiB） | **403** |
+   | `Range: bytes=0-4194303`（4 MiB，旧 `defaultRangeChunk`） | **403** |
+   | `Range: bytes=0-` / 裸 GET | **403** |
+3. **匿名 5 MiB 配额层**（`itag=136` 视频流，`clen=10057251`）：
+   - `0-1048575`、`1048576-2097151`、`2097152-3145727`、`4194304-5242879` 全 **206**；
+   - `5242880-6291455` 及之后所有偏移全 **403**；
+   - 连发 3 次 player API 拿 3 套不同 `ei` 签名 URL，第 2/3 套在 `5242880-` 仍 **403** → 是**出口 IP 级匿名预览配额**，换签名无法突破；`ANDROID_VR` 仍 `LOGIN_REQUIRED`。
+   - 因此超过 5 MiB 的高清流在当前出口**无法匿名完整下载**（用户自己的 YouTube Cookie 或 IP 信誉恢复是唯一正路）。
+
+### 29.3 代码修复（已全量验证并部署，二进制 `9,183,358 B`）
+- `internal/dl/youtube.go`：
+  - `ANDROID 20.x` 每档 3 次短退避（350/700ms）重试 `LOGIN_REQUIRED` 与签名 403；两档全 `LOGIN_REQUIRED` 时提前停止，不轰炸 6 档已封 `ANDROID_VR`（全面风控时请求数从 24 降到 6，保护出口 IP）。
+  - 新增 `probeYouTubeMediaURL`（`Range: bytes=0-1023`）验证 player 响应给出的音频 URL 可用，避免把 403「毒链接」缓存进解析结果。
+  - 失败文案改为「Google 临时风控，通常 1–2 分钟后恢复；可填 YouTube Cookie」。
+- `internal/mp4/range_reader.go`：`defaultRangeChunk` 由 4 MiB 降为 **1 MiB**，新增 `OpenRangeReaderFrom(..., startOffset)` 支持客户端 Range 起始偏移。
+- `internal/dl/dl.go`：YouTube 全部单流（prog/vonly/aonly）与 mux 统一走 1 MiB 闭区间 reader（原 `bytes=0-` 策略已失效），向下游呈现 200/206；`SaveToFile` 在 403 时清缓存重新解析换签名（最多 2 次）。
+- `internal/dl/single_range_test.go`：mock 模拟 Google 策略（裸 GET / 开放 Range / >1 MiB 全 403），锁定 `bytes=0-1048575` 首块与 `bytes=1024-` 偏移续传。
+
+### 29.4 验证与当前边界
+- 本地 `go vet`（win/linux）+ 全量 `go test`（含时间敏感的 `TestSchedulerRunsDueRecords`）全过；静态二进制 `9,175,166` → **`9,183,358 B`（+8 KiB）**；部署后 `e2e_media_test.py` 的 B站部分与面板健康检查正常。
+- 部署后用户视频 `1u921CXaVI4` 的 `/api/dl/stream?...&id=mux:136` 从 0B 恢复到 **200 / 6,041,641 B / `ftypdash` 有效 MP4 头**；`mux:136`（视频 9.6 MiB）在写到 5 MiB 后命中 `range 5242880-6291455 returned HTTP 403` 的匿名配额墙。
+- **未解决边界**：在当前达拉斯出口 IP 的匿名风控期内，>5 MiB 的 YouTube 高清流不能完整下载；需要用户在面板「设置 → YouTube Cookie」填入自己的 Cookie（登录态解除匿名配额），或等待出口 IP 信誉恢复。`AGENTS.md` §6 第 8 条已同步覆盖旧的 `bytes=0-` 铁律。
+
+

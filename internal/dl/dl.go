@@ -193,6 +193,21 @@ func ExtractURL(input string) string {
 	return strings.Trim(input, `"' `)
 }
 
+// cacheInvalidate drops cached format URLs so the next Parse/OpenStream fetches fresh signatures.
+func (s *Service) cacheInvalidate(site, id, rawURL string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := cacheKeysFor(site, id, rawURL)
+	if site == "youtube" && id != "" {
+		keys = append(keys, "url:https://www.youtube.com/watch?v="+id)
+	}
+	for _, k := range keys {
+		if e, ok := s.cache[k]; ok {
+			s.evictLocked(e)
+		}
+	}
+}
+
 func cacheKeysFor(site, id, rawURL string) []string {
 	keys := []string{"url:" + rawURL}
 	if id != "" {
@@ -463,35 +478,50 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 		if err != nil {
 			return nil, err
 		}
-		// Bilibili DASH single streams (.m4s) are served by CDN mirrors that reject plain GET and
-		// open-ended ranges; use the closed-range reader and present a normal 200 stream downstream.
-		if info.Site == "bilibili" && (planContentKind(info, optID) == "aonly" || planContentKind(info, optID) == "vonly") {
+		// Bilibili DASH single streams (.m4s) reject plain GET/open-ended ranges, and YouTube
+		// ANDROID 20.x googlevideo URLs answer 403 to any Range > 1 MiB, open-ended Range, or
+		// plain GET. Use the 1 MiB closed-range reader for both, honoring client Range start offsets.
+		kind := planContentKind(info, optID)
+		if info.Site == "youtube" || (info.Site == "bilibili" && (kind == "aonly" || kind == "vonly")) {
+			var startOffset int64
+			if clientRange != "" {
+				if spec := strings.TrimPrefix(clientRange, "bytes="); spec != clientRange {
+					if n, err := strconv.ParseInt(strings.SplitN(spec, "-", 2)[0], 10, 64); err == nil && n >= 0 {
+						startOffset = n
+					}
+				}
+			}
 			var lastErr error
 			for _, u := range urls {
-				rr, total, err := mp4.OpenRangeReader(ctx, client, u, plan.headers, 0)
+				rr, total, err := mp4.OpenRangeReaderFrom(ctx, client, u, plan.headers, 0, startOffset)
 				if err != nil {
 					lastErr = err
 					continue
 				}
+				st := http.StatusOK
+				cr := ""
+				clen := total
+				if clientRange != "" {
+					st = http.StatusPartialContent
+					clen = total - startOffset
+					if clen < 0 {
+						clen = 0
+					}
+					if total > startOffset {
+						cr = fmt.Sprintf("bytes %d-%d/%d", startOffset, total-1, total)
+					}
+				}
 				return &StreamPlan{
 					Filename:      plan.filename,
 					ContentType:   plan.contentType,
-					StatusCode:    http.StatusOK,
-					ContentLength: total,
+					StatusCode:    st,
+					ContentLength: clen,
+					ContentRange:  cr,
+					AcceptRanges:  "bytes",
 					body:          rr,
 				}, nil
 			}
 			return nil, fmt.Errorf("all source URLs failed: %w", lastErr)
-		}
-		// YouTube googlevideo throttles bare open-ended GETs (no Range -> HTTP 200) on audio/single
-		// streams down to ~3 KB/s, whereas the canonical prefix range `bytes=0-` (HTTP 206) runs at
-		// 1+ MB/s. Send `bytes=0-` upstream when the client didn't supply a Range and normalize the
-		// response back to a plain 200 downstream (body starts at byte 0 with full length).
-		upRange := clientRange
-		syntheticRange := false
-		if upRange == "" && info.Site == "youtube" {
-			upRange = "bytes=0-"
-			syntheticRange = true
 		}
 		var lastErr error
 		for _, u := range urls {
@@ -505,8 +535,8 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 				h.Set("Accept-Encoding", "identity")
 			}
 			req.Header = h
-			if upRange != "" {
-				req.Header.Set("Range", upRange)
+			if clientRange != "" {
+				req.Header.Set("Range", clientRange)
 			}
 			resp, err := client.Do(req)
 			if err != nil {
@@ -523,18 +553,12 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 			if ct == "" || strings.Contains(ct, "text/html") {
 				ct = plan.contentType
 			}
-			st := resp.StatusCode
-			cr := resp.Header.Get("Content-Range")
-			if syntheticRange && st == http.StatusPartialContent {
-				st = http.StatusOK
-				cr = ""
-			}
 			return &StreamPlan{
 				Filename:      plan.filename,
 				ContentType:   ct,
-				StatusCode:    st,
+				StatusCode:    resp.StatusCode,
 				ContentLength: resp.ContentLength,
-				ContentRange:  cr,
+				ContentRange:  resp.Header.Get("Content-Range"),
 				AcceptRanges:  resp.Header.Get("Accept-Ranges"),
 				body:          resp.Body,
 			}, nil

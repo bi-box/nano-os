@@ -113,3 +113,43 @@ func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 		t.Fatalf("leading ANDROID 20.x profiles must have distinct versions: %+v", ytProfiles[:2])
 	}
 }
+
+// TestYouTubeLoginRequiredRetry verifies that transient LOGIN_REQUIRED bot challenges
+// are retried on the leading profile before giving up, so a probabilistic challenge
+// does not break direct downloads or background save tasks.
+func TestYouTubeLoginRequiredRetry(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n <= 2 {
+			w.Write([]byte(`{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}`))
+			return
+		}
+		w.Write([]byte(`{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"1u921CXaVI4","title":"Retry OK","author":"Creator","lengthSeconds":"112"},"streamingData":{"formats":[],"adaptiveFormats":[` +
+			`{"itag":137,"url":"` + srv.URL + `/v137","mimeType":"video/mp4; codecs=\"avc1.640028\"","qualityLabel":"1080p","height":1080,"fps":30,"bitrate":800000,"contentLength":"1024"},` +
+			`{"itag":140,"url":"` + srv.URL + `/a140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":129000,"contentLength":"512"}]}}}`))
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := s.Parse(ctx, "https://www.youtube.com/watch?v=1u921CXaVI4")
+	if err != nil {
+		t.Fatalf("retry parse failed: %v", err)
+	}
+	if info.Title != "Retry OK" {
+		t.Fatalf("unexpected title %q", info.Title)
+	}
+	mu.Lock()
+	got := calls
+	mu.Unlock()
+	if got != 3 {
+		t.Fatalf("expected 3 player API calls (2 challenged + 1 OK), got %d", got)
+	}
+}

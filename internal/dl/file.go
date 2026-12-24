@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -85,6 +86,8 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 	start := time.Now()
 	buf := make([]byte, 32*1024)
 	var lastErr error
+	refreshes := 0
+	site, vid := ClassifyURL(ExtractURL(input))
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -108,6 +111,11 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			lastErr = err
 			if ctx.Err() != nil {
 				return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+			}
+			if strings.Contains(err.Error(), "403") && site == "youtube" && refreshes < 2 {
+				refreshes++
+				s.cacheInvalidate(site, vid, input)
+				logf("媒体签名返回 403，已清除缓存并重新获取新直链\n")
 			}
 			if attempt == maxAttempts {
 				break
@@ -159,6 +167,11 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			}
 			if errors.Is(merr, errDiskWatermark) {
 				return "", merr
+			}
+			if strings.Contains(merr.Error(), "403") && site == "youtube" && refreshes < 2 {
+				refreshes++
+				s.cacheInvalidate(site, vid, input)
+				logf("媒体签名返回 403，已清除缓存并重新获取新直链\n")
 			}
 			if attempt == maxAttempts {
 				break
