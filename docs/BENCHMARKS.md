@@ -342,3 +342,41 @@ python scripts/dev/smoke_remote.py
 
 - **其它**：`internal/mp4` 新增 `BenchmarkMuxLiveStream` / `BenchmarkMuxVideoOnly`（真实闭区间 Range HTTP 输入，本地基线 40 段 128KiB+16KiB：**635 MB/s、637 KB/op、4374 allocs/op**；纯视频 2152 MB/s），供后续合并器优化对照。
 - 静态二进制体积：**8,695,934 bytes（8.29 MiB）**，较上轮 8,683,646 bytes 增加 12,288 bytes（12 KiB，含新采样器/安全逻辑）；`go vet ./...`（Windows + linux/amd64）、全量 `go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全部通过。
+
+## 20. fMP4 实时合并器热路径零分配重写（2026-12-24 19:25 CST，接力第 10 轮）
+
+### 20.1 问题：每个 fragment 都在重建 box 树
+
+旧 `Mux` 每处理一个 2 轨 fragment（~0.5s 一个，1080p 约 2~4 个/s）都要：`ParseBoxes` 把 moof/traf/tfhd/trun 解析成 `[]Box`（每个 box 都 `string(...)` 分配类型串 + 切片扩容）、`copyRaw` 逐子 box 拷贝、`wrapBox` 重新拼装、`fragmentTiming` 再解析一遍、`readBoxHead` 每次 `make([]byte,8)`、每段新建 `fragment` 结构与 `ack` channel、moof 载荷两次整块拷贝、段间 `sidx` 用 `io.CopyN(io.Discard)`（每次 `io.LimitReader` 分配 + 池化拷贝）。40 段实时流基准单次合并产生 **4276 allocs / 554 KB** 的临时堆，在 64 MiB 机器上持续制造 GC 与 `memory.current` 抖动。
+
+### 20.2 改动（全部在 `internal/mp4/mp4.go`）
+
+1. **字节级零分配改写**：`boxHeader`（直接读 4 字节 type + 8/16 字节头，不再生成 `string`/`Box` 切片）、`patchFragmentHeadInto` / `patchMoofInto` / `patchTrafInto`（把 mfhd seq、tfhd track_ID/flags、trun data_offset 直接写进 Mux 复用的 `headBuf`；tfhd 带 `base-data-offset` 时原地省掉 4 字节并把 trun 偏移 -4，保留原结构语义）、`fragmentTimingBytes`（直接在 moof 原始字节上扫描 tfhd/tfdt/trun 计算 PTS/DTS，0 分配）。
+2. **消除隐式逃逸**：`boxName(t [4]byte)` 加 `//go:noinline`，错误路径不再把 `typ[:]` 塞进 `fmt.Errorf`，`boxHead` 不再每轮逃逸到堆（此前每个 box header 约 1 个 48B 堆对象）。
+3. **每轨复用缓冲**：`trackStream` 持有 `hdrBuf [16]byte`、`moofBuf []byte`、`frag`、`ackCh`（每轨同一时刻只有一个在途 fragment，收到 ack 后才读下一段，复用无数据竞争）；`Mux` 复用 `headBuf`；mdat 载荷改为手写 32 KiB 循环拷贝（去掉 `io.LimitReader`）；段间跳过改用 `discardN` + 4 KiB scratch。
+4. **零分配断言**：`TestPatchFragmentHeadIntoZeroAllocAndValid` / `TestFragmentTimingBytesZeroAllocAndValues` 用 `testing.AllocsPerRun` 断言 0 alloc/op。
+
+### 20.3 实测数据
+
+**开发机（Ryzen 5 5600，Go 1.26.7，`go test -bench BenchmarkMux* -benchmem -benchtime=2s -count=3`，40 段 128KiB 视频 + 16KiB 音频）：**
+
+| 基准 | 指标 | 优化前 | 优化后 | 变化 |
+| --- | --- | --- | --- | --- |
+| `BenchmarkMuxLiveStream`（2 轨） | 堆分配 | 552–555 KB/op | **376 KB/op** | **-32%** |
+| | 分配次数 | 4276 allocs/op | **424 allocs/op** | **-90.1%** |
+| `BenchmarkMuxVideoOnly` | 堆分配 | 348 KB/op | **259 KB/op** | **-25.6%** |
+| | 分配次数 | 2193 allocs/op | **269 allocs/op** | **-87.7%** |
+
+**目标机（Dallas 1 vCPU Xeon E5-2696 v3，交叉编译 `mp4.test` 上传 `/opt/nano` 执行，同机同命令前后对照）：**
+
+| 基准 | 指标 | 优化前 | 优化后 | 变化 |
+| --- | --- | --- | --- | --- |
+| `BenchmarkMuxLiveStream` | 堆分配 | 541,650 B/op | **370,534 B/op** | **-31.6%** |
+| | 分配次数 | 4267 allocs/op | **419 allocs/op** | **-90.2%** |
+| `BenchmarkMuxVideoOnly` | 堆分配 | 340,670 B/op | **254,702 B/op** | **-25.2%** |
+| | 分配次数 | 2189 allocs/op | **266 allocs/op** | **-87.8%** |
+
+- 说明：基准吞吐（MB/s、ns/op）在开发机与目标机上都由 loopback HTTP 收发主导（CPU profile 显示 >80% 在 `runtime.cgocall` 套接字读写），逐次波动 ±15%，不作为本轮指标；本轮收益是每段临时堆与 GC 次数下降一个数量级。客户端侧剩余分配全部是每轨固定 64 KiB bufio 读缓冲、64 KiB 写缓冲、32 KiB 拷贝缓冲与 RangeReader 的 HTTP 请求对象（与视频时长无关）。
+- 正确性回归：新增 `internal/mp4/mux_patch_test.go`（无 `base-data-offset` 的 tfhd 布局、moof 与 mdat 之间夹 `free` 盒、零分配断言、无 tfdt 回退计时）；原有 `TestLiveMuxInterleavingAndOffsets` 等全过。
+- 真机回归：部署后 `scripts/dev/e2e_media_test.py` **7/7 PASS**（B站 360P 合并流 8,746,488 bytes/80 组 moof；YouTube 144p 合并流 5,506,566 bytes/60 组 moof；1080p 抽样 12.6 MB 3.86s 后中断清理 active_jobs=0；后台落盘子进程峰值 VmRSS 14,368 KB）。守护进程在整套 e2e 后 `VmRSS 9,120 KB`、`VmHWM 14,656 KB`（2 轨流式合并期间峰值）。
+- 静态二进制体积：**8,695,934 bytes（8.29 MiB）**，与本轮改动前完全一致（纯替换实现，无新增依赖）；`go vet ./...`、`go test -count=1 ./...`、`CGO_ENABLED=0 GOOS=linux` 交叉编译全过。

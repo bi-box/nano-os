@@ -364,82 +364,174 @@ func trackTimescale(moov Box) (uint32, error) {
 	return binary.BigEndian.Uint32(p[12:16]), nil
 }
 
-// patchMoof rewrites mfhd sequence_number and tfhd track_ID, and normalizes base-data-offset
-// to default-base-is-moof so trun data-offset remains exact regardless of fragment placement.
-func patchMoof(moof Box, trackID uint32, seq uint32) ([]byte, error) {
-	ch, err := moof.Children()
-	if err != nil {
-		return nil, err
-	}
-	var parts [][]byte
-	for _, c := range ch {
-		switch c.Type {
-		case "mfhd":
-			cp := copyRaw(c)
-			if len(cp) < 16 {
-				return nil, errors.New("mp4: short mfhd")
-			}
-			binary.BigEndian.PutUint32(cp[12:16], seq)
-			parts = append(parts, cp)
-		case "traf":
-			p, err := patchTraf(c, trackID)
-			if err != nil {
-				return nil, err
-			}
-			parts = append(parts, p)
-		default:
-			parts = append(parts, copyRaw(c))
-		}
-	}
-	return wrapBox("moof", parts...), nil
+// isBoxType compares a 4-byte box type with a 4-char literal without allocating a string.
+// boxName converts a box type to a string. Marked noinline so hot-path callers keep
+// their boxHead values on the stack (passing typ[:] to fmt.Errorf would force an escape).
+//
+//go:noinline
+func boxName(t [4]byte) string {
+	return string(t[:])
 }
 
-func patchTraf(traf Box, trackID uint32) ([]byte, error) {
-	ch, err := traf.Children()
-	if err != nil {
-		return nil, err
+func isBoxType(t [4]byte, s string) bool {
+	return t[0] == s[0] && t[1] == s[1] && t[2] == s[2] && t[3] == s[3]
+}
+
+// boxHeader decodes an MP4 box header from the front of b.
+// It returns the 4-byte type, header length (8 or 16) and total box size.
+func boxHeader(b []byte) (typ [4]byte, hdr, size int, ok bool) {
+	if len(b) < 8 {
+		return typ, 0, 0, false
 	}
+	copy(typ[:], b[4:8])
+	sz := uint64(binary.BigEndian.Uint32(b[0:4]))
+	hdr = 8
+	if sz == 1 {
+		if len(b) < 16 {
+			return typ, 0, 0, false
+		}
+		sz = binary.BigEndian.Uint64(b[8:16])
+		hdr = 16
+	} else if sz == 0 {
+		sz = uint64(len(b))
+	}
+	if sz < uint64(hdr) || sz > uint64(len(b)) {
+		return typ, 0, 0, false
+	}
+	return typ, hdr, int(sz), true
+}
+
+func patchFragmentHeadInto(dst, head []byte, trackID uint32, seq uint32) ([]byte, error) {
+	pos := 0
+	patched := false
+	for pos < len(head) {
+		typ, _, size, ok := boxHeader(head[pos:])
+		if !ok {
+			return dst, fmt.Errorf("mp4: invalid box in fragment head at %d", pos)
+		}
+		raw := head[pos : pos+size]
+		pos += size
+		if isBoxType(typ, "moof") {
+			var err error
+			dst, err = patchMoofInto(dst, raw, trackID, seq)
+			if err != nil {
+				return dst, err
+			}
+			patched = true
+		} else {
+			dst = append(dst, raw...)
+		}
+	}
+	if !patched {
+		return dst, errors.New("mp4: fragment head has no moof")
+	}
+	return dst, nil
+}
+
+// patchMoofInto appends moof with mfhd.sequence_number=seq and normalized traf children to dst.
+func patchMoofInto(dst, raw []byte, trackID uint32, seq uint32) ([]byte, error) {
+	_, hdr, size, ok := boxHeader(raw)
+	if !ok {
+		return dst, errors.New("mp4: invalid moof")
+	}
+	start := len(dst)
+	dst = append(dst, 0, 0, 0, 0, 'm', 'o', 'o', 'f')
+	body := raw[hdr:size]
+	pos := 0
+	for pos < len(body) {
+		typ, chdr, csize, ok := boxHeader(body[pos:])
+		if !ok {
+			return dst, fmt.Errorf("mp4: invalid moof child at %d", pos)
+		}
+		child := body[pos : pos+csize]
+		pos += csize
+		switch {
+		case isBoxType(typ, "mfhd"):
+			if csize < chdr+8 {
+				return dst, errors.New("mp4: short mfhd")
+			}
+			off := len(dst)
+			dst = append(dst, child...)
+			binary.BigEndian.PutUint32(dst[off+chdr+4:off+chdr+8], seq)
+		case isBoxType(typ, "traf"):
+			var err error
+			dst, err = patchTrafInto(dst, child, trackID)
+			if err != nil {
+				return dst, err
+			}
+		default:
+			dst = append(dst, child...)
+		}
+	}
+	binary.BigEndian.PutUint32(dst[start:start+4], uint32(len(dst)-start))
+	return dst, nil
+}
+
+// patchTrafInto appends traf with tfhd.track_ID=trackID and base-data-offset normalized to
+// default-base-is-moof, adjusting trun.data_offset when the 4-byte base offset is dropped.
+func patchTrafInto(dst, raw []byte, trackID uint32) ([]byte, error) {
+	_, hdr, size, ok := boxHeader(raw)
+	if !ok {
+		return dst, errors.New("mp4: invalid traf")
+	}
+	body := raw[hdr:size]
 	delta := 0
-	for _, c := range ch {
-		if c.Type == "tfhd" {
-			p := c.Payload()
+	pos := 0
+	for pos < len(body) {
+		typ, chdr, csize, ok := boxHeader(body[pos:])
+		if !ok {
+			return dst, fmt.Errorf("mp4: invalid traf child at %d", pos)
+		}
+		if isBoxType(typ, "tfhd") {
+			p := body[pos+chdr : pos+csize]
 			if len(p) < 8 {
-				return nil, errors.New("mp4: short tfhd")
+				return dst, errors.New("mp4: short tfhd")
 			}
 			flags := uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
 			if flags&0x000001 != 0 {
 				if len(p) < 12 {
-					return nil, errors.New("mp4: short tfhd with base-data-offset")
+					return dst, errors.New("mp4: short tfhd with base-data-offset")
 				}
 				delta = -4
 			}
 			break
 		}
+		pos += csize
 	}
 
-	var parts [][]byte
-	for _, c := range ch {
-		switch c.Type {
-		case "tfhd":
-			p := c.Payload()
+	start := len(dst)
+	dst = append(dst, 0, 0, 0, 0, 't', 'r', 'a', 'f')
+	pos = 0
+	for pos < len(body) {
+		typ, chdr, csize, ok := boxHeader(body[pos:])
+		if !ok {
+			return dst, fmt.Errorf("mp4: invalid traf child at %d", pos)
+		}
+		child := body[pos : pos+csize]
+		pos += csize
+		switch {
+		case isBoxType(typ, "tfhd"):
+			p := child[chdr:]
 			flags := uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
 			newFlags := (flags &^ 0x000001) | 0x020000
-			var np []byte
+			boxStart := len(dst)
+			dst = append(dst, 0, 0, 0, 0, 't', 'f', 'h', 'd')
+			dst = append(dst, p[:8]...)
 			if flags&0x000001 != 0 {
-				np = make([]byte, 0, len(p)-4)
-				np = append(np, p[:8]...)
-				np = append(np, p[12:]...)
+				dst = append(dst, p[12:]...)
 			} else {
-				np = append(np, p...)
+				dst = append(dst, p[8:]...)
 			}
+			np := dst[boxStart+8:]
 			binary.BigEndian.PutUint32(np[4:8], trackID)
 			np[1] = byte(newFlags >> 16)
 			np[2] = byte(newFlags >> 8)
 			np[3] = byte(newFlags)
-			parts = append(parts, wrapBox("tfhd", np))
-		case "trun":
-			cp := copyRaw(c)
-			p := cp[8:]
+			binary.BigEndian.PutUint32(dst[boxStart:boxStart+4], uint32(len(dst)-boxStart))
+		case isBoxType(typ, "trun"):
+			boxStart := len(dst)
+			dst = append(dst, child...)
+			p := dst[boxStart+chdr:]
 			if delta != 0 && len(p) >= 12 {
 				flags := uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
 				if flags&0x000001 != 0 {
@@ -447,63 +539,50 @@ func patchTraf(traf Box, trackID uint32) ([]byte, error) {
 					binary.BigEndian.PutUint32(p[8:12], uint32(off))
 				}
 			}
-			parts = append(parts, cp)
 		default:
-			parts = append(parts, copyRaw(c))
+			dst = append(dst, child...)
 		}
 	}
-	return wrapBox("traf", parts...), nil
+	binary.BigEndian.PutUint32(dst[start:start+4], uint32(len(dst)-start))
+	return dst, nil
 }
 
-func patchFragmentHead(head []byte, trackID uint32, seq uint32) ([]byte, error) {
-	boxes, err := ParseBoxes(head)
-	if err != nil {
-		return nil, err
-	}
-	var out []byte
-	patched := false
-	for _, b := range boxes {
-		if b.Type == "moof" {
-			p, err := patchMoof(b, trackID, seq)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, p...)
-			patched = true
-		} else {
-			out = append(out, b.Raw...)
-		}
-	}
-	if !patched {
-		return nil, errors.New("mp4: fragment head has no moof")
-	}
-	return out, nil
-}
-
-func fragmentTiming(moof Box, timescale uint32, fallbackDTS uint64) (ptsSec float64, nextDTS uint64) {
+// fragmentTimingBytes computes fragment pts (seconds) and next DTS directly over raw moof bytes
+// without allocating Box slices.
+func fragmentTimingBytes(moofRaw []byte, timescale uint32, fallbackDTS uint64) (ptsSec float64, nextDTS uint64) {
 	ptsSec = float64(fallbackDTS) / float64(timescale)
 	nextDTS = fallbackDTS
+	_, hdr, size, ok := boxHeader(moofRaw)
+	if !ok {
+		return
+	}
 	var durUnits uint64
 	hasTfdt := false
 	var dtsVal uint64
 
-	ch, err := moof.Children()
-	if err != nil {
-		return
-	}
-	for _, c := range ch {
-		if c.Type != "traf" {
-			continue
+	body := moofRaw[hdr:size]
+	pos := 0
+	for pos < len(body) {
+		typ, chdr, csize, ok := boxHeader(body[pos:])
+		if !ok {
+			break
 		}
-		tc, err := c.Children()
-		if err != nil {
+		tbody := body[pos+chdr : pos+csize]
+		pos += csize
+		if !isBoxType(typ, "traf") {
 			continue
 		}
 		var defaultDur uint32
-		for _, t := range tc {
-			tp := t.Payload()
-			switch t.Type {
-			case "tfhd":
+		tpos := 0
+		for tpos < len(tbody) {
+			ttyp, thdr, tsize, ok := boxHeader(tbody[tpos:])
+			if !ok {
+				break
+			}
+			tp := tbody[tpos+thdr : tpos+tsize]
+			tpos += tsize
+			switch {
+			case isBoxType(ttyp, "tfhd"):
 				if len(tp) >= 8 {
 					flags := uint32(tp[1])<<16 | uint32(tp[2])<<8 | uint32(tp[3])
 					off := 8
@@ -517,7 +596,7 @@ func fragmentTiming(moof Box, timescale uint32, fallbackDTS uint64) (ptsSec floa
 						defaultDur = binary.BigEndian.Uint32(tp[off : off+4])
 					}
 				}
-			case "tfdt":
+			case isBoxType(ttyp, "tfdt"):
 				if len(tp) >= 8 {
 					hasTfdt = true
 					if tp[0] == 1 && len(tp) >= 12 {
@@ -526,7 +605,7 @@ func fragmentTiming(moof Box, timescale uint32, fallbackDTS uint64) (ptsSec floa
 						dtsVal = uint64(binary.BigEndian.Uint32(tp[4:8]))
 					}
 				}
-			case "trun":
+			case isBoxType(ttyp, "trun"):
 				if len(tp) < 8 {
 					continue
 				}
@@ -627,6 +706,15 @@ type trackStream struct {
 	initCh    chan initMsg
 	fragCh    chan *fragment
 	cancel    context.CancelFunc
+
+	// Per-track reusable buffers. At most one fragment is in flight at a time:
+	// the track goroutine blocks on frag.ack before reading the next fragment,
+	// so reusing these after ack is race-free and eliminates per-fragment churn.
+	hdrBuf  [16]byte
+	skipBuf [4096]byte
+	moofBuf []byte
+	frag    fragment
+	ackCh   chan struct{}
 }
 
 func startTrack(parentCtx context.Context, client *http.Client, src Source, trackID uint32) *trackStream {
@@ -636,30 +724,33 @@ func startTrack(parentCtx context.Context, client *http.Client, src Source, trac
 		initCh:  make(chan initMsg, 1),
 		fragCh:  make(chan *fragment, 1),
 		cancel:  cancel,
+		ackCh:   make(chan struct{}, 1),
 	}
+	tr.frag.ack = tr.ackCh
 	go tr.run(ctx, client, src)
 	return tr
 }
 
 type boxHead struct {
-	typ       string
+	typ       [4]byte
 	hdrBytes  []byte
 	payloadLn uint64
 	knownLen  bool
 }
 
-func readBoxHead(ts *logicalStream, totalBytes int64) (boxHead, error) {
+// readBoxHead reads one box header into hdrBuf (must be >=16 bytes) without allocating.
+func readBoxHead(ts *logicalStream, totalBytes int64, hdrBuf []byte) (boxHead, error) {
 	startOff := ts.off
-	h8 := make([]byte, 8)
+	h8 := hdrBuf[:8]
 	if _, err := io.ReadFull(ts, h8); err != nil {
 		return boxHead{}, err
 	}
 	sz := uint64(binary.BigEndian.Uint32(h8[0:4]))
-	typ := string(h8[4:8])
+	var typ [4]byte
+	copy(typ[:], h8[4:8])
 	hdr := h8
 	if sz == 1 {
-		h16 := make([]byte, 16)
-		copy(h16, h8)
+		h16 := hdrBuf[:16]
 		if _, err := io.ReadFull(ts, h16[8:16]); err != nil {
 			return boxHead{}, err
 		}
@@ -673,7 +764,7 @@ func readBoxHead(ts *logicalStream, totalBytes int64) (boxHead, error) {
 		}
 	}
 	if sz < uint64(len(hdr)) {
-		return boxHead{}, fmt.Errorf("mp4: box %s invalid size %d", typ, sz)
+		return boxHead{}, fmt.Errorf("mp4: box %s invalid size %d", boxName(typ), sz)
 	}
 	return boxHead{typ: typ, hdrBytes: hdr, payloadLn: sz - uint64(len(hdr)), knownLen: true}, nil
 }
@@ -696,17 +787,17 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 	var ftypRaw, moovRaw []byte
 	preBytes := uint64(0)
 	for moovRaw == nil {
-		bh, err := readBoxHead(ts, totalBytes)
+		bh, err := readBoxHead(ts, totalBytes, tr.hdrBuf[:])
 		if err != nil {
 			tr.initCh <- initMsg{err: fmt.Errorf("mp4: reading init boxes: %w", err)}
 			return
 		}
 		if !bh.knownLen {
-			tr.initCh <- initMsg{err: fmt.Errorf("mp4: box %s with size 0 before moov", bh.typ)}
+			tr.initCh <- initMsg{err: fmt.Errorf("mp4: box %s with size 0 before moov", boxName(bh.typ))}
 			return
 		}
-		switch bh.typ {
-		case "ftyp":
+		switch {
+		case isBoxType(bh.typ, "ftyp"):
 			if bh.payloadLn > 1<<20 {
 				tr.initCh <- initMsg{err: errors.New("mp4: oversized ftyp")}
 				return
@@ -717,7 +808,7 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 				return
 			}
 			ftypRaw = append(append([]byte(nil), bh.hdrBytes...), body...)
-		case "moov":
+		case isBoxType(bh.typ, "moov"):
 			if bh.payloadLn > 32<<20 {
 				tr.initCh <- initMsg{err: errors.New("mp4: oversized moov")}
 				return
@@ -728,8 +819,8 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 				return
 			}
 			moovRaw = append(append([]byte(nil), bh.hdrBytes...), body...)
-		case "moof", "mdat":
-			tr.initCh <- initMsg{err: fmt.Errorf("mp4: found %s before moov", bh.typ)}
+		case isBoxType(bh.typ, "moof") || isBoxType(bh.typ, "mdat"):
+			tr.initCh <- initMsg{err: fmt.Errorf("mp4: found %s before moov", boxName(bh.typ))}
 			return
 		default:
 			preBytes += bh.payloadLn
@@ -737,7 +828,7 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 				tr.initCh <- initMsg{err: errors.New("mp4: too much data before moov")}
 				return
 			}
-			if _, err := io.CopyN(io.Discard, ts, int64(bh.payloadLn)); err != nil {
+			if err := tr.discardN(ts, int64(bh.payloadLn)); err != nil {
 				tr.initCh <- initMsg{err: err}
 				return
 			}
@@ -761,7 +852,7 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 		var moofRaw []byte
 		// Find next moof, skipping styp/sidx/free between segments.
 		for moofRaw == nil {
-			bh, err := readBoxHead(ts, totalBytes)
+			bh, err := readBoxHead(ts, totalBytes, tr.hdrBuf[:])
 			if errors.Is(err, io.EOF) {
 				return // clean end of stream at fragment boundary
 			}
@@ -769,48 +860,54 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 				tr.reportStreamErr(fmt.Errorf("mp4: reading fragment box: %w", err))
 				return
 			}
-			if bh.typ == "moof" {
+			if isBoxType(bh.typ, "moof") {
 				if !bh.knownLen || bh.payloadLn+uint64(len(bh.hdrBytes)) > maxMoofBoxBytes {
 					tr.reportStreamErr(fmt.Errorf("mp4: oversized moof (%d bytes)", bh.payloadLn))
 					return
 				}
-				body := make([]byte, bh.payloadLn)
-				if _, err := io.ReadFull(ts, body); err != nil {
+				total := int(bh.payloadLn) + len(bh.hdrBytes)
+				if cap(tr.moofBuf) < total {
+					tr.moofBuf = make([]byte, total)
+				} else {
+					tr.moofBuf = tr.moofBuf[:total]
+				}
+				copy(tr.moofBuf, bh.hdrBytes)
+				if _, err := io.ReadFull(ts, tr.moofBuf[len(bh.hdrBytes):]); err != nil {
 					tr.reportStreamErr(fmt.Errorf("mp4: truncated moof: %w", err))
 					return
 				}
-				moofRaw = append(append([]byte(nil), bh.hdrBytes...), body...)
-			} else if bh.typ == "mdat" {
+				moofRaw = tr.moofBuf
+			} else if isBoxType(bh.typ, "mdat") {
 				tr.reportStreamErr(errors.New("mp4: mdat without preceding moof"))
 				return
 			} else {
 				if !bh.knownLen {
-					tr.reportStreamErr(fmt.Errorf("mp4: unknown length box %s between fragments", bh.typ))
+					tr.reportStreamErr(fmt.Errorf("mp4: unknown length box %s between fragments", boxName(bh.typ)))
 					return
 				}
-				if _, err := io.CopyN(io.Discard, ts, int64(bh.payloadLn)); err != nil {
+				if err := tr.discardN(ts, int64(bh.payloadLn)); err != nil {
 					tr.reportStreamErr(err)
 					return
 				}
 			}
 		}
 
-		moofBox, err := mustSingleBox(moofRaw)
-		if err != nil {
-			tr.reportStreamErr(err)
+		typ, _, msz, ok := boxHeader(moofRaw)
+		if !ok || !isBoxType(typ, "moof") || msz != len(moofRaw) {
+			tr.reportStreamErr(errors.New("mp4: invalid moof box"))
 			return
 		}
-		ptsSec, nextDTS := fragmentTiming(moofBox, tr.timescale, tr.nextDTS)
+		ptsSec, nextDTS := fragmentTimingBytes(moofRaw, tr.timescale, tr.nextDTS)
 		tr.nextDTS = nextDTS
 
-		head := append([]byte(nil), moofRaw...)
+		head := moofRaw
 		for {
-			bh, err := readBoxHead(ts, totalBytes)
+			bh, err := readBoxHead(ts, totalBytes, tr.hdrBuf[:])
 			if err != nil {
 				tr.reportStreamErr(fmt.Errorf("mp4: expected mdat after moof: %w", err))
 				return
 			}
-			if bh.typ == "mdat" {
+			if isBoxType(bh.typ, "mdat") {
 				payloadLen := int64(bh.payloadLn)
 				if !bh.knownLen {
 					if totalBytes > ts.off {
@@ -824,13 +921,12 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 					tr.reportStreamErr(fmt.Errorf("mp4: implausible mdat payload length %d", payloadLen))
 					return
 				}
-				frag := &fragment{
-					rawHead:    head,
-					mdatHdr:    bh.hdrBytes,
-					payloadLen: payloadLen,
-					ptsSec:     ptsSec,
-					ack:        make(chan struct{}, 1),
-				}
+				frag := &tr.frag
+				frag.rawHead = head
+				frag.mdatHdr = bh.hdrBytes
+				frag.payloadLen = payloadLen
+				frag.ptsSec = ptsSec
+				frag.ack = tr.ackCh
 				select {
 				case tr.fragCh <- frag:
 				case <-ctx.Done():
@@ -845,19 +941,46 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 				break
 			}
 			// Tiny boxes between moof and mdat stay inside head so relative offsets stay unchanged.
-			if !bh.knownLen || bh.payloadLn > 64<<10 || (bh.typ != "free" && bh.typ != "skip" && bh.typ != "sidx" && bh.typ != "styp") {
-				tr.reportStreamErr(fmt.Errorf("mp4: unexpected box %s after moof before mdat", bh.typ))
+			if !bh.knownLen || bh.payloadLn > 64<<10 ||
+				(!isBoxType(bh.typ, "free") && !isBoxType(bh.typ, "skip") && !isBoxType(bh.typ, "sidx") && !isBoxType(bh.typ, "styp")) {
+				tr.reportStreamErr(fmt.Errorf("mp4: unexpected box %s after moof before mdat", boxName(bh.typ)))
 				return
 			}
-			body := make([]byte, bh.payloadLn)
-			if _, err := io.ReadFull(ts, body); err != nil {
+			start := len(head)
+			need := start + len(bh.hdrBytes) + int(bh.payloadLn)
+			if cap(head) < need {
+				nb := make([]byte, need)
+				copy(nb, head)
+				head = nb
+			} else {
+				head = head[:need]
+			}
+			copy(head[start:], bh.hdrBytes)
+			if _, err := io.ReadFull(ts, head[start+len(bh.hdrBytes):]); err != nil {
 				tr.reportStreamErr(err)
 				return
 			}
-			head = append(head, bh.hdrBytes...)
-			head = append(head, body...)
 		}
 	}
+}
+
+// discardN skips n bytes from ts using a reusable per-track scratch buffer (zero allocations).
+func (tr *trackStream) discardN(ts *logicalStream, n int64) error {
+	for n > 0 {
+		chunk := int64(len(tr.skipBuf))
+		if n < chunk {
+			chunk = n
+		}
+		nr, err := ts.Read(tr.skipBuf[:chunk])
+		n -= int64(nr)
+		if err != nil {
+			if errors.Is(err, io.EOF) && n == 0 {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func (tr *trackStream) reportStreamErr(err error) {
@@ -959,24 +1082,44 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 	}
 	seq := uint32(1)
 	copyBuf := make([]byte, 32*1024)
+	var headBuf []byte
 
 	writeExact := func(tr *trackStream, frag *fragment) error {
-		head, err := patchFragmentHead(frag.rawHead, tr.trackID, seq)
+		var err error
+		headBuf, err = patchFragmentHeadInto(headBuf[:0], frag.rawHead, tr.trackID, seq)
 		if err != nil {
 			return err
 		}
-		if _, err := cw.Write(head); err != nil {
+		if _, err := cw.Write(headBuf); err != nil {
 			return err
 		}
 		if _, err := cw.Write(frag.mdatHdr); err != nil {
 			return err
 		}
-		n, err := io.CopyBuffer(cw, io.LimitReader(tr.ls, frag.payloadLen), copyBuf)
-		if err != nil {
-			return err
+		remain := frag.payloadLen
+		var copied int64
+		for remain > 0 {
+			n := int64(len(copyBuf))
+			if remain < n {
+				n = remain
+			}
+			nr, rerr := tr.ls.Read(copyBuf[:n])
+			if nr > 0 {
+				if _, werr := cw.Write(copyBuf[:nr]); werr != nil {
+					return werr
+				}
+				copied += int64(nr)
+				remain -= int64(nr)
+			}
+			if rerr != nil {
+				if errors.Is(rerr, io.EOF) {
+					break
+				}
+				return rerr
+			}
 		}
-		if n != frag.payloadLen {
-			return fmt.Errorf("mp4: short mdat payload: got %d bytes, expected %d", n, frag.payloadLen)
+		if remain != 0 {
+			return fmt.Errorf("mp4: short mdat payload: got %d bytes, expected %d", copied, frag.payloadLen)
 		}
 		return nil
 	}
