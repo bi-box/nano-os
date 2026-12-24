@@ -576,3 +576,28 @@ python scripts/dev/smoke_remote.py
 | `BenchmarkVaultListAndTOTP50`（50 条列表+50 口令） | 423.3 µs/op，**34,025 B/op，504 allocs/op** | **182.5 µs/op**，**8,824 B/op，54 allocs/op** | **延迟 -56.9%，分配字节 -74.1%，分配次数 -89.3%** |
 
 - 优化后交叉编译二进制体积保持 **`9,175,166 B`**（无增长）；部署后真机 `smoke_remote.py` 第 5 轮（最终二进制）仍为 **12/12 PASS、`kernel_oom` 增量 0**，`nano vault otp` 线上输出正常。
+
+## 28. YouTube 全面 bot 风控突破：ANDROID 20.x + 显式 `Accept-Encoding: identity`（2026-12-24 21:55 CST）
+
+### 28.1 症状与真机复现
+- 用户反馈视频 `https://www.youtube.com/watch?v=9RB3PYN8Vkg` 解析失败：`ANDROID_VR(LOGIN_REQUIRED: Sign in to confirm you’re not a bot, 可用直链0)` × 6。
+- 真机 `/opt/nano/nano dl -info` 完整复现；Google 对达拉斯出口 IP 的 `ANDROID_VR` 全系版本（1.60.19–1.65.10）与 `TVHTML5` 均返回 `LOGIN_REQUIRED`。
+
+### 28.2 客户端矩阵与 Go HTTP 指纹定位（脚本 `scripts/dev/yt_probe2.sh` / `yt_probe3.sh`）
+- 16 个 Innertube 客户端逐一探针：`ANDROID 20.10.38` / `20.05.28`（SDK 30/34/35/36）均返回 `status=OK`、**27–39 条明文 `url`、`signatureCipher=0`**；4 个不同视频（`9RB3PYN8Vkg` / `dQw4w9WgXcQ` / `jNQXAC9IVRw` / `2vjPBrBU-TM`）全过；`ANDROID < 20.05` 与 `IOS` 返回 HTTP 400 `FAILED_PRECONDITION`。
+- 媒体 Range 实测：`Range: bytes=0-1048575` → **HTTP 206，5.25 MB/s**；`bytes=5242880-6291455` → **HTTP 206，2.02 MB/s**，无滴流限速。
+- **关键坑**：把 `ANDROID 20.10.38` 直接加进 `ytProfiles` 后，Go 请求仍报 `LOGIN_REQUIRED`。交叉编译 Go A/B 探针对照 7 组请求头/协议变体定位到根因：**Go `net/http` 自动附加的 `Accept-Encoding: gzip` 与 Go TLS 指纹组合被 Google 判为 bot**；显式 `Accept-Encoding: identity` 立刻恢复 `status=OK, plain=39`（HTTP/1.1 与 HTTP/2 均成立）。curl（OpenSSL 指纹）带 gzip 仍 OK，故单看 curl 探针会漏掉这个问题。
+
+### 28.3 修复与回归
+- `internal/dl/youtube.go`：`ytProfiles` 前置 `ANDROID 20.10.38 (SDK 35)` 与 `ANDROID 20.05.28 (SDK 35)`，保留 6 档 `ANDROID_VR` 作回退；`requestYouTube` 显式设置 `Accept-Encoding: identity` 并注释原因。
+- `internal/dl/youtube_fallback_test.go`：新增 `Accept-Encoding: identity` 断言；矩阵守卫校验 ANDROID 与 ANDROID_VR 双客户端族、≥2 档 ANDROID 20.x 与 ≥4 档 ANDROID_VR、UA 与版本/客户端匹配。
+- 真机结果（部署后）：
+  - 用户视频 `9RB3PYN8Vkg`（"Love is Blind"，97s）：解析回到 **144p–1080p 全档（mux/vonly/aonly 共 15 个选项）**；
+  - `scripts/dev/e2e_media_test.py`：**7/7 PASS**（B站 360P 合并 8,746,488 B / 2.16 MB/s；YouTube 144p 合并 5,506,566 B；1080p 抽样 12.59 MB / 3.07 MB/s；后台子进程峰值 `VmRSS 13,636 kB`、1 次 2.60s 完成）；
+  - `scripts/dev/smoke_remote.py`：**12/12 PASS**，`kernel_oom_kill_delta = 0`，套件后守护进程 `VmRSS 11.10 MiB`；
+  - 静态二进制体积不变：**`9,175,166 B`**（仅客户端矩阵与请求头数据变更）。
+
+### 28.4 B站「只能到 720P」核查结论（非 bug）
+- 真机 `bili_probe` 实测 `BV1sFUtzoErg`：`accept_quality=[120,116,80,64,32,16]` 但 `quality=64`；未登录 `dash.video` 只有 `id=32`（480P，avc1/hvc1）与 `id=16`（360P），`durl` 单文件给到 720P。这是 **B站未登录的官方策略**，1080P+ 必须配置 `SESSDATA`。
+- `internal/dl/bilibili.go` 的 `Warning` 文案改为准确描述「未登录 DASH 合并流最高 480P、单文件最高 720P」，并指明填写入口为面板「设置 → B 站 Cookie」；`AGENTS.md` §5 同步更新。
+

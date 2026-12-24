@@ -60,7 +60,7 @@ ls -lh build/nano-linux-amd64
 ## 5. 已知平台侧待验证 / 边界（不要对用户夸海口）
 
 - YouTube 解析：2026-12-23 实测 `ANDROID_VR` `clientVersion=1.60.19, androidSdkVersion=30` 返回明文 `url`（无 `signatureCipher`），`avc1` 144p–1080p + `mp4a` 音频，持续下载 ~26MB/s 且未触发 `n` 限速。Google 随时会改策略：必须保留多客户端回退、Cookie/PO Token 配置入口、清晰的失败原因展示，并列入每次会话回归检查项。
-- B站解析：海外机房 IP 下 `buvid3` + 浏览器 UA + Referer + WBI 签名可正常 `code=0`。未登录最高实测给到 720p（`qn=64`）；1080p+ / 4K 需要用户在面板配置 `SESSDATA` Cookie。编码选择合并流时优先 `avc1` 视频 + `mp4a` 音频（H.264 + AAC 的 MP4 兼容性最好，且不需要转码）。
+- B站解析：海外机房 IP 下 `buvid3` + 浏览器 UA + Referer + WBI 签名可正常 `code=0`。未登录时 `durl` 单文件最高 720p（`qn=64`），`dash.video` 只给到 480p（`id=32`，avc1/hvc1），**1080p+ / 4K 必须用户在面板「设置 → B 站 Cookie」配置 `SESSDATA`**（非代码限制）。编码选择合并流时优先 `avc1` 视频 + `mp4a` 音频（H.264 + AAC 的 MP4 兼容性最好，且不需要转码）。
 - 转码（H.264→H.265、压码率、烧字幕）**不适合在 64MB CPU 小鸡上做**，本项目只做**无损封装/容器 remux**（mp4/m4a/flv 流直传或 fMP4 合并）与高速下载分发。
 
 ## 6. 血泪教训与新增防线（2026-12-23 深夜实战总结，后续会话必守）

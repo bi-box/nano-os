@@ -23,12 +23,24 @@ type ytClientProfile struct {
 	DeviceName string
 }
 
-// Ordered fallback matrix verified end-to-end on the Dallas target (2026-12-24):
-// ANDROID_VR 1.60.19–1.63.10 (SDK 30/32) all return plain URLs (no signatureCipher) from the
-// player API and their media URLs answer Range 206 at ~13–16 MB/s. Versions >= 1.64 return
-// plain URLs too but media fetches answer 403, and ANDROID/IOS clients fail with
-// FAILED_PRECONDITION, so both groups are deliberately excluded.
+// Ordered fallback matrix verified end-to-end on the Dallas target.
+// 2026-12-24 21:45: Google started returning LOGIN_REQUIRED ("Sign in to confirm you're not
+// a bot") for every ANDROID_VR profile from the box's egress IP. ANDROID 20.10.38 / 20.05.28
+// (SDK 35) return plain URLs (no signatureCipher) for all tested videos and their googlevideo
+// media answers Range 206 at 2–5 MB/s, so they lead the matrix; the ANDROID_VR profiles are
+// retained as fallbacks in case VR access recovers. ANDROID < 20.05 and IOS return HTTP 400
+// FAILED_PRECONDITION, and ANDROID_VR >= 1.64 media answers 403, so those stay excluded.
 var ytProfiles = []ytClientProfile{
+	{
+		Name: "ANDROID", Version: "20.10.38", SDK: 35,
+		UA:        "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+		IsAndroid: true,
+	},
+	{
+		Name: "ANDROID", Version: "20.05.28", SDK: 35,
+		UA:        "com.google.android.youtube/20.05.28 (Linux; U; Android 15) gzip",
+		IsAndroid: true,
+	},
 	{
 		Name: "ANDROID_VR", Version: "1.60.19", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 11) gzip",
@@ -144,6 +156,11 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", prof.UA)
+	// Go's net/http adds "Accept-Encoding: gzip" automatically; combined with Go's TLS
+	// fingerprint Google's Innertube flags ANDROID 20.x as a bot (LOGIN_REQUIRED).
+	// Explicit identity keeps the response plain and avoids that check (verified on the
+	// Dallas target: 39 plain URLs vs 0 with default gzip).
+	req.Header.Set("Accept-Encoding", "identity")
 	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
 		req.Header.Set("Cookie", ck)
 	}

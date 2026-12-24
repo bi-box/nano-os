@@ -24,6 +24,9 @@ func TestYouTubeProfileFallback(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		if ae := r.Header.Get("Accept-Encoding"); ae != "identity" {
+			t.Errorf("YouTube player request must send Accept-Encoding: identity, got %q", ae)
+		}
 		b, _ := io.ReadAll(r.Body)
 		var req struct {
 			Context struct {
@@ -72,9 +75,12 @@ func TestYouTubeProfileFallback(t *testing.T) {
 }
 
 // TestYouTubeProfilesMatrixGuard locks in the verified profile matrix shape: at least
-// four distinct client versions so a single Google-side block cannot break parsing.
+// four distinct client versions across both ANDROID and ANDROID_VR families so a single
+// Google-side block cannot break parsing.
 func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 	versions := map[string]bool{}
+	android20 := 0
+	vr := 0
 	for _, p := range ytProfiles {
 		if p.Name == "" || p.Version == "" || p.UA == "" || p.SDK == 0 {
 			t.Fatalf("incomplete profile: %+v", p)
@@ -82,9 +88,28 @@ func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 		if !strings.Contains(p.UA, p.Version) {
 			t.Fatalf("UA %q does not match profile version %q", p.UA, p.Version)
 		}
+		wantPrefix := "com.google.android.apps.youtube.vr.oculus/"
+		if p.Name == "ANDROID" {
+			wantPrefix = "com.google.android.youtube/"
+		}
+		if !strings.Contains(p.UA, wantPrefix) {
+			t.Fatalf("UA %q does not match client name %q", p.UA, p.Name)
+		}
 		versions[p.Version] = true
+		if p.Name == "ANDROID" {
+			android20++
+		}
+		if p.Name == "ANDROID_VR" {
+			vr++
+		}
 	}
 	if len(versions) < 4 {
-		t.Fatalf("expected >=4 distinct ANDROID_VR versions in fallback matrix, got %d", len(versions))
+		t.Fatalf("expected >=4 distinct client versions in fallback matrix, got %d", len(versions))
+	}
+	if android20 < 2 || vr < 4 {
+		t.Fatalf("expected >=2 ANDROID 20.x and >=4 ANDROID_VR profiles, got %d / %d", android20, vr)
+	}
+	if ytProfiles[0].Name != "ANDROID" || ytProfiles[0].Version == ytProfiles[1].Version {
+		t.Fatalf("leading ANDROID 20.x profiles must have distinct versions: %+v", ytProfiles[:2])
 	}
 }

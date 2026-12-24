@@ -594,7 +594,7 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 		}
 	}
 	if !has1080 && normalizeBiliCookie(s.cfg().BilibiliCookie) == "" {
-		info.Warning = "当前未配置 SESSDATA Cookie，B站非登录最高一般仅开放 720P。可在面板「设置/环境变量」里填写 B 站 SESSDATA 解锁 1080P+（4K/大会员清晰度另需对应权限）。"
+		info.Warning = "当前未配置 SESSDATA：B站未登录时 DASH 合并流最高 480P、单文件最高 720P。可在面板「设置」的「B 站 Cookie」里填写 SESSDATA 值或整段 Cookie 解锁 1080P+（4K/大会员清晰度另需对应权限）。"
 	}
 	return info, nil
 }
