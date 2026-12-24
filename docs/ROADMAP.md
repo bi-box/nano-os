@@ -36,7 +36,7 @@
 
 ### 🌱 M3 — “无数个牛到炸的小工具”候选池（按价值/内存比排序，每个做成 `nano <tool>` + 面板一键入口）
 1. **✅ 文件闪传 / 临时分享 `drop`（已实现，见 BENCHMARKS §21）**（替代 transfer.sh / 文件快递柜）：浏览器拖拽上传 → 落盘配额检查 → 生成一次性/限时下载链接；支持从 URL 拉取后分享。预估 RSS 增量 < 2MB。
-2. **UPnP/DDNS + IPv6 入口管家 `ddns`**（替代 50MB 的 ddns-go 部分场景）：支持 Cloudflare / 阿里云 DNS API，IPv6 变动自动改 AAAA 记录（小鸡 IPv6 价值极高！）。预估 RSS < 1MB。
+2. **✅ 动态域名 DDNS `ddns`（已实现，2026-12-24，见 BENCHMARKS §24）**：支持 Cloudflare / 阿里云 DNS API，公网 IPv6/IPv4 变动自动改 AAAA/A 记录；IP 稳定零写盘、凭据 0600 脱敏、`nano ddns --ip/--once` + 面板卡片。预估 RSS < 1MB。
 3. **✅ 超轻 Uptime Kuma 替代 `monitor`（已实现，2026-12-24，见 BENCHMARKS §23）**：HTTP/TCP：HTTP/TCP/Ping(ICMP 不可用时 TCP)/TLS 证书到期巡检 + 状态页公开页 + 异常 Webhook/TG 告警 + 连续失败防抖。预估 RSS 增量 < 2MB。
 4. **批量图片压缩/缩略图 `img`**（纯 Go `image/jpeg` + `image/png`，WebP 需无 CGO 编码方案评估）：证件照改尺寸、HEIC/相机大图压缩（限制并发 1、解码像素上限防内存爆）。注意：大图解码需严格 `RLIMIT` 子进程化。
 5. **Markdown → 静态站点 / 文档生成器 `site`**（纯 Go Markdown 子集渲染 + 模板，替代 Hugo/Node）：博客一键发布到内置静态目录。

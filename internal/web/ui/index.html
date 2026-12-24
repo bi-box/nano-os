@@ -312,6 +312,41 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
         <div id="monList" style="margin-top:10px"></div>
       </div>
       <div class="card">
+        <h3 style="margin-top:0">🌐 动态域名 DDNS（公网 IPv6 / IPv4 自动更新）</h3>
+        <p class="muted">小鸡的公网 IPv6/IPv4 变化时自动改 DNS 的 AAAA / A 记录，支持 Cloudflare 与阿里云 DNS（纯 Go 标准库直连 API，不装 ddns-go）。优先读取本机公网网卡地址，NAT 容器自动回退外部回显服务。仅在 IP 变化或远程记录漂移时才调用修改 API，IP 稳定时零写盘；凭据存于 <code>data/ddns.json</code>（0600），接口只回显 <code>****</code>。</p>
+        <div class="row">
+          <div class="col"><label>DNS 服务商</label>
+            <select id="ddnsProvider" onchange="ddnsProviderChanged()">
+              <option value="cloudflare">Cloudflare</option>
+              <option value="aliyun">阿里云 DNS</option>
+            </select>
+          </div>
+          <div class="col"><label>公网 IP 探测地址（可选，留空自动 api6.ipify.org / api.ipify.org）</label><input id="ddnsIPURL" placeholder="https://api6.ipify.org"></div>
+        </div>
+        <div id="ddnsCFRow" class="row">
+          <div class="col"><label>Cloudflare API Token（权限 Zone:Read + DNS:Edit）</label><input id="ddnsToken" placeholder="Cloudflare API Token" autocomplete="off"></div>
+        </div>
+        <div id="ddnsAliRow" class="row hidden">
+          <div class="col"><label>阿里云 AccessKey ID</label><input id="ddnsAKID" placeholder="LTAI..." autocomplete="off"></div>
+          <div class="col"><label>阿里云 AccessKey Secret</label><input id="ddnsAKSecret" type="password" placeholder="AccessKey Secret" autocomplete="off"></div>
+        </div>
+        <div class="row">
+          <div class="col"><label>记录名（完整域名）</label><input id="ddnsName" placeholder="nas.example.com"></div>
+          <div class="col"><label>记录类型</label>
+            <select id="ddnsType"><option value="AAAA">AAAA（IPv6）</option><option value="A">A（IPv4）</option></select>
+          </div>
+          <div class="col"><label>根域名 zone（阿里云新增记录必填，CF 可留空自动识别）</label><input id="ddnsZone" placeholder="example.com"></div>
+          <div class="col"><label>检查间隔（秒，最低 30）</label><input id="ddnsInterval" type="number" value="300" min="30"></div>
+        </div>
+        <div class="row" style="align-items:center;margin-top:6px">
+          <label style="margin:0"><input type="checkbox" id="ddnsProxied" style="width:auto"> Cloudflare 代理（小黄云，仅 A/AAAA）</label>
+          <button class="primary" onclick="addDDNSRecord()">添加记录</button>
+          <button onclick="saveDDNSProvider()">保存服务商凭据</button>
+          <button onclick="runDDNSNow()">立即更新全部</button>
+        </div>
+        <div id="ddnsList" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
         <h3 style="margin-top:0">📦 文件闪传（临时分享 · 限时 / 一次性下载）</h3>
         <p class="muted">拖拽文件到虚线框（或选择文件 / 填远程直链拉取）→ 生成分享链接发给别人。<strong>对方无需登录面板</strong>即可下载；文件存在小鸡磁盘上（流式写入 32KiB 缓冲不占内存，受最低磁盘水位保护），默认 1 小时过期自动删除。适合临时把某个大文件从小鸡发给手机/另一台电脑。</p>
         <div id="dropZone" style="border:2px dashed var(--border,#888);border-radius:8px;padding:16px;text-align:center;cursor:pointer" onclick="el('dropFileInput').click()">
@@ -1085,6 +1120,7 @@ async function loadSettings() {
   loadTgBot();
   loadDropList();
   loadMonitor();
+  loadDDNS();
 }
 
 function fmtSize(n) {
@@ -1138,6 +1174,94 @@ async function loadDropList() {
         + '</div>';
     }).join('');
   } catch (e) { el('dropList').innerHTML = '<p class="muted">加载失败：' + esc(e.message) + '</p>'; }
+}
+
+let ddnsState = {records: []};
+
+function ddnsProviderChanged() {
+  const p = el('ddnsProvider').value;
+  el('ddnsCFRow').classList.toggle('hidden', p !== 'cloudflare');
+  el('ddnsAliRow').classList.toggle('hidden', p !== 'aliyun');
+}
+
+async function loadDDNS() {
+  try {
+    const r = await api('/api/ddns');
+    ddnsState = r;
+    el('ddnsProvider').value = r.provider || 'cloudflare';
+    el('ddnsIPURL').value = r.ip_url || '';
+    el('ddnsToken').value = '';
+    el('ddnsToken').placeholder = r.token ? '已保存（留空沿用）' : 'Cloudflare API Token';
+    el('ddnsAKID').value = r.access_key_id || '';
+    el('ddnsAKSecret').value = '';
+    el('ddnsAKSecret').placeholder = r.access_key_secret ? '已保存（留空沿用）' : 'AccessKey Secret';
+    ddnsProviderChanged();
+    const recs = r.records || [];
+    if (!recs.length) { el('ddnsList').innerHTML = '<p class="muted">暂无 DDNS 记录。</p>'; return; }
+    el('ddnsList').innerHTML = recs.map(x => {
+      const color = x.status === 'ok' ? '#1a7f37' : (x.status === 'error' ? '#cf222e' : '#888');
+      const st = x.status === 'ok' ? '正常' : (x.status === 'error' ? '异常' : '待更新');
+      return '<div class="row" style="align-items:center;border-bottom:1px solid rgba(128,128,128,0.15);padding:6px 0">'
+        + '<div class="col"><div><b style="color:' + color + '">●</b> <b>' + esc(x.name) + '</b> <span class="muted">' + esc(x.type) + ' → ' + esc(x.last_ip || '未更新') + '</span></div>'
+        + '<div class="muted" style="font-size:12px">' + st + ' · 间隔 ' + x.interval_sec + 's' + (x.zone ? ' · zone ' + esc(x.zone) : '') + (x.proxied ? ' · CF代理' : '') + (x.last_error ? ' · ' + esc(x.last_error) : (x.last_msg ? ' · ' + esc(x.last_msg) : '')) + '</div></div>'
+        + '<button class="sm danger" onclick="delDDNSRecord(\'' + x.id + '\')">删除</button>'
+        + '</div>';
+    }).join('');
+  } catch (e) { el('ddnsList').innerHTML = '<p class="muted">加载失败：' + esc(e.message) + '</p>'; }
+}
+
+function ddnsPayload(records) {
+  return {
+    provider: el('ddnsProvider').value,
+    token: el('ddnsToken').value.trim(),
+    access_key_id: el('ddnsAKID').value.trim(),
+    access_key_secret: el('ddnsAKSecret').value.trim(),
+    ip_url: el('ddnsIPURL').value.trim(),
+    records: records
+  };
+}
+
+async function saveDDNSProvider() {
+  try {
+    await api('/api/ddns', {method:'PUT', body: JSON.stringify(ddnsPayload(ddnsState.records || []))});
+    toast('DDNS 配置已保存');
+    await loadDDNS();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function addDDNSRecord() {
+  const name = el('ddnsName').value.trim();
+  if (!name) return toast('请填写记录名（如 nas.example.com）', 'err');
+  const rec = {
+    name: name, type: el('ddnsType').value, zone: el('ddnsZone').value.trim(),
+    interval_sec: parseInt(el('ddnsInterval').value || '300', 10),
+    proxied: el('ddnsProxied').checked, enabled: true
+  };
+  const recs = (ddnsState.records || []).concat([rec]);
+  try {
+    await api('/api/ddns', {method:'PUT', body: JSON.stringify(ddnsPayload(recs))});
+    el('ddnsName').value = ''; el('ddnsZone').value = '';
+    toast('已保存记录');
+    await loadDDNS();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function delDDNSRecord(id) {
+  const recs = (ddnsState.records || []).filter(x => x.id !== id);
+  try {
+    await api('/api/ddns', {method:'PUT', body: JSON.stringify(ddnsPayload(recs))});
+    toast('已删除记录');
+    await loadDDNS();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function runDDNSNow() {
+  try {
+    const r = await api('/api/ddns/run', {method:'POST', body:'{}'});
+    const ok = (r.results || []).filter(x => x.changed).length;
+    toast(r.error ? ('部分失败：' + r.error) : ('更新完成，' + ok + ' 条记录已变更'), r.error ? 'err' : undefined);
+    await loadDDNS();
+  } catch (e) { toast(e.message, 'err'); await loadDDNS(); }
 }
 
 async function loadMonitor() {

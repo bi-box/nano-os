@@ -1,0 +1,87 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"nano/internal/ddns"
+)
+
+func (s *Server) getDDNS() (*ddns.Manager, error) {
+	s.ddnsMu.Lock()
+	defer s.ddnsMu.Unlock()
+	if s.ddns != nil {
+		return s.ddns, nil
+	}
+	m, err := ddns.Open(s.store.Dir())
+	if err != nil {
+		return nil, err
+	}
+	s.ddns = m
+	return s.ddns, nil
+}
+
+// StartDDNS runs the lightweight DDNS scheduler bound to guardCtx.
+func (s *Server) StartDDNS(ctx context.Context) {
+	m, err := s.getDDNS()
+	if err != nil {
+		return
+	}
+	m.Run(ctx)
+}
+
+func (s *Server) registerDDNSRoutes(mux *http.ServeMux) {
+	// Under /api/ -> middleware enforces login + CSRF Origin check.
+	mux.HandleFunc("GET /api/ddns", s.handleGetDDNS)
+	mux.HandleFunc("PUT /api/ddns", s.handlePutDDNS)
+	mux.HandleFunc("POST /api/ddns/run", s.handleRunDDNS)
+}
+
+func (s *Server) handleGetDDNS(w http.ResponseWriter, r *http.Request) {
+	m, err := s.getDDNS()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, m.View())
+}
+
+func (s *Server) handlePutDDNS(w http.ResponseWriter, r *http.Request) {
+	m, err := s.getDDNS()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var in ddns.Config
+	if err := decodeBody(w, r, &in, 64<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体无效: "+err.Error())
+		return
+	}
+	v, err := m.Update(in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": v})
+}
+
+func (s *Server) handleRunDDNS(w http.ResponseWriter, r *http.Request) {
+	m, err := s.getDDNS()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	results, runErr := m.RunOnce(ctx, true)
+	resp := map[string]any{"ok": runErr == nil, "results": results}
+	if runErr != nil {
+		resp["error"] = runErr.Error()
+	}
+	if len(results) == 0 && runErr != nil {
+		writeJSON(w, http.StatusBadRequest, resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}

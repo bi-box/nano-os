@@ -22,6 +22,7 @@ import (
 
 	"nano/internal/core"
 	"nano/internal/cron"
+	"nano/internal/ddns"
 	"nano/internal/dl"
 	"nano/internal/drop"
 	"nano/internal/monitor"
@@ -59,6 +60,8 @@ type Server struct {
 	dropMu  sync.Mutex
 	mon     *monitor.Manager
 	monMu   sync.Mutex
+	ddns    *ddns.Manager
+	ddnsMu  sync.Mutex
 }
 
 func (s *Server) SetTunnelManager(tm *tunnel.Manager) { s.tun = tm }
@@ -204,6 +207,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 	s.registerDropRoutes(mux)
 	s.registerMonitorRoutes(mux)
+	s.registerDDNSRoutes(mux)
 
 	return s.middleware(mux)
 }
