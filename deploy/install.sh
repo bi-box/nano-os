@@ -63,19 +63,23 @@ die()   { printf '%s[err ]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-NanoOS 交互式模块化安装 / 增删功能 / 卸载脚本 (Debian / Ubuntu / Alpine)
+NanoOS 一键安装与快捷控制台 (Debian / Ubuntu / Alpine)
 
-用法:
-  sh install.sh [选项]
+装完后的极简指令（随时在终端敲 nos）:
+  nos                 打开 NanoOS 快捷总控菜单（拉起/停止/改端口/改密码/增删模块）
+  nos up              一键拉起 / 启动面板并显示访问地址
+  nos stop            停止面板
+  nos restart         重启面板
+  nos info            查看面板访问地址、已装模块与实时内存
+  nos port [端口]     修改监听端口并自动重启
+  nos passwd          重置管理员密码
+  nos menu            进入 0-11 模块安装 / 删除功能菜单
+  nos log             查看最近 40 行运行日志
+  nos update          无损升级到最新版
 
-交互菜单（默认在终端运行自动弹出）:
-  0. 所有功能       1. 媒体下载       2. 定时任务       3. 密码保险柜
-  4. 运维与网络     5. 内容与插件     6. 系统监控       7. 零拷贝文件
-  8. 纯 C 极速终端  9. 短链与静态博客 10. 网络探针工具  11. 删除面板
-
-常用选项:
-  -y, --yes               非交互模式（直接按参数或默认安装所有功能）
-      --menu              强制进入交互式模块增删菜单
+安装脚本选项:
+  -y, --yes               非交互安装（默认安装所有功能）
+      --menu              强制进入 0-11 模块增删菜单
       --modules <列表>    指定安装模块（如 all 或 1,6,7 或 media,sys,files）
       --remove <列表>     指定删除模块（如 all 或 1,3 或 media,vault）
   -p, --port <端口>       监听端口（默认 80）
@@ -83,24 +87,43 @@ NanoOS 交互式模块化安装 / 增删功能 / 卸载脚本 (Debian / Ubuntu /
       --dir <目录>        安装目录，必须位于真实磁盘（默认 /opt/nano）
       --data <目录>       数据目录（默认 <dir>/data）
       --password <密码>   预设管理员密码（仅首次安装生效）
-      --idle <秒>         Go 引擎闲置回落秒数（默认 180）
-      --version <版本>    版本标签如 v0.4.1（默认 latest）
+      --version <版本>    指定版本标签（默认 latest）
       --repo <owner/repo> GitHub 仓库（默认 bi-box/nano-os）
       --mirror <前缀>     下载加速镜像前缀（如 https://gh-proxy.com/）
       --from-url <URL>    直接从指定 .tar.gz 地址安装
       --from-dir <目录>   从本地目录离线安装
       --no-start          只写入文件与服务，不立即启动
-      --no-deps           不自动调用 apk/apt 安装依赖
-      --status            查看服务状态、已装模块与内存
-      --uninstall         卸载整个 NanoOS（默认保留数据）
-      --purge             配合 --uninstall 一并清除数据与配置
+      --status            查看状态
+      --uninstall         卸载整个面板（加 --purge 一并清除数据）
   -h, --help              显示帮助
 EOF
 }
 
-# ---- Parse CLI flags ----
+NEW_PORT=""
+
+# ---- Parse CLI subcommands & flags ----
 while [ $# -gt 0 ]; do
   case "$1" in
+    up|start)       ACTION="up"; shift ;;
+    stop|down)      ACTION="stop"; shift ;;
+    restart)        ACTION="restart"; shift ;;
+    info|status)    ACTION="status"; shift ;;
+    log|logs)       ACTION="log"; shift ;;
+    menu|mod)       FORCE_MENU=1; shift ;;
+    update|upgrade) ACTION="update"; shift ;;
+    passwd|password) ACTION="passwd"; shift ;;
+    port)
+      ACTION="set_port"
+      if [ $# -ge 2 ]; then
+        case "$2" in
+          -*) ;;
+          *) NEW_PORT="$2"; shift ;;
+        esac
+      fi
+      shift
+      ;;
+    uninstall)      ACTION="uninstall"; shift ;;
+    help)           usage; exit 0 ;;
     -y|--yes)       AUTO_YES=1; shift ;;
     --menu)         FORCE_MENU=1; shift ;;
     --modules)      [ $# -ge 2 ] || die "缺少 --modules 参数"; REQ_MODULES="$2"; ACTION="install"; shift 2 ;;
@@ -122,7 +145,7 @@ while [ $# -gt 0 ]; do
     --uninstall)    ACTION="uninstall"; shift ;;
     --purge)        PURGE=1; shift ;;
     -h|--help)      usage; exit 0 ;;
-    *)              die "未知参数: $1（使用 --help 查看用法）" ;;
+    *)              die "未知参数: $1（使用 nos help 查看用法）" ;;
   esac
 done
 
@@ -696,6 +719,7 @@ install_manager_cmd() {
   fi
   if [ -f "${NANO_DIR}/manage.sh" ]; then
     chmod 755 "${NANO_DIR}/manage.sh"
+    ln -sf "${NANO_DIR}/manage.sh" /usr/local/bin/nos 2>/dev/null || true
     ln -sf "${NANO_DIR}/manage.sh" /usr/local/bin/nano-menu 2>/dev/null || true
   fi
 }
@@ -711,6 +735,7 @@ do_status() {
   fi
   if [ -x "${NANO_DIR}/nano" ]; then
     info "已装模块: $(csv_human "$cur_m") (${cur_m})"
+    print_access_urls
     ls -lh "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" 2>/dev/null || true
   else
     warn "未安装于 ${NANO_DIR}"
@@ -755,7 +780,7 @@ do_uninstall() {
   esac
   rm -f "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" "${NANO_DIR}/manage.sh" \
         "${NANO_DIR}"/nano-c-* "${NANO_DIR}"/nano-mod-* \
-        /usr/local/bin/nano-cli /usr/local/bin/nano-menu
+        /usr/local/bin/nano-cli /usr/local/bin/nano-menu /usr/local/bin/nos
   if [ "$PURGE" -eq 1 ]; then
     rm -rf "${NANO_DATA}" /etc/nano.env /var/log/nano.log
     rmdir "${NANO_DIR}" 2>/dev/null || true
@@ -1048,28 +1073,237 @@ do_install() {
     openrc)  printf '  服务管理 : rc-service nano status|restart|stop\n' ;;
     *)       printf '  服务日志 : tail -f /var/log/nano.log\n' ;;
   esac
-  printf '  增删模块 : 随时运行 %snano-menu%s 重新呼出菜单\n' "$C_CYAN" "$C_RESET"
+  printf '  快捷指令 : 随时敲 %snos%s 拉起控制台 | %snos up%s 启动 | %snos menu%s 增删模块\n' "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
   printf '%s==================================================%s\n' "$C_GREEN" "$C_RESET"
 }
 
+# ---- Quick control helpers for `nos` ----
+load_configured_port() {
+  if [ -f /etc/nano.env ]; then
+    cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    if [ -n "$cur_listen" ]; then
+      NANO_LISTEN="$cur_listen"
+      NANO_PORT=$(printf '%s' "$NANO_LISTEN" | sed 's/.*://')
+    fi
+  fi
+}
+
+print_access_urls() {
+  load_configured_port
+  detect_host_ips
+  printf '  本地地址 : http://127.0.0.1:%s\n' "$NANO_PORT"
+  [ -n "$IPV4" ] && printf '  IPv4 地址: http://%s:%s\n' "$IPV4" "$NANO_PORT"
+  [ -n "$IPV6" ] && printf '  IPv6 地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"
+}
+
+wait_healthy() {
+  load_configured_port
+  i=0
+  while [ "$i" -lt 16 ]; do
+    if http_probe "http://127.0.0.1:${NANO_PORT}/api/health" | grep -q '"ok":true'; then
+      return 0
+    fi
+    sleep 0.5 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+do_up() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS，请先运行安装脚本"
+  load_configured_port
+  if http_probe "http://127.0.0.1:${NANO_PORT}/api/health" | grep -q '"ok":true'; then
+    ok "NanoOS 面板已在运行中"
+    print_access_urls
+    return 0
+  fi
+  info "正在拉起 NanoOS 面板..."
+  start_service
+  if wait_healthy; then
+    ok "NanoOS 面板已拉起"
+    print_access_urls
+  else
+    warn "拉起超时，请检查日志: nos log"
+  fi
+}
+
+do_stop() {
+  require_root
+  detect_system
+  stop_service
+  ok "NanoOS 面板已停止（运行 nos up 可重新拉起）"
+}
+
+do_restart() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS"
+  info "正在重启 NanoOS 面板..."
+  start_service
+  if wait_healthy; then
+    ok "NanoOS 面板已重启"
+    print_access_urls
+  else
+    warn "重启后健康检查超时，请查看 nos log"
+  fi
+}
+
+do_log() {
+  if [ -f /var/log/nano.log ]; then
+    tail -n 40 /var/log/nano.log
+  else
+    warn "暂无日志文件 /var/log/nano.log"
+  fi
+}
+
+do_set_port() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS"
+  p="$NEW_PORT"
+  if [ -z "$p" ]; then
+    has_tty || die "请指定端口，例如: nos port 8080"
+    load_configured_port
+    read_tty "请输入新监听端口（当前 ${NANO_PORT}）："
+    p=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  fi
+  case "$p" in
+    ''|*[!0-9]*) die "无效端口号: ${p}" ;;
+  esac
+  [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || die "端口范围应为 1-65535"
+  NANO_PORT="$p"
+  NANO_LISTEN=":${p}"
+  set_env_kv "NANO_LISTEN" ":${p}"
+  info "端口已修改为 ${p}，正在重启生效..."
+  start_service
+  if wait_healthy; then
+    ok "新端口已生效"
+    print_access_urls
+  else
+    warn "重启后检测未通过，请查看 nos log"
+  fi
+}
+
+do_passwd() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS"
+  pw="$NANO_PASSWORD"
+  if [ -z "$pw" ]; then
+    has_tty || die "请用 --password 指定新密码"
+    read_tty "请输入新管理员密码（至少 6 位，留空取消）："
+    pw=$(printf '%s' "$REPLY" | tr -d '\r')
+    [ -n "$pw" ] || { info "已取消"; return 0; }
+  fi
+  rm -f "${NANO_DATA}/auth.json"
+  NANO_PASSWORD="$pw"
+  info "正在重置管理员密码并重启面板..."
+  start_service
+  if wait_healthy; then
+    ok "管理员密码已重置生效"
+  else
+    warn "重启后检测未通过，请查看 nos log"
+  fi
+}
+
+do_update() {
+  require_root
+  detect_system
+  cur_m=$(read_installed_modules)
+  [ -n "$cur_m" ] || cur_m="all"
+  REQ_MODULES="$cur_m"
+  AUTO_YES=1
+  do_install
+}
+
+run_nos_panel() {
+  require_root
+  detect_system
+  if [ ! -x "${NANO_DIR}/nano" ]; then
+    run_interactive_menu
+    return 0
+  fi
+  while :; do
+    load_configured_port
+    cur_m=$(read_installed_modules)
+    run_st="${C_RED}已停止${C_RESET}"
+    if http_probe "http://127.0.0.1:${NANO_PORT}/api/health" | grep -q '"ok":true'; then
+      run_st="${C_GREEN}运行中${C_RESET}"
+    fi
+    mem_str=""
+    if [ -r /sys/fs/cgroup/memory.current ] && [ -r /sys/fs/cgroup/memory.max ]; then
+      cb=$(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)
+      mb=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+      cm=$(awk "BEGIN{printf \"%.2f\", ${cb}/1048576}")
+      if [ "$mb" = "max" ]; then mem_str=" · ${cm} MiB"
+      else mm=$(awk "BEGIN{printf \"%.0f\", ${mb}/1048576}"); mem_str=" · ${cm}/${mm} MiB"; fi
+    fi
+    detect_host_ips
+    printf '\n%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
+    printf '%s  NanoOS 快捷控制台%s (%s%s)\n' "$C_BOLD" "$C_RESET" "$run_st" "$mem_str" >/dev/tty
+    [ -n "$IPV4" ] && printf '  访问地址: http://%s:%s\n' "$IPV4" "$NANO_PORT" >/dev/tty
+    [ -n "$IPV6" ] && printf '  IPv6地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT" >/dev/tty
+    printf '  已装模块: %s\n' "$(csv_human "$cur_m")" >/dev/tty
+    printf '%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
+    printf '  1. 拉起 / 启动面板      (nos up)\n' >/dev/tty
+    printf '  2. 停止面板             (nos stop)\n' >/dev/tty
+    printf '  3. 重启面板             (nos restart)\n' >/dev/tty
+    printf '  4. 查看详细状态         (nos info)\n' >/dev/tty
+    printf '  5. 修改监听端口         (nos port)\n' >/dev/tty
+    printf '  6. 重置管理员密码       (nos passwd)\n' >/dev/tty
+    printf '  7. 增删功能 / 删除面板  (nos menu)\n' >/dev/tty
+    printf '  8. 查看运行日志         (nos log)\n' >/dev/tty
+    printf '  9. 检查更新到最新版     (nos update)\n' >/dev/tty
+    printf '  0. 退出\n\n' >/dev/tty
+    read_tty "请输入序号 [0-9]："
+    c=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    case "$c" in
+      1) do_up ;;
+      2) do_stop ;;
+      3) do_restart ;;
+      4) do_status ;;
+      5) NEW_PORT=""; do_set_port ;;
+      6) do_passwd ;;
+      7)
+        run_interactive_menu
+        case "$ACTION" in
+          install)   do_install ;;
+          remove)    do_remove_modules ;;
+          uninstall) do_uninstall; exit 0 ;;
+        esac
+        ACTION=""
+        ;;
+      8) do_log ;;
+      9) do_update ;;
+      0|'') exit 0 ;;
+      *) warn "无效序号: ${c}" ;;
+    esac
+  done
+}
+
 # ---- Entrypoint dispatch ----
-if [ "$ACTION" = "status" ]; then
-  do_status
-  exit 0
-fi
+PROG_NAME=$(basename "$0" 2>/dev/null || echo "install.sh")
 
-if [ "$ACTION" = "uninstall" ]; then
-  do_uninstall
-  exit 0
-fi
-
-if [ "$ACTION" = "remove" ]; then
-  do_remove_modules
-  exit 0
-fi
+case "$ACTION" in
+  status)    do_status; exit 0 ;;
+  uninstall) do_uninstall; exit 0 ;;
+  remove)    do_remove_modules; exit 0 ;;
+  up)        do_up; exit 0 ;;
+  stop)      do_stop; exit 0 ;;
+  restart)   do_restart; exit 0 ;;
+  log)       do_log; exit 0 ;;
+  set_port)  do_set_port; exit 0 ;;
+  passwd)    do_passwd; exit 0 ;;
+  update)    do_update; exit 0 ;;
+esac
 
 if [ -z "$ACTION" ]; then
-  if [ "$FORCE_MENU" -eq 1 ] || { [ "$AUTO_YES" -eq 0 ] && [ "$NO_START" -eq 0 ] && has_tty; }; then
+  if [ "$PROG_NAME" = "nos" ] && [ "$FORCE_MENU" -eq 0 ] && [ "$AUTO_YES" -eq 0 ] && has_tty; then
+    run_nos_panel
+    exit 0
+  elif [ "$FORCE_MENU" -eq 1 ] || { [ "$AUTO_YES" -eq 0 ] && [ "$NO_START" -eq 0 ] && has_tty; }; then
     require_root
     detect_system
     run_interactive_menu

@@ -34,10 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | \
   sh -s -- --mirror https://gh-proxy.com/
 
-# 装完随时呼出增删模块菜单 / 查状态 / 卸载（默认保留数据，加 --purge 彻底清除）
-nano-menu
-curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --status
-curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --uninstall
+# 装完后随时用极简指令 `nos` 管理面板（3 个字母，不与系统 nano 编辑器冲突）
+nos                 # 打开快捷控制台（拉起/停止/重启/改端口/改密码/增删模块/日志/更新）
+nos up              # 一键拉起面板并打印访问地址
+nos info            # 查看访问地址、已装模块与实时内存
+nos port 8080       # 一键修改监听端口
+nos passwd          # 一键重置管理员密码
+nos menu            # 进入 0-11 模块增删与卸载菜单
 ```
 
 > 自动识别 **Debian / Ubuntu (`systemd`)** 与 **Alpine (`OpenRC`)**；所有下载与解压均落真实磁盘（绝不写 `/tmp` tmpfs），自动完成三重 SHA-256 校验，升级无损保留数据与密码。
