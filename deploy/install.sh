@@ -639,7 +639,9 @@ start_pre() {
 }
 EOF
   chmod 755 /etc/init.d/nano
-  command -v rc-update >/dev/null 2>&1 && rc-update add nano default >/dev/null 2>&1 || true
+  if command -v rc-update >/dev/null 2>&1; then
+    rc-update add nano default >/dev/null 2>&1 || true
+  fi
 }
 
 install_systemd_service() {
@@ -731,7 +733,9 @@ do_status() {
   printf '%sNanoOS 状态检查%s (%s · %s · init=%s)\n' "$C_BOLD" "$C_RESET" "$OS_PRETTY" "$ARCH" "$INIT_SYS"
   if [ -f /etc/nano.env ]; then
     cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
-    [ -n "$cur_listen" ] && NANO_PORT=$(printf '%s' "$cur_listen" | sed 's/.*://')
+    if [ -n "$cur_listen" ]; then
+      NANO_PORT=$(printf '%s' "$cur_listen" | sed 's/.*://')
+    fi
   fi
   if [ -x "${NANO_DIR}/nano" ]; then
     info "已装模块: $(csv_human "$cur_m") (${cur_m})"
@@ -1061,8 +1065,8 @@ do_install() {
   printf '  程序体积 : %s (%s)\n' "$NANO_DIR" "$bin_desc"
   printf '  数据目录 : %s\n' "$NANO_DATA"
   printf '  本地入口 : http://127.0.0.1:%s\n' "$NANO_PORT"
-  [ -n "$IPV4" ] && printf '  IPv4 入口: http://%s:%s\n' "$IPV4" "$NANO_PORT"
-  [ -n "$IPV6" ] && printf '  IPv6 入口: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"
+  if [ -n "$IPV4" ]; then printf '  IPv4 入口: http://%s:%s\n' "$IPV4" "$NANO_PORT"; fi
+  if [ -n "$IPV6" ]; then printf '  IPv6 入口: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"; fi
   if [ "$WAS_FRESH" -eq 1 ] && [ -n "$init_pw" ]; then
     printf '  初始密码 : %s%s%s  (请立即保存)\n' "$C_YELLOW" "$init_pw" "$C_RESET"
   elif [ "$WAS_FRESH" -eq 0 ]; then
@@ -1092,8 +1096,8 @@ print_access_urls() {
   load_configured_port
   detect_host_ips
   printf '  本地地址 : http://127.0.0.1:%s\n' "$NANO_PORT"
-  [ -n "$IPV4" ] && printf '  IPv4 地址: http://%s:%s\n' "$IPV4" "$NANO_PORT"
-  [ -n "$IPV6" ] && printf '  IPv6 地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"
+  if [ -n "$IPV4" ]; then printf '  IPv4 地址: http://%s:%s\n' "$IPV4" "$NANO_PORT"; fi
+  if [ -n "$IPV6" ]; then printf '  IPv6 地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"; fi
 }
 
 wait_healthy() {
@@ -1243,8 +1247,8 @@ run_nos_panel() {
     detect_host_ips
     printf '\n%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
     printf '%s  NanoOS 快捷控制台%s (%s%s)\n' "$C_BOLD" "$C_RESET" "$run_st" "$mem_str" >/dev/tty
-    [ -n "$IPV4" ] && printf '  访问地址: http://%s:%s\n' "$IPV4" "$NANO_PORT" >/dev/tty
-    [ -n "$IPV6" ] && printf '  IPv6地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT" >/dev/tty
+    if [ -n "$IPV4" ]; then printf '  访问地址: http://%s:%s\n' "$IPV4" "$NANO_PORT" >/dev/tty; fi
+    if [ -n "$IPV6" ]; then printf '  IPv6地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT" >/dev/tty; fi
     printf '  已装模块: %s\n' "$(csv_human "$cur_m")" >/dev/tty
     printf '%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
     printf '  1. 拉起 / 启动面板      (nos up)\n' >/dev/tty
