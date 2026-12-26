@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_studio
+
 package web
 
 import (
@@ -9,17 +11,18 @@ import (
 )
 
 func (s *Server) getDDNS() (*ddns.Manager, error) {
-	s.ddnsMu.Lock()
-	defer s.ddnsMu.Unlock()
-	if s.ddns != nil {
-		return s.ddns, nil
+	ts := s.ts()
+	ts.ddnsMu.Lock()
+	defer ts.ddnsMu.Unlock()
+	if ts.ddns != nil {
+		return ts.ddns, nil
 	}
 	m, err := ddns.Open(s.store.Dir())
 	if err != nil {
 		return nil, err
 	}
-	s.ddns = m
-	return s.ddns, nil
+	ts.ddns = m
+	return ts.ddns, nil
 }
 
 // StartDDNS runs the lightweight DDNS scheduler bound to guardCtx.

@@ -223,6 +223,21 @@ class PanelClient:
             self.cookie = first[len("nano_sess=") :]
         if not self.cookie:
             raise RuntimeError("login response missing nano_sess cookie")
+        # Modular mode: the always-on hub has no business APIs; exec into the
+        # full panel once so existing smoke/e2e suites run unchanged.
+        try:
+            h = self.request("GET", "/api/health", timeout=3)
+            if h.status == 200 and h.json().get("mode") == "hub":
+                r = self.request("POST", "/api/hub/start", obj={"module": "full"})
+                if r.status != 200:
+                    raise RuntimeError(f"hub start failed: {r.status} {r.body[:200]}")
+                for _ in range(60):
+                    time.sleep(0.5)
+                    h2 = self.request("GET", "/api/health", timeout=3)
+                    if h2.status == 200 and h2.json().get("mode") != "hub":
+                        break
+        except Exception:
+            pass
 
     def call(self, method: str, path: str, obj=None, expect_ok: bool = True):
         r = self.request(method, path, obj=obj)

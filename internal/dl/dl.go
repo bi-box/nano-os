@@ -67,6 +67,7 @@ type optionPlan struct {
 	videoURLs   []string
 	audioURLs   []string
 	directURLs  []string
+	hlsURL      string
 	headers     http.Header
 	filename    string
 	ext         string
@@ -286,6 +287,8 @@ func (s *Service) Parse(ctx context.Context, input string) (*MediaInfo, error) {
 		info, err = s.parseBilibili(ctx, rawURL)
 	case "youtube":
 		info, err = s.parseYouTube(ctx, rawURL)
+	case "hls":
+		info, err = s.parseHLS(ctx, rawURL)
 	default:
 		info, err = s.parseGenericHTTP(ctx, rawURL)
 	}
@@ -324,6 +327,9 @@ func ClassifyURL(raw string) (site string, id string) {
 	}
 	if bv := bvRe.FindString(raw); bv != "" && !strings.HasPrefix(u, "http") {
 		return "bilibili", bv
+	}
+	if isHLSURL(raw) {
+		return "hls", raw
 	}
 	return "http", raw
 }
@@ -469,6 +475,24 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 				}
 			}
 			return 0, fmt.Errorf("all mux video sources failed: %w", lastErr)
+		}
+		return sp, nil
+	case "hls":
+		client, err := s.client(false)
+		if err != nil {
+			return nil, err
+		}
+		hlsURL := plan.hlsURL
+		hdr := plan.headers
+		sp := &StreamPlan{
+			Filename:      plan.filename,
+			ContentType:   "video/mp2t",
+			StatusCode:    http.StatusOK,
+			ContentLength: -1,
+			IsMux:         true,
+		}
+		sp.muxFn = func(mctx context.Context, w io.Writer) (int64, error) {
+			return s.streamHLS(mctx, client, hlsURL, hdr, w)
 		}
 		return sp, nil
 	default:

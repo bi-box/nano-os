@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_ops && !panel_studio
+
 package web
 
 import (
@@ -12,18 +14,23 @@ import (
 
 const vaultIdleTTL = 10 * time.Minute
 
-// registerVaultState adds mutex-guarded vault state onto Server via init() assignment
-// pattern kept explicit below; fields live on Server struct.
 type vaultSessionState struct {
-	mu       sync.Mutex
-	st       *vault.Store
-	lastUse  time.Time
-	fails    int
-	nextTry  time.Time
+	mu      sync.Mutex
+	st      *vault.Store
+	lastUse time.Time
+	fails   int
+	nextTry time.Time
 }
 
+var globalVaultStates sync.Map // map[*Server]*vaultSessionState
+
 func (s *Server) vs() *vaultSessionState {
-	return s.vaultState
+	if v, ok := globalVaultStates.Load(s); ok {
+		return v.(*vaultSessionState)
+	}
+	st := &vaultSessionState{}
+	actual, _ := globalVaultStates.LoadOrStore(s, st)
+	return actual.(*vaultSessionState)
 }
 
 // StartVaultJanitor zeroes in-memory master keys after vaultIdleTTL of inactivity.

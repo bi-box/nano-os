@@ -29,6 +29,7 @@ import (
 	"nano/internal/tgbot"
 	"nano/internal/tools"
 	"nano/internal/tunnel"
+	"nano/internal/wake"
 	"nano/internal/web"
 
 	_ "time/tzdata"
@@ -60,12 +61,20 @@ func main() {
 		cmdRSS(args)
 	case "rtun":
 		cmdRtun(args)
+	case "img":
+		cmdImg(args)
 	case "monitor":
 		cmdMonitor(args)
 	case "ddns":
 		cmdDDNS(args)
 	case "vault":
 		cmdVault(args)
+	case "wake":
+		cmdWake(args)
+	case "s", "shortlink":
+		cmdShortlink(args)
+	case "site":
+		cmdSite(args)
 	case "backup":
 		cmdBackup(args)
 	case "decrypt-backup", "s3-decrypt":
@@ -110,6 +119,7 @@ func printHelp() {
   diag <trace|ports|whois> ...         网络诊断箱：TCP 逐跳追踪 / 端口连通矩阵 / WHOIS 域名到期
   rss <add|list|fetch|items|read|rm|digest>  RSS/Atom 订阅聚合阅读器（流式解析、去重、摘要输出）
   rtun <keygen|server|client>           纯 Go 反向隧道：公网服务端 + 内网客户端多路复用转发（替代 frpc / ssh -R）
+  img <info|resize|thumb|compress|batch> 超轻图片压缩/缩略图：JPEG 直接在 YCbCr 平面重采样（不分配 RGBA），像素上限+RSS 自保护
   monitor --once [--data <目录>]        立即执行一轮监控巡检并打印存活/延迟/TLS 剩余天数（后台定时巡检随 serve 自动运行）
   ddns [--once | --ip] [--data <目录>]   DDNS 动态域名：检测本机公网 IPv4/IPv6 并自动更新 Cloudflare / 阿里云 DNS 的 A/AAAA 记录
                                          （--ip 仅探测并打印当前公网 IP；凭据与记录存 <data>/ddns.json 0600；后台定时检查随 serve 自动运行）
@@ -131,9 +141,19 @@ func cmdServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", envOr("NANO_LISTEN", ":80"), "listen address, e.g. :80 or 127.0.0.1:8080")
 	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "data directory on real disk (NOT /tmp)")
+	mode := fs.String("mode", "full", "panel mode: full|tasks|media|vault|ops|studio")
+	noTunnel := fs.Bool("no-tunnel", false, "skip tunnel auto-restore")
+	idleExec := fs.String("idle-exec", "", "hub binary to exec back to when idle")
+	idleSec := fs.Int64("idle-sec", 180, "idle seconds before exec back to hub")
 	fs.Parse(args)
 
-	core.TuneRuntime(16 << 20)
+	m := strings.ToLower(strings.TrimSpace(*mode))
+	if m == "" {
+		m = "full"
+	}
+	core.DisableBinaryReadahead()
+	core.ReclaimCgroupPageCache(true)
+	core.TuneRuntime(2 << 20)
 	absData, err := filepath.Abs(*dataDir)
 	if err != nil {
 		fatal("data dir: %v", err)
@@ -146,47 +166,72 @@ func cmdServe(args []string) {
 	if err != nil {
 		fatal("open store: %v", err)
 	}
-	dlSvc := dl.NewService(func() dl.Config {
-		var s store.Settings
-		st.View(func(d *store.Data) { s = d.Settings })
-		return dl.Config{
-			BilibiliCookie: s.BilibiliCookie,
-			YouTubeCookie:  s.YouTubeCookie,
-			YouTubePoToken: s.YouTubePoToken,
-			ProxyURL:       s.DownloadProxy,
-		}
-	})
-	sc := sched.New(st, dlSvc)
-	srv, initialPw, err := web.NewServer(st, sc, dlSvc, *addr, os.Getenv("NANO_ADMIN_PASSWORD"))
+	srv, initialPw, err := web.NewServerWithMode(st, *addr, os.Getenv("NANO_ADMIN_PASSWORD"), m)
 	if err != nil {
 		fatal("init web server: %v", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "[nano] %s %s (%s) starting on %s, data=%s\n", core.Name, core.Version, core.Codename, *addr, absData)
+	fmt.Fprintf(os.Stderr, "[nano] %s %s (%s, mode=%s) starting on %s, data=%s\n", core.Name, core.Version, core.Codename, m, *addr, absData)
 	if initialPw != "" {
 		fmt.Fprintf(os.Stderr, "[nano] INITIAL ADMIN PASSWORD (save it now): %s\n", initialPw)
+	}
+
+	var sc *sched.Service
+	if m == "full" || m == "tasks" || m == "ops" {
+		sc = sched.New(st, nil)
+		srv.SetSched(sc)
+	}
+	if m == "full" || m == "media" {
+		dlSvc := dl.NewService(func() dl.Config {
+			var s store.Settings
+			st.View(func(d *store.Data) { s = d.Settings })
+			return dl.Config{
+				BilibiliCookie: s.BilibiliCookie,
+				YouTubeCookie:  s.YouTubeCookie,
+				YouTubePoToken: s.YouTubePoToken,
+				ProxyURL:       s.DownloadProxy,
+			}
+		})
+		srv.SetDL(dlSvc)
 	}
 
 	tm := tunnel.NewManager(absData)
 	srv.SetTunnelManager(tm)
 	defer tm.ShutdownChild()
+	if *idleExec != "" {
+		core.StartIdleExec(*idleSec, *idleExec,
+			[]string{*idleExec, "hub", "--addr", *addr, "--data", *dataDir},
+			func() {
+				wake.Refresh(absData)
+				tm.ShutdownChild()
+			})
+	}
 
 	guardCtx, cancelGuards := context.WithCancel(context.Background())
 	runner.EnsureKernelMemHigh() // kernel-native cgroup throttle protects daemon/sshd even before first job
 	defer cancelGuards()
-	sysmon.StartSSHDGuard(guardCtx)
-	// Telegram Bot long-polling control (only active when configured & enabled).
-	go srv.StartTGBot(guardCtx)
-	go srv.StartDropCleaner(guardCtx)
-	go srv.StartMonitor(guardCtx)
-	go srv.StartDDNS(guardCtx)
-	go srv.StartVaultJanitor(guardCtx)
-
-	sc.Start()
-	go func() {
-		time.Sleep(1 * time.Second)
-		tm.RestoreOnBoot()
-	}()
+	core.StartPageCacheJanitor(guardCtx, envOr("NANO_BIN_DIR", filepath.Dir(absData)))
+	if m == "full" || m == "ops" {
+		sysmon.StartSSHDGuard(guardCtx)
+		go srv.StartMonitor(guardCtx)
+		go srv.StartDDNS(guardCtx)
+	}
+	if m == "full" || m == "studio" {
+		go srv.StartTGBot(guardCtx)
+		go srv.StartDropCleaner(guardCtx)
+	}
+	if m == "full" || m == "vault" {
+		go srv.StartVaultJanitor(guardCtx)
+	}
+	if sc != nil {
+		sc.Start()
+	}
+	if !*noTunnel && (m == "full" || m == "ops") {
+		go func() {
+			time.Sleep(1 * time.Second)
+			tm.RestoreOnBoot()
+		}()
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 
@@ -200,13 +245,13 @@ func cmdServe(args []string) {
 	case s := <-sigCh:
 		fmt.Fprintf(os.Stderr, "[nano] received %s, shutting down gracefully...\n", s)
 		cancelGuards()
-		// Stop job supervision and memguard interference FIRST so running jobs are reported as
-		// "stopped" promptly, while HTTP connections drain concurrently in the background.
 		runner.SetGuardSuspended(true)
 		tm.ShutdownChild()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		go func() { _ = srv.Shutdown(ctx) }()
-		sc.Shutdown()
+		if sc != nil {
+			sc.Shutdown()
+		}
 		cancel()
 	}
 }
@@ -231,6 +276,11 @@ func cmdDL(args []string) {
 	filename := fs.String("filename", "", "override output filename")
 	minFreeMB := fs.Int("min-free-mb", 128, "minimum free disk space in MiB to preserve")
 	streamStdout := fs.Bool("stream", false, "stream media directly to stdout")
+	pushWebDAV := fs.String("push-webdav", "", "zero-disk stream push to WebDAV endpoint URL")
+	davUser := fs.String("dav-user", os.Getenv("NANO_WEBDAV_USER"), "WebDAV username")
+	davPass := fs.String("dav-pass", os.Getenv("NANO_WEBDAV_PASS"), "WebDAV password")
+	pushS3 := fs.Bool("push-s3", false, "zero-disk stream push to configured S3/R2/B2 target")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "data dir for S3/WebDAV config")
 	sessdata := fs.String("sessdata", "", "Bilibili SESSDATA cookie")
 	proxy := fs.String("proxy", "", "http:// or socks5:// proxy for downloads")
 	quiet := fs.Bool("quiet-banner", false, "suppress extra banner")
@@ -238,6 +288,7 @@ func cmdDL(args []string) {
 	norm := normalizeFlagsFirst(args, map[string]bool{
 		"o": true, "save-dir": true, "opt": true, "filename": true,
 		"min-free-mb": true, "sessdata": true, "proxy": true,
+		"push-webdav": true, "dav-user": true, "dav-pass": true, "data": true,
 	})
 	fs.Parse(norm)
 
@@ -257,6 +308,31 @@ func cmdDL(args []string) {
 	rawURL := urls[0]
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	if *pushWebDAV != "" {
+		logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
+		res, err := svc.PushWebDAV(ctx, rawURL, *optID, dl.WebDAVConfig{
+			Endpoint: *pushWebDAV, Username: *davUser, Password: *davPass,
+		}, *filename, logf)
+		if err != nil {
+			fatal("WebDAV push failed: %v", err)
+		}
+		fmt.Printf("%s (%s, %s)\n", res.Target, core.FormatBytes(uint64(res.Bytes)), res.Elapsed)
+		return
+	}
+	if *pushS3 {
+		tgt, err := s3.LoadTarget(*dataDir)
+		if err != nil || tgt == nil {
+			fatal("S3 target not configured in %s/backup_target.json", *dataDir)
+		}
+		logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
+		res, err := svc.PushS3(ctx, rawURL, *optID, *tgt, *filename, 0, logf)
+		if err != nil {
+			fatal("S3 push failed: %v", err)
+		}
+		fmt.Printf("%s (%s, %s)\n", res.Target, core.FormatBytes(uint64(res.Bytes)), res.Elapsed)
+		return
+	}
 
 	if *streamStdout {
 		sp, err := svc.OpenStream(ctx, rawURL, *optID, "")
@@ -552,34 +628,7 @@ func cmdSys(args []string) {
 	fmt.Printf("disk tmp=%s\n", os.TempDir())
 }
 
-func cmdSandboxRun(args []string) {
-	fs := flag.NewFlagSet("__run", flag.ExitOnError)
-	fsize := fs.Int("fsize-mb", 0, "RLIMIT_FSIZE in MiB")
-	cpuSec := fs.Int("cpu-sec", 0, "RLIMIT_CPU seconds")
-	nofile := fs.Int("nofile", 1024, "RLIMIT_NOFILE")
-	// Find separator "--" to handle inner command flags cleanly.
-	dashIdx := -1
-	for i, a := range args {
-		if a == "--" {
-			dashIdx = i
-			break
-		}
-	}
-	if dashIdx >= 0 {
-		_ = fs.Parse(args[:dashIdx])
-		args = args[dashIdx+1:]
-	} else {
-		_ = fs.Parse(args)
-		args = fs.Args()
-	}
-	if len(args) == 0 {
-		fatal("__run requires command after --")
-	}
-	if err := runner.SandboxExec(args, *fsize, *cpuSec, *nofile); err != nil {
-		fmt.Fprintf(os.Stderr, "exec failed: %v\n", err)
-		os.Exit(127)
-	}
-}
+func cmdSandboxRun(args []string) { runner.RunSandboxCLI(args) }
 
 // cmdAPI talks to the local running daemon over loopback HTTP.
 func cmdAPI(args []string) {

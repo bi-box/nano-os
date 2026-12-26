@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"nano/internal/core"
 )
 
 type Task struct {
@@ -123,12 +125,12 @@ type Data struct {
 }
 
 type Store struct {
-	mu      sync.RWMutex
-	dir     string
-	path    string
-	data    Data
-	envHash    uint64 // content hash of the last-written env.sh; avoids redundant disk writes/dirty pages
-	envWritten bool   // distinguishes "never written" from a legitimate zero hash
+	mu         sync.RWMutex
+	dir        string
+	path       string
+	data       Data
+	envHash    uint64    // content hash of the last-written env.sh; avoids redundant disk writes/dirty pages
+	envWritten bool      // distinguishes "never written" from a legitimate zero hash
 	countsPool sync.Pool // reusable task->count maps for pruneRunsLocked (steady-state zero allocs)
 }
 
@@ -159,7 +161,16 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s.normalizeLocked()
+	// Recover interrupted runs BEFORE pruning: pruneRuns skips status running/queued,
+	// so crash leftovers must be marked interrupted first or nothing gets pruned.
 	changed := s.recoverInterruptedLocked()
+	pruned := s.pruneRunsLocked()
+	for _, p := range pruned {
+		_ = os.Remove(p)
+	}
+	if len(pruned) > 0 {
+		changed = true
+	}
 	// Clean dedicated tmp dir on boot (crash leftovers). Everything inside s.dir/tmp belongs to nano.
 	if entries, err := os.ReadDir(s.TmpDir()); err == nil {
 		for _, e := range entries {
@@ -172,6 +183,7 @@ func Open(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
+	core.FadviseDontNeed(s.path)
 	return s, nil
 }
 
@@ -345,8 +357,18 @@ func (s *Store) saveLocked() error {
 // pruneRunsLocked removes run records beyond KeepRunsPerTask per task and the
 // global ceiling. Most Update calls have nothing to prune, so it does a cheap
 // counting pass first and allocates zero slices/maps for items in the common case.
+// pruneTaskKey groups ad-hoc web terminal runs under one pseudo task ID: each
+// terminal command gets a unique timestamp TaskID, which would otherwise defeat
+// per-task pruning and accumulate thousands of runs in memory and state.json.
+func pruneTaskKey(tid string) string {
+	if strings.HasPrefix(tid, "terminal:") {
+		return "__terminal__"
+	}
+	return tid
+}
+
 func (s *Store) pruneRunsLocked() []string {
-	const globalCap = 6000
+	const globalCap = 200
 	keepPerTask := s.data.Settings.KeepRunsPerTask
 	if keepPerTask <= 0 {
 		keepPerTask = 30
@@ -367,13 +389,14 @@ func (s *Store) pruneRunsLocked() []string {
 	var overTasks map[string]bool
 	overGlobal := len(s.data.Runs) > globalCap
 	for _, r := range s.data.Runs {
-		n := counts[r.TaskID] + 1
-		counts[r.TaskID] = n
+		key := pruneTaskKey(r.TaskID)
+		n := counts[key] + 1
+		counts[key] = n
 		if n > keepPerTask {
 			if overTasks == nil {
 				overTasks = make(map[string]bool, 8)
 			}
-			overTasks[r.TaskID] = true
+			overTasks[key] = true
 		}
 	}
 	if len(overTasks) == 0 && !overGlobal {
@@ -404,8 +427,9 @@ func (s *Store) pruneRunsLocked() []string {
 		all = make([]item, 0, len(s.data.Runs))
 	}
 	for id, r := range s.data.Runs {
-		if overTasks[r.TaskID] {
-			byTask[r.TaskID] = append(byTask[r.TaskID], item{id, r.StartedAt})
+		key := pruneTaskKey(r.TaskID)
+		if overTasks[key] {
+			byTask[key] = append(byTask[key], item{id, r.StartedAt})
 		}
 		if overGlobal {
 			all = append(all, item{id, r.StartedAt})

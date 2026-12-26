@@ -113,3 +113,9 @@ ls -lh build/nano-linux-amd64
    - `parseYouTube` 的 `ANDROID 20.x` player API 请求必须显式 `Accept-Encoding: identity`（否则 Go TLS 指纹 + gzip 触发 `LOGIN_REQUIRED`），并对 `LOGIN_REQUIRED` / 签名 403 做 3 次短退避重试；全 `LOGIN_REQUIRED` 时提前停止，不要轰炸 6 档已封的 `ANDROID_VR`。
    - 超过 5 MiB 的视频在当前出口被匿名风控时**无法完整下载**，需用户自己的 YouTube Cookie（面板「设置 → YouTube Cookie」）或等 IP 信誉恢复；不要向用户承诺免 Cookie 无限高清。
    - `SaveToFile` 有 25s 零数据滴流看门狗（`saveStallTimeout`），超时主动关连接并按 `.part` Range 断点续传，不要把 `Read` 循环改回无看门狗版本。
+
+9. **无 SSH 下的服务重启纪律（2026-12-26 实测血泪，务必遵守）**：
+   - 网页终端 `POST /api/terminal` 的命令结束时 runner 会**按进程组回收**，且 `nano` 是终端 shell 的父进程、`supervise-daemon` 是 `nano` 的父进程。因此在终端里直接 `rc-service nano restart` 或 `kill $(cat /run/nano.pid)`（该 pidfile 里是 **supervise-daemon** 的 PID）会连监督进程一起杀掉，导致服务停在 stopped、端口 80 秒 RST（`Empty reply from server`），只能再走一次带外重启。
+   - 正确做法：`scripts/dev/deploy_hub_c.py --install` 现在用 `setsid sh -c 'sleep 2; mv ...; rc-service nano restart' </dev/null >/dev/null 2>&1 &` 把重启放到独立会话里，终端命令立即返回，重启在 pgroup 回收之后照常完成，约 2~4 秒后 `/api/health` 回到 `mode=hub`。**不要改回在终端里同步执行 `rc-service nano restart`**。
+   - 全功能面板的闲置回切（`core.StartIdleExec`）依赖 `core.TouchActivity()`，而它挂在 HTTP 中间件上：**任何**请求（包括我自己探测 `/api/health`）都会重置 180s 计时。想观察回切就别轮询；要立即回切用上述 `setsid` 重启即可。
+   - 部署期间若机器短暂失联，先耐心等 1~2 分钟并复查 `api.fuckip.me/api/v1/vms` 的 `status`；确认 `running` 但端口持续 Empty reply 才走带外重启。

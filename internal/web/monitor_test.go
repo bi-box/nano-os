@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_studio
+
 package web
 
 import (
@@ -89,7 +91,7 @@ func TestMonitorAPIAuthPublicSanitizationAndCRUD(t *testing.T) {
 	}
 
 	// 6. Invalid URL rejected.
-	code, _, _ = doReq(t, client, "POST", ts.URL+"/api/monitor", `{"url":"ftp://bad"}` , ck, ts.URL)
+	code, _, _ = doReq(t, client, "POST", ts.URL+"/api/monitor", `{"url":"ftp://bad"}`, ck, ts.URL)
 	if code != http.StatusBadRequest {
 		t.Fatalf("ftp:// monitor URL accepted, got %d", code)
 	}

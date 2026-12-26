@@ -2,38 +2,38 @@ name: release
 
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: 'Tag name to publish (e.g. v0.1.0)'
-        required: true
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: tests
+      - name: Install Zig 0.13.0 (static musl C Core cross-compiler)
         run: |
-          go vet ./...
-          go test ./...
-      - name: cross-compile static binaries
+          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C /tmp
+          echo "/tmp/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
+          /tmp/zig-linux-x86_64-0.13.0/zig version
+      - name: Test & build dual-arch 2-binary NanoOS release bundles
         run: |
-          mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o dist/nano-linux-amd64 ./cmd/nano
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o dist/nano-linux-arm64 ./cmd/nano
-          cd dist && sha256sum nano-linux-* > SHA256SUMS.txt && cd ..
-      - name: publish release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag_name || github.ref_name }}
-        run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
-          gh release upload "$TAG" dist/nano-linux-amd64 dist/nano-linux-arm64 dist/SHA256SUMS.txt --clobber
+          go run scripts/build.go --test --release
+          ls -lh build/dist/
+          cat build/dist/SHA256SUMS
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            build/dist/nano-linux-amd64.tar.gz
+            build/dist/nano-linux-arm64.tar.gz
+            build/dist/install.sh
+            build/dist/SHA256SUMS

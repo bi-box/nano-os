@@ -6,80 +6,142 @@
 <title>NanoEngine · 纳米工程</title>
 <style>
 :root {
-  --bg: #0f1218; --panel: #171b24; --panel2: #1f2533; --border: #2b3345;
-  --text: #e8ecf4; --muted: #95a0b8; --accent: #4f8cff; --accent2: #2bd9a7;
-  --danger: #ff5d6c; --warn: #ffb547; --ok: #2bd9a7;
+  --bg: #0a0a0d; --bg2: #121217;
+  --glow: radial-gradient(880px 380px at 55% -12%, rgba(16,185,129,.09), transparent 62%), radial-gradient(640px 340px at 95% 5%, rgba(99,102,241,.07), transparent 60%);
+  --panel: rgba(20,20,25,.84); --panel-s: #141419; --panel2: #1b1b22;
+  --border: rgba(255,255,255,.08); --border2: rgba(255,255,255,.18);
+  --hi: inset 0 1px 0 rgba(255,255,255,.06);
+  --sh: 0 2px 6px rgba(0,0,0,.35), 0 14px 36px -22px rgba(0,0,0,.82);
+  --text: #f4f4f6; --muted: #8f909e; --accent: #10b981; --accent2: #34d399;
+  --inv-bg: #f4f4f6; --inv-tx: #0a0a0d;
+  --danger: #f43f5e; --warn: #f59e0b; --ok: #10b981;
+  --radius: 14px;
+}
+:root[data-theme="light"] {
+  --bg: #f6f6f3; --bg2: #efefec;
+  --glow: radial-gradient(880px 380px at 55% -12%, rgba(16,185,129,.07), transparent 62%), radial-gradient(640px 340px at 95% 5%, rgba(99,102,241,.05), transparent 60%);
+  --panel: rgba(255,255,255,.9); --panel-s: #ffffff; --panel2: #f1f1ee;
+  --border: rgba(24,24,27,.09); --border2: rgba(24,24,27,.22);
+  --hi: inset 0 1px 0 rgba(255,255,255,.95);
+  --sh: 0 1px 3px rgba(24,24,27,.05), 0 12px 28px -18px rgba(24,24,27,.16);
+  --text: #18181b; --muted: #71717a; --accent: #059669; --accent2: #10b981;
+  --inv-bg: #18181b; --inv-tx: #fafafa;
+  --danger: #e11d48; --warn: #d97706; --ok: #059669;
 }
 @media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f4f6fb; --panel: #ffffff; --panel2: #f0f3f9; --border: #dfe4ef;
-    --text: #1b2233; --muted: #5c6880; --accent: #2563eb; --accent2: #059669;
+  :root:not([data-theme="dark"]) {
+    --bg: #f6f6f3; --bg2: #efefec;
+    --glow: radial-gradient(880px 380px at 55% -12%, rgba(16,185,129,.07), transparent 62%), radial-gradient(640px 340px at 95% 5%, rgba(99,102,241,.05), transparent 60%);
+    --panel: rgba(255,255,255,.9); --panel-s: #ffffff; --panel2: #f1f1ee;
+    --border: rgba(24,24,27,.09); --border2: rgba(24,24,27,.22);
+    --hi: inset 0 1px 0 rgba(255,255,255,.95);
+    --sh: 0 1px 3px rgba(24,24,27,.05), 0 12px 28px -18px rgba(24,24,27,.16);
+    --text: #18181b; --muted: #71717a; --accent: #059669; --accent2: #10b981;
+    --inv-bg: #18181b; --inv-tx: #fafafa;
+    --danger: #e11d48; --warn: #d97706; --ok: #059669;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 13.5px/1.55 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background-color: var(--bg); background-image: var(--glow), radial-gradient(rgba(255,255,255,.04) 1px, transparent 1px); background-size: 100% 100%, 22px 22px; background-attachment: fixed; color: var(--text); -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace; font-size: .92em; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 1.5px 5.5px; }
 .hidden { display: none !important; }
-button, .btn { cursor: pointer; border: 1px solid var(--border); background: var(--panel2); color: var(--text); border-radius: 7px; padding: 6px 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 5px; transition: .12s; }
-button:hover, .btn:hover { border-color: var(--accent); }
-button.primary, .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-button.danger { color: var(--danger); }
-button.sm { padding: 3px 8px; font-size: 12px; }
-button:disabled { opacity: .5; cursor: not-allowed; }
-input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; font-size: 13px; width: 100%; font-family: inherit; }
-textarea.code, pre.code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
-textarea { resize: vertical; min-height: 70px; }
-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-.row > .col { flex: 1; min-width: 150px; }
+::selection { background: rgba(16,185,129,.22); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
 .layout { display: flex; min-height: 100vh; }
-.sidebar { width: 215px; background: var(--panel); border-right: 1px solid var(--border); padding: 18px 12px; position: sticky; top: 0; height: 100vh; flex-shrink: 0; }
-.brand { font-weight: 700; font-size: 18px; padding: 4px 10px 16px; letter-spacing: .3px; }
-.brand span { color: var(--accent); }
-.brand small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
-.nav-item { display: block; width: 100%; text-align: left; padding: 9px 12px; margin-bottom: 4px; border-radius: 8px; border: none; background: transparent; color: var(--muted); font-size: 14px; }
-.nav-item.active, .nav-item:hover { background: var(--panel2); color: var(--text); }
-.nav-item.active { box-shadow: inset 3px 0 0 var(--accent); color: var(--accent); font-weight: 600; }
-.main { flex: 1; padding: 22px 26px; max-width: 1400px; min-width: 0; }
-.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
-.topbar h1 { font-size: 20px; margin: 0; }
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 16px; }
-.metric { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 15px 16px; }
-.metric .k { color: var(--muted); font-size: 12px; }
-.metric .v { font-size: 23px; font-weight: 700; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+.sidebar { width: 210px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 18px 12px 14px; background: var(--panel); border-right: 1px solid var(--border); backdrop-filter: blur(18px); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 18px; font-weight: 680; font-size: 15px; letter-spacing: -.25px; }
+.brand-logo { width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: 14px; background: linear-gradient(145deg, var(--accent), #818cf8); color: #fff; box-shadow: 0 6px 18px -6px rgba(16,185,129,.5); }
+.brand-text { line-height: 1.2; min-width: 0; }
+.brand-text > span { color: var(--muted); font-weight: 500; }
+.brand small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px; font-family: ui-monospace, Consolas, monospace; }
+.nav-item { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 8px 11px; margin-bottom: 2px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; transition: all .15s ease; box-shadow: none; }
+.nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: .72; transition: opacity .15s; }
+.nav-item:hover { background: var(--panel2); color: var(--text); transform: none; }
+.nav-item.active { background: var(--panel2); color: var(--text); border-color: var(--border); font-weight: 600; box-shadow: var(--hi); }
+.nav-item.active::before { content: ""; position: absolute; left: -1px; top: 7px; bottom: 7px; width: 3px; border-radius: 99px; background: var(--accent); }
+.nav-item.active svg { opacity: 1; color: var(--accent); }
+.nav-sep { flex: 1; }
+.sidebar-footer { padding: 11px 2px 0; border-top: 1px solid var(--border); }
+.main { flex: 1; min-width: 0; padding: 30px 36px 64px; max-width: 1120px; margin: 0 auto; }
+.page { animation: fade .2s cubic-bezier(.22,1,.36,1); }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.topbar h1 { font-size: 21px; font-weight: 680; letter-spacing: -.4px; margin: 0; }
+.subtabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 4px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--border); margin-bottom: 18px; width: fit-content; max-width: 100%; }
+.subtabs button { border: 0; background: transparent; box-shadow: none; color: var(--muted); padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 550; }
+.subtabs button:hover { color: var(--text); transform: none; }
+.subtabs button.on { background: var(--inv-bg); color: var(--inv-tx); font-weight: 600; }
+.tab-off { display: none !important; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 22px 24px; margin-bottom: 16px; box-shadow: var(--hi), var(--sh); backdrop-filter: blur(14px); }
+.card h3 { margin: 0 0 14px; font-size: 15px; font-weight: 640; letter-spacing: -.2px; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.metric { background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; box-shadow: var(--hi), var(--sh); backdrop-filter: blur(14px); transition: border-color .18s, transform .18s; }
+.metric:hover { border-color: var(--border2); transform: translateY(-2px); }
+.metric .k { font-size: 11.5px; font-weight: 550; color: var(--muted); }
+.metric .v { font-size: 23px; font-weight: 680; letter-spacing: -.45px; margin: 6px 0 3px; font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
 .metric .s { font-size: 12px; color: var(--muted); }
-.bar { height: 6px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 8px; }
-.bar > i { display: block; height: 100%; background: var(--accent2); }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
-.b-success { background: rgba(43,217,167,.15); color: var(--ok); }
-.b-failed, .b-oom_killed, .b-timeout { background: rgba(255,93,108,.15); color: var(--danger); }
-.b-running, .b-queued { background: rgba(79,140,255,.16); color: var(--accent); }
-.b-stopped, .b-interrupted { background: rgba(255,181,71,.15); color: var(--warn); }
-.b-gray { background: var(--panel2); color: var(--muted); }
+.bar { height: 5px; border-radius: 99px; background: var(--panel2); overflow: hidden; margin-top: 10px; }
+.bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--ok), #34d399); transition: width .45s cubic-bezier(.22,1,.36,1); }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2.5px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; border: 1px solid transparent; }
+.b-success { background: rgba(16,185,129,.12); color: var(--ok); border-color: rgba(16,185,129,.28); }
+.b-failed, .b-oom_killed, .b-timeout { background: rgba(244,63,94,.12); color: var(--danger); border-color: rgba(244,63,94,.28); }
+.b-running, .b-queued { background: rgba(56,189,248,.12); color: #38bdf8; border-color: rgba(56,189,248,.28); }
+.b-stopped, .b-interrupted { background: rgba(245,158,11,.12); color: var(--warn); border-color: rgba(245,158,11,.28); }
+.b-gray { background: var(--panel2); color: var(--muted); border-color: var(--border); }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
-tr:last-child td { border-bottom: none; }
+th { text-align: left; padding: 10px; font-size: 11.5px; font-weight: 550; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
+td { padding: 10.5px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr { transition: background .12s; }
+tbody tr:hover { background: var(--panel2); }
 .wrap-scroll { overflow-x: auto; }
-pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 10px; max-height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin: 10px 0 0; }
-@media (prefers-color-scheme: light) { pre.logbox { background: #111827; color: #e5e7eb; } }
+button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 550; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 9px; padding: 6.5px 12px; box-shadow: var(--hi); transition: all .15s ease; }
+button:hover, .btn:hover { border-color: var(--border2); transform: translateY(-1px); }
+button:active, .btn:active { transform: none; }
+button.primary, .btn.primary { background: var(--inv-bg); border-color: transparent; color: var(--inv-tx); }
+button.primary:hover, .btn.primary:hover { opacity: .88; }
+button.danger { color: var(--danger); border-color: rgba(244,63,94,.3); background: rgba(244,63,94,.06); }
+button.danger:hover { background: rgba(244,63,94,.14); }
+button.sm { padding: 4.5px 9.5px; font-size: 12px; border-radius: 7.5px; }
+button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input, select, textarea { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 8px 11px; font-size: 13px; width: 100%; font-family: inherit; transition: border-color .15s, box-shadow .15s; outline: none; }
+input:focus, select:focus, textarea:focus { border-color: var(--border2); box-shadow: 0 0 0 3px rgba(16,185,129,.12); }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+textarea { resize: vertical; min-height: 70px; }
+textarea.code, pre.code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
+label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.row > .col { flex: 1; min-width: 150px; }
 .muted { color: var(--muted); font-size: 12px; }
+.empty { text-align: center; padding: 24px; color: var(--muted); }
+.warn-box { padding: 10px 12px; border-radius: 9px; background: rgba(245,158,11,.1); border: 1px solid rgba(245,158,11,.25); color: var(--warn); font-size: 12.5px; margin: 8px 0; }
+pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; border-radius: 10px; border: 1px solid var(--border); max-height: 460px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.6; margin: 10px 0 0; }
 .toast-wrap { position: fixed; top: 16px; right: 16px; z-index: 100; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
-.toast { padding: 11px 14px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 13px; word-break: break-word; }
-.toast.err { border-left: 4px solid var(--danger); }
-.toast.ok { border-left: 4px solid var(--ok); }
-.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
-.modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 760px; max-height: 90vh; overflow: auto; padding: 20px; }
-.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-.login-card { width: 380px; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 30px; }
-.warn-box { padding: 10px 12px; border-radius: 8px; background: rgba(255,181,71,.12); color: var(--warn); font-size: 12.5px; margin: 8px 0; }
+.toast { padding: 11px 15px; border-radius: 10px; background: var(--panel-s); border: 1px solid var(--border2); box-shadow: var(--sh); font-size: 13px; word-break: break-word; animation: fade .18s ease; }
+.toast.err { border-left: 3px solid var(--danger); }
+.toast.ok { border-left: 3px solid var(--ok); }
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); backdrop-filter: blur(4px); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal { background: var(--panel-s); border: 1px solid var(--border); border-radius: 16px; width: 100%; max-width: 760px; max-height: 90vh; overflow: auto; padding: 22px; box-shadow: var(--hi), var(--sh); animation: fade .18s ease; }
+.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--glow), var(--bg); }
+.login-card { width: 364px; max-width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 28px 26px; box-shadow: var(--hi), var(--sh); backdrop-filter: blur(16px); }
+.hide-mobile { }
 @media (max-width: 820px) {
   .layout { flex-direction: column; }
-  .sidebar { width: 100%; height: auto; position: static; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px; }
-  .brand { width: 100%; padding: 4px 8px 8px; }
-  .nav-item { width: auto; margin-bottom: 0; padding: 6px 10px; font-size: 13px; }
-  .main { padding: 14px; }
+  .sidebar { width: 100%; height: auto; position: static; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; padding: 10px; border-right: none; border-bottom: 1px solid var(--border); }
+  .brand { width: 100%; padding: 2px 6px 6px; }
+  .nav-item { width: auto; margin: 0; padding: 6px 10px; font-size: 12.5px; }
+  .nav-item.active::before { display: none; }
+  .nav-item svg { width: 15px; height: 15px; }
+  .sidebar-footer { margin: 0 0 0 auto; padding: 0; border: none; }
+  .main { padding: 16px 14px 30px; }
+  .topbar h1 { font-size: 18px; }
+  .hide-mobile { display: none !important; }
 }
 </style>
 </head>
@@ -87,51 +149,70 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
 <div id="toastWrap" class="toast-wrap"></div>
 
 <div id="loginView" class="login-wrap hidden">
-  <form class="login-card" id="loginForm">
-    <div class="brand" style="padding-left:0">Nano<span>Engine</span><small>纳米工程 · 1C 64MB 极限工具中枢</small></div>
-    <p class="muted">请输入管理员密码登录控制台</p>
-    <input type="password" id="loginPw" placeholder="管理员密码" autocomplete="current-password" required autofocus>
+  <form class="login-card" id="loginForm" style="text-align:center">
+    <div class="brand-logo" style="margin:0 auto 12px">N</div>
+    <h2 style="margin:0 0 4px;font-size:19px">NanoOS</h2>
+    <p class="muted" style="margin:0 0 18px">输入密码解锁控制台</p>
+    <input type="password" id="loginPw" placeholder="管理员密码" autocomplete="current-password" required autofocus style="text-align:center">
     <div id="loginErr" style="color:var(--danger);font-size:12px;margin:8px 0" class="hidden"></div>
-    <button class="primary" style="width:100%;justify-content:center;margin-top:14px;padding:10px" type="submit">登 录</button>
+    <button class="primary" style="width:100%;justify-content:center;margin-top:12px;padding:10px" type="submit">解锁</button>
   </form>
 </div>
 
 <div id="appView" class="layout hidden">
   <aside class="sidebar">
-    <div class="brand">Nano<span>Engine</span><small>纳米工程 v<span id="verText">0.1</span></small></div>
-    <button class="nav-item active" data-page="overview">⚡ 概览</button>
-    <button class="nav-item" data-page="tasks">⏱ 定时任务</button>
-    <button class="nav-item" data-page="runs">📜 运行日志</button>
-    <button class="nav-item" data-page="envs">🔑 环境变量</button>
-    <button class="nav-item" data-page="subs">📦 订阅拉库</button>
-    <button class="nav-item" data-page="files">📁 脚本文件</button>
-    <button class="nav-item" data-page="dl">🎬 视频解析下载</button>
-    <button class="nav-item" data-page="access">🌐 公网与终端</button>
-    <button class="nav-item" data-page="tools">🧰 小工具与设置</button>
-    <div style="margin-top:18px;padding:0 8px">
-      <button class="sm" id="logoutBtn" style="width:100%;justify-content:center">退出登录</button>
+    <div class="brand"><div class="brand-logo">N</div><div class="brand-text">NanoOS<small>v<span id="verText">0.4</span></small></div></div>
+    <button class="nav-item active" data-page="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>概览</button>
+    <button class="nav-item" data-page="tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 1.9"/></svg>定时任务</button>
+    <button class="nav-item" data-page="runs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>运行日志</button>
+    <button class="nav-item" data-page="envs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></svg>环境变量</button>
+    <button class="nav-item" data-page="subs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/></svg>订阅拉库</button>
+    <button class="nav-item" data-page="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>脚本文件</button>
+    <button class="nav-item" data-page="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>媒体下载</button>
+    <button class="nav-item" data-page="publish"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7-7L11.5 5.5"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7 7l1.5-1.5"/></svg>短链博客</button>
+    <button class="nav-item" data-page="integrate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>便签与隧道</button>
+    <button class="nav-item" data-page="studio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>内容与插件</button>
+    <button class="nav-item" data-page="access"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>公网与终端</button>
+    <button class="nav-item" data-page="tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 6.5a4 4 0 0 0-5.6 5L4 16.4V20h3.6l4.9-4.9a4 4 0 0 0 5-5.6l-2.6 2.6-2.4-2.4 2.5-2.6z"/></svg>工具与设置</button>
+    <div class="nav-sep"></div>
+    <div class="sidebar-footer">
+      <select id="panelSwitcher" class="hidden" onchange="if(this.value)switchPanel(this.value)" style="width:100%;margin-bottom:6px;padding:6.5px 8px;font-size:12px">
+        <option value="">切换工作区…</option>
+        <option value="hub">NanoOS 主页</option>
+        <option value="sys">系统</option>
+        <option value="files">文件</option>
+        <option value="shell">终端</option>
+        <option value="publish">短链博客</option>
+        <option value="net">网络工具</option>
+        <option value="tasks">定时任务</option>
+        <option value="media">媒体下载</option>
+        <option value="vault">密码库</option>
+        <option value="ops">运维监控</option>
+        <option value="studio">内容插件</option>
+        <option value="full">全功能</option>
+      </select>
+      <button class="sm primary hidden" id="returnHubBtn" style="width:100%;margin-bottom:6px" onclick="returnToHub()">返回主页</button>
+      <div class="row" style="gap:6px">
+        <button class="sm" style="flex:1" onclick="toggleTheme()">主题</button>
+        <button class="sm" id="logoutBtn" style="flex:1">退出</button>
+      </div>
     </div>
   </aside>
   <main class="main">
     <!-- Overview -->
     <section id="page-overview" class="page">
-      <div class="topbar"><h1>运行概览</h1><div class="row"><button class="sm" id="refreshOverviewBtn">刷新</button><span class="muted" id="srvTimeText"></span></div></div>
+      <div class="topbar"><h1>概览</h1><div class="row"><span class="muted" id="srvTimeText"></span><button class="sm" id="refreshOverviewBtn">刷新</button></div></div>
       <div class="grid4">
-        <div class="metric"><div class="k">cgroup 内存池（硬顶 64 MiB）</div><div class="v" id="mCgroupMem">-</div><div class="s" id="mCgroupDetail">-</div><div class="bar"><i id="mCgroupBar"></i></div></div>
-        <div class="metric"><div class="k">面板进程自身 RSS</div><div class="v" id="mDaemonRSS">-</div><div class="s">静态单二进制常驻内存</div></div>
-        <div class="metric"><div class="k">磁盘可用（overlay 1 GiB）</div><div class="v" id="mDisk">-</div><div class="s" id="mDiskDetail">-</div><div class="bar"><i id="mDiskBar"></i></div></div>
-        <div class="metric"><div class="k">执行队列</div><div class="v" id="mJobs">-</div><div class="s" id="mJobsDetail">-</div></div>
+        <div class="metric"><div class="k">容器内存</div><div class="v" id="mCgroupMem">-</div><div class="s"><span id="mCgroupDetail">-</span> · RSS <span id="mDaemonRSS">-</span></div><div class="bar"><i id="mCgroupBar"></i></div></div>
+        <div class="metric"><div class="k">可用磁盘</div><div class="v" id="mDisk">-</div><div class="s" id="mDiskDetail">-</div><div class="bar"><i id="mDiskBar"></i></div></div>
+        <div class="metric"><div class="k">定时任务</div><div class="v" id="mTasks">-</div><div class="s" id="mEnvSub">-</div></div>
+        <div class="metric"><div class="k">运行队列</div><div class="v" id="mJobs">-</div><div class="s" id="mJobsDetail">-</div></div>
       </div>
-      <div class="grid4">
-        <div class="metric"><div class="k">定时任务</div><div class="v" id="mTasks">-</div><div class="s">启用中自动调度</div></div>
-        <div class="metric"><div class="k">环境变量 / 订阅</div><div class="v" id="mEnvSub">-</div><div class="s" id="mLoad">-</div></div>
-      </div>
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px">
-          <strong>正在运行 / 最近任务</strong>
+      <div class="card" id="overviewRunsCard">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <strong>最近运行</strong>
           <div class="row">
-            <button class="sm primary" onclick="quickCreate('shell')">+ 新建定时任务</button>
-            <button class="sm" onclick="switchPage('dl')">🎬 解析视频</button>
+            <button class="sm primary" onclick="quickCreate('shell')">+ 新建任务</button>
           </div>
         </div>
         <div class="wrap-scroll" id="overviewRuns"></div>
@@ -143,12 +224,9 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
       <div class="topbar">
         <h1>定时任务</h1>
         <div class="row">
-          <input id="taskSearch" placeholder="搜索名称/命令..." style="width:200px" oninput="renderTasks()">
+          <input id="taskSearch" placeholder="搜索任务…" style="width:190px" oninput="renderTasks()">
           <button class="primary" onclick="openTaskModal()">+ 新建任务</button>
         </div>
-      </div>
-      <div class="card">
-        <div class="muted">兼容标准 5 位 Cron（分 时 日 月 周）、青龙 6 位 Cron（秒 分 时 日 月 周）、<code>@every 5m</code>、<code>@reboot</code>。沙箱默认单任务内存 RSS 限额 24MB，超限只杀任务，不影响面板和 SSH。</div>
       </div>
       <div class="card wrap-scroll"><table>
         <thead><tr><th>任务名称</th><th>Cron</th><th>下次运行</th><th>上次状态</th><th>开关</th><th>操作</th></tr></thead>
@@ -158,9 +236,9 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
 
     <!-- Runs -->
     <section id="page-runs" class="page hidden">
-      <div class="topbar"><h1>运行日志</h1><div class="row"><label style="margin:0"><input type="checkbox" id="runsAuto" checked style="width:auto"> 自动刷新</label><button class="sm" onclick="loadRuns()">立即刷新</button></div></div>
+      <div class="topbar"><h1>运行日志</h1><div class="row"><label style="margin:0"><input type="checkbox" id="runsAuto" checked style="width:auto"> 自动刷新</label><button class="sm" onclick="loadRuns()">刷新</button></div></div>
       <div class="card wrap-scroll"><table>
-        <thead><tr><th>时间</th><th>任务</th><th>触发</th><th>状态</th><th>耗时 / 峰值RSS</th><th>操作</th></tr></thead>
+        <thead><tr><th>时间</th><th>任务</th><th>触发</th><th>状态</th><th>耗时 / RSS</th><th>操作</th></tr></thead>
         <tbody id="runsBody"></tbody>
       </table></div>
       <div class="card hidden" id="logCard">
@@ -168,7 +246,7 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
           <strong id="logTitle">运行日志</strong>
           <div class="row">
             <span class="badge b-gray" id="logStatusBadge"></span>
-            <button class="sm danger" id="stopCurrentRunBtn">停止此任务</button>
+            <button class="sm danger" id="stopCurrentRunBtn">停止</button>
             <button class="sm" onclick="closeLogPanel()">关闭</button>
           </div>
         </div>
@@ -179,12 +257,11 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
     <!-- Env -->
     <section id="page-envs" class="page hidden">
       <div class="topbar"><h1>环境变量</h1><div class="row">
-        <button onclick="openEnvImport()">批量导入 KEY=VALUE</button>
-        <button class="primary" onclick="openEnvModal()">+ 新增变量</button>
+        <button onclick="openEnvImport()">批量导入</button>
+        <button class="primary" onclick="openEnvModal()">+ 新增</button>
       </div></div>
-      <div class="card"><div class="muted">启用的变量会自动注入到定时任务的子进程环境中，并写入 <code>data/env.sh</code>（脚本内可 <code>. /opt/nano/data/env.sh</code>）。任务若不勾选“继承全局环境变量”，可在任务里指定仅授权 <code>EnvAllow</code> 白名单变量——第三方脚本就拿不到你的 Cookie。</div></div>
       <div class="card wrap-scroll"><table>
-        <thead><tr><th>变量名</th><th>值（默认打码）</th><th>备注</th><th>启用</th><th>操作</th></tr></thead>
+        <thead><tr><th>变量名</th><th>值</th><th>备注</th><th>启用</th><th>操作</th></tr></thead>
         <tbody id="envsBody"></tbody>
       </table></div>
     </section>
@@ -192,10 +269,6 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
     <!-- Subs -->
     <section id="page-subs" class="page hidden">
       <div class="topbar"><h1>订阅拉库</h1><button class="primary" onclick="openSubModal()">+ 添加订阅</button></div>
-      <div class="card">
-        <div class="muted">支持 GitHub 仓库地址（自动拉取 <code>main</code> 回退 <code>master</code>，自动去掉仓库顶层目录）、直链 <code>.zip</code> 或单个脚本 <code>.sh</code> URL。带安全校验：拦截 Zip Slip、不落地软链接、限制解压大小、目录原子替换（拉取失败保留旧脚本）。</div>
-        <div class="warn-box">⚠️ 运行第三方仓库脚本前请审查代码。它们默认不继承你的全局环境变量（inherit_env=false），但任何能联网的脚本理论上都可外传同目录文件内容。容器内默认无 python3（脚本请用 busybox <code>sh</code> 或自带 <code>nano</code> 子命令；如需 python3 可自行 apk 安装并调低任务内存限额）。</div>
-      </div>
       <div class="card wrap-scroll"><table>
         <thead><tr><th>名称</th><th>来源</th><th>定时</th><th>上次同步</th><th>操作</th></tr></thead>
         <tbody id="subsBody"></tbody>
@@ -204,7 +277,7 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
 
     <!-- Files -->
     <section id="page-files" class="page hidden">
-      <div class="topbar"><h1>脚本文件管理</h1><div class="row"><button onclick="newFilePrompt()">+ 新建文件</button></div></div>
+      <div class="topbar"><h1>脚本文件</h1><div class="row"><button onclick="newFilePrompt()">+ 新建文件</button></div></div>
       <div class="card">
         <div class="row" style="margin-bottom:10px"><button class="sm" onclick="goDir('')">根目录</button><span class="muted" id="fileDirLabel">/</span></div>
         <div class="wrap-scroll"><table>
@@ -220,22 +293,34 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
 
     <!-- Downloader -->
     <section id="page-dl" class="page hidden">
-      <div class="topbar"><h1>视频解析与极速流</h1></div>
-      <div class="card">
-        <div class="row">
-          <input id="dlUrl" class="col" style="flex:3" placeholder="粘贴 B站 BV/av/b23.tv、YouTube 链接，甚至 App 整段分享文案 / 任意直链...">
-          <button class="primary" id="dlParseBtn" onclick="parseDL()">解析</button>
+      <div class="topbar"><h1>媒体下载</h1></div>
+      <div data-tab="解析下载">
+        <div class="card">
+          <div class="row">
+            <input id="dlUrl" class="col" style="flex:3" placeholder="粘贴 B站、YouTube、HLS .m3u8 或直链 URL…">
+            <button class="primary" id="dlParseBtn" onclick="parseDL()">解析</button>
+          </div>
         </div>
-        <div class="row" style="margin-top:8px">
-          <span class="muted">快速试一下：</span>
-          <button class="sm" onclick="el('dlUrl').value='https://www.bilibili.com/video/BV1sFUtzoErg';parseDL()">B站示例(720P)</button>
-          <button class="sm" onclick="el('dlUrl').value='https://www.youtube.com/watch?v=dQw4w9WgXcQ';parseDL()">YouTube 1080P</button>
-        </div>
-        <div class="muted" style="margin-top:8px">原理：解析分离的音视频流后，在服务器内存里实时无损合并为单个 <code>.mp4</code> 推送给你的浏览器——不占服务器 1GB 硬盘，不用 ffmpeg，不吃 tmpfs 内存。</div>
+        <div class="card hidden" id="dlResult"></div>
       </div>
-      <div class="card hidden" id="dlResult"></div>
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px"><strong>服务器已落盘文件</strong><div class="row"><span class="muted" id="dlDiskFree"></span><button class="sm" onclick="loadDownloads()">刷新</button></div></div>
+      <div class="card" data-tab="云端搬运">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <h3 style="margin:0">WebDAV / S3 搬运</h3>
+          <button class="sm" onclick="loadPushJobs()">刷新</button>
+        </div>
+        <div class="row">
+          <div class="col" style="flex:2"><label>WebDAV URL</label><input id="davEndpoint" placeholder="https://dav.example.com/dav"></div>
+          <div class="col"><label>用户名</label><input id="davUser" placeholder="可选"></div>
+          <div class="col"><label>密码</label><input id="davPass" type="password" autocomplete="new-password" placeholder="留空不变"></div>
+          <div style="align-self:flex-end"><button class="primary" onclick="saveWebDAV()">保存</button></div>
+        </div>
+        <div class="wrap-scroll" style="margin-top:14px"><table>
+          <thead><tr><th>目标</th><th>文件</th><th>状态</th><th>进度</th></tr></thead>
+          <tbody id="pushJobsBody"></tbody>
+        </table></div>
+      </div>
+      <div class="card" data-tab="本地文件">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">已落盘文件</h3><div class="row"><span class="muted" id="dlDiskFree"></span><button class="sm" onclick="loadDownloads()">刷新</button></div></div>
         <div class="wrap-scroll"><table>
           <thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
           <tbody id="downloadsBody"></tbody>
@@ -243,286 +328,389 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
       </div>
     </section>
 
-    <!-- Public Access & Terminal -->
-    <section id="page-access" class="page hidden">
-      <div class="topbar"><h1>公网访问与网页终端（无 IPv6 可用）</h1></div>
-      <div class="card">
-        <h3 style="margin-top:0">🌐 IPv4 公网 HTTPS 隧道</h3>
-        <p class="muted">家里宽带没有 IPv6 时，浏览器打不开 <code>http://[2602:...]:8745</code>。开启隧道后，小鸡主动向外发起一条加密 SSH 反向隧道，分配一个普通 IPv4 就能打开的 <code>https://</code> 地址（自带证书），无需装 cloudflared 或任何软件。隧道关闭时零内存占用，开启时约多用 2~3MB RSS。</p>
+    <!-- Publish -->
+    <section id="page-publish" class="page hidden">
+      <div class="topbar">
+        <h1>短链与博客</h1>
         <div class="row">
-          <div class="col"><label>隧道方式</label>
-            <select id="tunMode" onchange="el('tunCustomBox').classList.toggle('hidden', el('tunMode').value!=='custom')">
-              <option value="srv.us">srv.us 免费免注册（推荐，速度较快，自动生成密钥）</option>
-              <option value="localhost.run">localhost.run 免费免注册（备用，高峰期可能被限速）</option>
-              <option value="custom">自有 VPS SSH -R 私有隧道（流量不经第三方）</option>
-            </select>
-          </div>
-          <div class="col"><label>面板本地端口（默认 80）</label><input id="tunLocalPort" type="number" value="80" min="1" max="65535"></div>
+          <a class="btn sm" href="/site/" target="_blank" rel="noopener">静态站 ↗</a>
+          <a class="btn sm" href="/status" target="_blank" rel="noopener">状态页 ↗</a>
         </div>
-        <div id="tunCustomBox" class="row hidden" style="margin-top:10px">
-          <div class="col"><label>SSH 目标（例如 root@你的VPS_IP；需你已在鸡上配好到该 VPS 的免密密钥）</label><input id="tunTarget" placeholder="root@203.0.113.10"></div>
-          <div class="col"><label>远端转发映射（远端端口:本地端口）</label><input id="tunRemote" placeholder="8080:127.0.0.1:80"></div>
-        </div>
-        <div class="row" style="margin-top:12px">
-          <button class="primary" onclick="startTunnel()">开启公网隧道</button>
-          <button class="danger" onclick="stopTunnel()">停止隧道</button>
-          <button class="sm" onclick="loadTunnelStatus()">刷新状态</button>
-        </div>
-        <div class="warn-box">说明：srv.us / localhost.run 均为免费第三方中转服务（浏览器↔对方边缘走 HTTPS，对方↔小鸡走 SSH 加密；建议不要在面板里用弱密码，也不要与其他重要账号共用密码；免费隧道地址可能随服务方策略变化，重启隧道会换新地址）。追求完全私有与固定地址请选自有 VPS 模式。</div>
-        <div id="tunStatusBox" class="muted" style="margin-top:8px">尚未加载状态</div>
       </div>
-
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:8px">
-          <strong>💻 网页终端（无需 SSH、无需 IPv6；支持 cd 目录记忆与 ↑ 键历史）</strong>
+      <div class="card" data-tab="短链接">
+        <div class="row">
+          <div class="col" style="flex:2"><label>目标链接</label><input id="slUrl" placeholder="https://..."></div>
+          <div class="col"><label>短码</label><input id="slCode" placeholder="留空随机"></div>
+          <div class="col"><label>有效期</label><select id="slTTL"><option value="0">永久</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="604800">7 天</option></select></div>
+          <div class="col"><label>备注</label><input id="slNote" placeholder="可选"></div>
+          <div style="align-self:flex-end"><button class="primary" onclick="createShortlink()">创建</button></div>
+        </div>
+        <div class="wrap-scroll" style="margin-top:14px"><table>
+          <thead><tr><th>短链接</th><th>目标</th><th>点击</th><th>备注</th><th>操作</th></tr></thead>
+          <tbody id="slBody"></tbody>
+        </table></div>
+      </div>
+      <div class="card" data-tab="静态博客">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div class="row" style="flex:1">
+            <input id="siteTitle" placeholder="站点标题" style="max-width:200px">
+            <input id="siteSub" placeholder="副标题" style="max-width:260px">
+            <button class="sm" onclick="saveSiteConfig()">保存</button>
+          </div>
           <div class="row">
-            <select id="termTimeout" style="width:auto"><option value="15">超时 15s</option><option value="30" selected>超时 30s</option><option value="60">超时 60s</option></select>
+            <button class="sm" onclick="newSitePost()">+ 新文章</button>
+            <button class="sm primary" onclick="buildSite()">构建发布</button>
+          </div>
+        </div>
+        <div class="wrap-scroll"><table>
+          <thead><tr><th>Slug</th><th>标题</th><th>更新</th><th>操作</th></tr></thead>
+          <tbody id="sitePostsBody"></tbody>
+        </table></div>
+        <div id="siteEditorBox" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px">
+          <div class="row" style="margin-bottom:8px">
+            <div class="col"><label>Slug</label><input id="postSlug" placeholder="hello"></div>
+            <div style="align-self:flex-end" class="row">
+              <button class="primary" onclick="saveSitePost(true)">保存并发布</button>
+              <button onclick="el('siteEditorBox').classList.add('hidden')">收起</button>
+            </div>
+          </div>
+          <textarea id="postBody" class="code" rows="12" placeholder="# 标题"></textarea>
+        </div>
+      </div>
+      <div class="card" data-tab="定时唤醒">
+        <div class="row" style="justify-content:space-between">
+          <div><h3 style="margin:0 0 4px">Nano Wake</h3><div class="muted" id="wakeInfo">加载中…</div></div>
+          <button class="sm primary" onclick="refreshWake()">同步唤醒计划</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Integrations -->
+    <section id="page-integrate" class="page hidden">
+      <div class="topbar"><h1>便签与隧道</h1></div>
+      <div class="card" data-suite="vault" data-tab="加密便签">
+        <div class="row">
+          <div class="col"><label>标题</label><input id="pstTitle" placeholder="便签标题"></div>
+          <div class="col"><label>密码（可选）</label><input id="pstPass" type="password" placeholder="留空无密码"></div>
+          <div class="col"><label>有效期</label><select id="pstTTL"><option value="600">10 分钟</option><option value="3600" selected>1 小时</option><option value="86400">24 小时</option><option value="604800">7 天</option></select></div>
+          <label style="align-self:flex-end;margin-bottom:8px"><input type="checkbox" id="pstBurn" checked style="width:auto"> 阅后即焚</label>
+        </div>
+        <textarea id="pstContent" class="code" rows="4" placeholder="输入需加密分享的内容…" style="margin-top:10px"></textarea>
+        <div class="row" style="margin-top:10px"><button class="primary" onclick="createPaste()">生成链接</button><span id="pstLastLink" class="muted"></span></div>
+        <div class="wrap-scroll" style="margin-top:14px"><table>
+          <thead><tr><th>链接</th><th>标题</th><th>属性</th><th>查看</th><th>操作</th></tr></thead>
+          <tbody id="pstBody"></tbody>
+        </table></div>
+      </div>
+      <div class="card" data-suite="studio" data-tab="Webhook">
+        <div class="row">
+          <div class="col"><label>名称</label><input id="hkName" placeholder="如 GitHub Push"></div>
+          <div class="col"><label>动作</label><select id="hkAction"><option value="notify">转发通知</option><option value="task">触发任务</option><option value="both">通知 + 任务</option></select></div>
+          <div class="col"><label>任务 ID</label><input id="hkTask" placeholder="可选"></div>
+          <div class="col"><label>Secret</label><input id="hkSecret" placeholder="留空自动生成"></div>
+          <div style="align-self:flex-end"><button class="primary" onclick="createHook()">新建</button></div>
+        </div>
+        <div class="wrap-scroll" style="margin-top:14px"><table>
+          <thead><tr><th>名称</th><th>地址</th><th>Secret</th><th>触发</th><th>操作</th></tr></thead>
+          <tbody id="hkBody"></tbody>
+        </table></div>
+      </div>
+      <div class="card" data-suite="ops" data-tab="反向隧道">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <h3 style="margin:0">rtun 加密隧道</h3>
+          <button class="primary sm" onclick="keygenRtun()">生成 / 轮换令牌</button>
+        </div>
+        <div id="rtunBox" class="muted">加载中…</div>
+      </div>
+    </section>
+
+    <!-- Studio -->
+    <section id="page-studio" class="page hidden">
+      <div class="topbar"><h1>内容与插件</h1></div>
+      <div class="card" data-tab="RSS 订阅">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <div class="row" style="flex:1">
+            <input id="rssUrl" class="col" placeholder="RSS / Atom URL…">
+            <input id="rssName" style="max-width:170px" placeholder="名称（可选）">
+            <button class="primary" onclick="addRSSFeed()">添加</button>
+          </div>
+          <div class="row">
+            <button class="sm" id="rssFetchBtn" onclick="fetchRSS()">抓取</button>
+            <button class="sm" onclick="markAllRSSRead()">全已读</button>
+            <button class="sm" onclick="showRSSDigest()">摘要</button>
+          </div>
+        </div>
+        <div id="rssFeedsRow" class="row" style="margin-bottom:10px;gap:6px"></div>
+        <div id="rssItemsBox"></div>
+      </div>
+      <div class="card" data-tab="图片工坊">
+        <div class="row">
+          <div class="col" style="flex:2"><label>图片文件（≤ 10 MiB）</label><input id="imgFile" type="file" accept="image/*"></div>
+          <div class="col"><label>最长边 px</label><input id="imgMax" type="number" value="1280" min="0" max="4096"></div>
+          <div class="col"><label>质量</label><input id="imgQuality" type="number" value="80" min="10" max="100"></div>
+          <div class="col"><label>格式</label><select id="imgFmt"><option value="jpeg">JPEG</option><option value="png">PNG</option></select></div>
+          <label style="align-self:flex-end;margin-bottom:8px"><input type="checkbox" id="imgStrip" checked style="width:auto"> 去 EXIF</label>
+          <div style="align-self:flex-end"><button class="primary" id="imgBtn" onclick="runImgProcess()">处理</button></div>
+        </div>
+        <div id="imgResultBox" style="margin-top:14px"></div>
+      </div>
+      <div class="card" data-tab="插件中心">
+        <div class="row" style="justify-content:flex-end;margin-bottom:12px">
+          <button class="sm" onclick="installExamplePlugins()">安装示例</button>
+          <button class="sm primary" onclick="openNewPluginModal()">+ 新建插件</button>
+        </div>
+        <div id="pluginsBox"></div>
+        <pre id="pluginOut" class="logbox hidden"></pre>
+      </div>
+    </section>
+
+    <!-- Access & Terminal -->
+    <section id="page-access" class="page hidden">
+      <div class="topbar"><h1>公网与终端</h1></div>
+      <div class="card" data-tab="网页终端">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px">
+          <span class="muted">64 MiB 沙箱 Shell</span>
+          <div class="row">
+            <select id="termTimeout" style="width:auto"><option value="15">15s</option><option value="30" selected>30s</option><option value="60">60s</option></select>
             <button class="sm" onclick="clearTerm()">清屏</button>
           </div>
         </div>
-        <pre id="termOut" class="logbox" style="min-height:300px"></pre>
-        <form class="row" style="margin-top:8px;flex-wrap:nowrap" onsubmit="runTermCmd(event)">
+        <pre id="termOut" class="logbox" style="min-height:320px"></pre>
+        <form class="row" style="margin-top:10px;flex-wrap:nowrap" onsubmit="runTermCmd(event)">
           <span class="muted" id="termPrompt" style="white-space:nowrap;font-family:monospace">#</span>
-          <input id="termInput" class="code" style="flex:1" autocomplete="off" spellcheck="false" placeholder="输入命令后回车，例如：echo hi && date 或 cd /etc">
+          <input id="termInput" class="code" style="flex:1" autocomplete="off" spellcheck="false" placeholder="输入命令回车执行…">
           <button class="primary" type="submit">执行</button>
         </form>
+      </div>
+      <div class="card" data-tab="公网隧道">
+        <div class="row">
+          <div class="col"><label>隧道方式</label>
+            <select id="tunMode" onchange="el('tunCustomBox').classList.toggle('hidden', el('tunMode').value!=='custom')">
+              <option value="srv.us">srv.us（免费免注册）</option>
+              <option value="localhost.run">localhost.run（备用）</option>
+              <option value="custom">自有 VPS SSH -R</option>
+            </select>
+          </div>
+          <div class="col"><label>本地端口</label><input id="tunLocalPort" type="number" value="80" min="1" max="65535"></div>
+        </div>
+        <div id="tunCustomBox" class="row hidden" style="margin-top:10px">
+          <div class="col"><label>SSH 目标</label><input id="tunTarget" placeholder="root@203.0.113.10"></div>
+          <div class="col"><label>转发映射</label><input id="tunRemote" placeholder="8080:127.0.0.1:80"></div>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="primary" onclick="startTunnel()">开启</button>
+          <button class="danger" onclick="stopTunnel()">停止</button>
+          <button class="sm" onclick="loadTunnelStatus()">刷新</button>
+        </div>
+        <div id="tunStatusBox" class="muted" style="margin-top:12px">未加载</div>
       </div>
     </section>
 
     <!-- Tools & Settings -->
     <section id="page-tools" class="page hidden">
-      <div class="topbar"><h1>小工具与全局设置</h1></div>
-      <div class="card">
-        <h3 style="margin-top:0">📡 存活监控（轻量 Uptime Kuma 替代）</h3>
-        <p class="muted">定时巡检 HTTP(S) / TLS 证书到期 / TCP 端口 / DNS，连续失败达到阈值才判定故障（防网络抖动误报），仅在「异常 ↔ 恢复」翻转时发送告警（自动复用下方通知 Webhook 或已配置的 Telegram Bot，也可单独指定 Webhook）。勾选公开的项目会出现在免登录状态页 <a href="/status" target="_blank">/status</a>（<strong>只公开名称、延迟和 24h 可用率，绝不泄露监控 URL 或内网地址</strong>）。</p>
+      <div class="topbar"><h1>工具与设置</h1></div>
+      <div class="card" data-suite="ops" data-tab="存活监控">
         <div class="row">
-          <div class="col"><label>名称</label><input id="monName" placeholder="我的官网"></div>
-          <div class="col"><label>监控地址（https://...、host:port 或域名）</label><input id="monURL" placeholder="https://example.com 或 1.2.3.4:22"></div>
+          <div class="col"><label>名称</label><input id="monName" placeholder="服务名"></div>
+          <div class="col" style="flex:2"><label>目标地址</label><input id="monURL" placeholder="https://example.com 或 ip:port"></div>
         </div>
-        <div class="row" style="align-items:flex-end">
-          <div class="col"><label>间隔（秒，最低 15）</label><input id="monInterval" type="number" value="60" min="15"></div>
-          <div class="col"><label>连续失败几次告警</label><input id="monFailN" type="number" value="2" min="1" max="20"></div>
-          <div class="col"><label>自定义告警 Webhook（可选）</label><input id="monWebhook" placeholder="留空复用全局通知/TG Bot"></div>
+        <div class="row" style="margin-top:10px;align-items:flex-end">
+          <div class="col"><label>间隔 (s)</label><input id="monInterval" type="number" value="60" min="15"></div>
+          <div class="col"><label>告警阈值</label><input id="monFailN" type="number" value="2" min="1" max="20"></div>
+          <div class="col" style="flex:2"><label>告警 Webhook（可选）</label><input id="monWebhook" placeholder="留空复用全局"></div>
         </div>
-        <div class="row" style="align-items:center;margin-top:6px">
-          <label style="margin:0"><input type="checkbox" id="monPublic" checked style="width:auto"> 在公开状态页显示</label>
-          <button class="primary" onclick="createMonitor()">添加监控</button>
-          <button onclick="loadMonitor()">刷新列表</button>
+        <div class="row" style="align-items:center;margin-top:12px">
+          <label style="margin:0"><input type="checkbox" id="monPublic" checked style="width:auto"> 显示在状态页</label>
+          <button class="primary" onclick="createMonitor()">添加</button>
+          <button class="sm" onclick="loadMonitor()">刷新</button>
         </div>
-        <div id="monList" style="margin-top:10px"></div>
+        <div id="monList" style="margin-top:14px"></div>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">🌐 动态域名 DDNS（公网 IPv6 / IPv4 自动更新）</h3>
-        <p class="muted">小鸡的公网 IPv6/IPv4 变化时自动改 DNS 的 AAAA / A 记录，支持 Cloudflare 与阿里云 DNS（纯 Go 标准库直连 API，不装 ddns-go）。优先读取本机公网网卡地址，NAT 容器自动回退外部回显服务。仅在 IP 变化或远程记录漂移时才调用修改 API，IP 稳定时零写盘；凭据存于 <code>data/ddns.json</code>（0600），接口只回显 <code>****</code>。</p>
+      <div class="card" data-suite="ops" data-tab="动态域名">
         <div class="row">
-          <div class="col"><label>DNS 服务商</label>
+          <div class="col"><label>服务商</label>
             <select id="ddnsProvider" onchange="ddnsProviderChanged()">
               <option value="cloudflare">Cloudflare</option>
               <option value="aliyun">阿里云 DNS</option>
             </select>
           </div>
-          <div class="col"><label>公网 IP 探测地址（可选，留空自动 api6.ipify.org / api.ipify.org）</label><input id="ddnsIPURL" placeholder="https://api6.ipify.org"></div>
+          <div class="col"><label>IP 探测源（可选）</label><input id="ddnsIPURL" placeholder="自动"></div>
         </div>
-        <div id="ddnsCFRow" class="row">
-          <div class="col"><label>Cloudflare API Token（权限 Zone:Read + DNS:Edit）</label><input id="ddnsToken" placeholder="Cloudflare API Token" autocomplete="off"></div>
+        <div id="ddnsCFRow" class="row" style="margin-top:10px">
+          <div class="col"><label>Cloudflare API Token</label><input id="ddnsToken" placeholder="API Token" autocomplete="off"></div>
         </div>
-        <div id="ddnsAliRow" class="row hidden">
-          <div class="col"><label>阿里云 AccessKey ID</label><input id="ddnsAKID" placeholder="LTAI..." autocomplete="off"></div>
-          <div class="col"><label>阿里云 AccessKey Secret</label><input id="ddnsAKSecret" type="password" placeholder="AccessKey Secret" autocomplete="off"></div>
+        <div id="ddnsAliRow" class="row hidden" style="margin-top:10px">
+          <div class="col"><label>AccessKey ID</label><input id="ddnsAKID" placeholder="LTAI..." autocomplete="off"></div>
+          <div class="col"><label>AccessKey Secret</label><input id="ddnsAKSecret" type="password" autocomplete="off"></div>
         </div>
-        <div class="row">
-          <div class="col"><label>记录名（完整域名）</label><input id="ddnsName" placeholder="nas.example.com"></div>
-          <div class="col"><label>记录类型</label>
-            <select id="ddnsType"><option value="AAAA">AAAA（IPv6）</option><option value="A">A（IPv4）</option></select>
-          </div>
-          <div class="col"><label>根域名 zone（阿里云新增记录必填，CF 可留空自动识别）</label><input id="ddnsZone" placeholder="example.com"></div>
-          <div class="col"><label>检查间隔（秒，最低 30）</label><input id="ddnsInterval" type="number" value="300" min="30"></div>
+        <div class="row" style="margin-top:10px">
+          <div class="col" style="flex:2"><label>域名</label><input id="ddnsName" placeholder="nas.example.com"></div>
+          <div class="col"><label>类型</label><select id="ddnsType"><option value="AAAA">AAAA</option><option value="A">A</option></select></div>
+          <div class="col"><label>根域名</label><input id="ddnsZone" placeholder="example.com"></div>
+          <div class="col"><label>间隔 (s)</label><input id="ddnsInterval" type="number" value="300" min="30"></div>
         </div>
-        <div class="row" style="align-items:center;margin-top:6px">
-          <label style="margin:0"><input type="checkbox" id="ddnsProxied" style="width:auto"> Cloudflare 代理（小黄云，仅 A/AAAA）</label>
+        <div class="row" style="align-items:center;margin-top:12px">
+          <label style="margin:0"><input type="checkbox" id="ddnsProxied" style="width:auto"> CF 代理</label>
           <button class="primary" onclick="addDDNSRecord()">添加记录</button>
-          <button onclick="saveDDNSProvider()">保存服务商凭据</button>
-          <button onclick="runDDNSNow()">立即更新全部</button>
+          <button class="sm" onclick="saveDDNSProvider()">保存凭据</button>
+          <button class="sm" onclick="runDDNSNow()">立即更新</button>
         </div>
-        <div id="ddnsList" style="margin-top:10px"></div>
+        <div id="ddnsList" style="margin-top:14px"></div>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">🔐 加密密码库 + TOTP 动态口令（Vault）</h3>
-        <p class="muted">纯 Go 标准库 AES-256-GCM 加密落盘于 <code>data/vault.json</code>（0600），主密码经 PBKDF2-HMAC-SHA256（10 万轮）派生密钥，<strong>磁盘上不存任何明文密码或 TOTP 密钥</strong>。面板解锁后密钥只驻内存，<strong>闲置 10 分钟自动锁定并清零密钥</strong>。支持直接粘贴 <code>otpauth://...</code> 链接或 base32 密钥自动生成验证码（替代手机验证器/Bitwarden，0 常驻守护协程）。</p>
+      <div class="card" data-suite="vault" data-tab="密码库">
         <div id="vltInitBox" class="hidden">
           <div class="row" style="align-items:flex-end">
-            <div class="col"><label>设置主密码（至少 8 位，无法找回，请牢记）</label><input type="password" id="vltInitPass" autocomplete="new-password" placeholder="Master Password"></div>
-            <div style="flex:0"><button class="primary" onclick="vaultInit()">初始化保险库</button></div>
+            <div class="col"><label>设置主密码（至少 8 位）</label><input type="password" id="vltInitPass" autocomplete="new-password" placeholder="Master Password"></div>
+            <div style="flex:0"><button class="primary" onclick="vaultInit()">初始化</button></div>
           </div>
         </div>
         <div id="vltLockBox" class="hidden">
           <div class="row" style="align-items:flex-end">
-            <div class="col"><label>输入主密码解锁</label><input type="password" id="vltUnlockPass" autocomplete="current-password" placeholder="Master Password" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
+            <div class="col"><label>主密码</label><input type="password" id="vltUnlockPass" autocomplete="current-password" placeholder="输入主密码解锁" onkeydown="if(event.key==='Enter')vaultUnlock()"></div>
             <div style="flex:0"><button class="primary" onclick="vaultUnlock()">解锁</button></div>
           </div>
         </div>
         <div id="vltOpenBox" class="hidden">
-          <div class="row" style="align-items:center;margin-bottom:8px">
-            <span class="muted">🔓 已解锁（仅驻内存，10 分钟不用自动锁）</span>
-            <button class="sm" onclick="vaultLoadEntries(false)">刷新列表</button>
-            <button class="sm" onclick="vaultLock()">立即锁定并清内存</button>
-            <button class="sm" onclick="vaultChangeMasterPass()">修改主密码</button>
-            <label style="margin:0 0 0 auto"><input type="checkbox" id="vltShowPw" onchange="vaultRenderList()" style="width:auto"> 显示密码明文</label>
+          <div class="row" style="align-items:center;margin-bottom:12px">
+            <button class="sm" onclick="vaultLoadEntries(false)">刷新</button>
+            <button class="sm" onclick="vaultLock()">锁定</button>
+            <button class="sm" onclick="vaultChangeMasterPass()">改主密码</button>
+            <label style="margin:0 0 0 auto"><input type="checkbox" id="vltShowPw" onchange="vaultRenderList()" style="width:auto"> 显示明文</label>
           </div>
           <input type="hidden" id="vltEditId">
           <div class="row">
-            <div class="col"><label>标题 *</label><input id="vltTitle" placeholder="例如：达拉斯小鸡 root"></div>
-            <div class="col"><label>用户名</label><input id="vltUser" placeholder="root / 邮箱"></div>
+            <div class="col"><label>标题 *</label><input id="vltTitle" placeholder="条目名称"></div>
+            <div class="col"><label>用户名</label><input id="vltUser" placeholder="用户名"></div>
             <div class="col"><label>密码</label><input type="password" id="vltPass" autocomplete="off" placeholder="密码"></div>
           </div>
-          <div class="row">
-            <div class="col"><label>关联 URL</label><input id="vltURL" placeholder="https://... 或 ssh://..."></div>
-            <div class="col"><label>TOTP 密钥（base32 或 otpauth:// 链接，可留空）</label><input id="vltTotp" autocomplete="off" placeholder="JBSWY3DPEHPK3PXP 或 otpauth://..."></div>
-            <div class="col"><label>备注</label><input id="vltNotes" placeholder="备注（可选）"></div>
+          <div class="row" style="margin-top:10px">
+            <div class="col"><label>URL</label><input id="vltURL" placeholder="https://..."></div>
+            <div class="col"><label>TOTP 密钥</label><input id="vltTotp" autocomplete="off" placeholder="base32 或 otpauth://"></div>
+            <div class="col"><label>备注</label><input id="vltNotes" placeholder="可选"></div>
           </div>
-          <div class="row">
-            <button class="primary" onclick="vaultSaveEntry()">保存条目</button>
-            <button onclick="vaultResetForm()">清空表单</button>
+          <div class="row" style="margin-top:12px">
+            <button class="primary" onclick="vaultSaveEntry()">保存</button>
+            <button class="sm" onclick="vaultResetForm()">清空</button>
           </div>
-          <div id="vltList" style="margin-top:10px"></div>
+          <div id="vltList" style="margin-top:14px"></div>
         </div>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">📦 文件闪传（临时分享 · 限时 / 一次性下载）</h3>
-        <p class="muted">拖拽文件到虚线框（或选择文件 / 填远程直链拉取）→ 生成分享链接发给别人。<strong>对方无需登录面板</strong>即可下载；文件存在小鸡磁盘上（流式写入 32KiB 缓冲不占内存，受最低磁盘水位保护），默认 1 小时过期自动删除。适合临时把某个大文件从小鸡发给手机/另一台电脑。</p>
-        <div id="dropZone" style="border:2px dashed var(--border,#888);border-radius:8px;padding:16px;text-align:center;cursor:pointer" onclick="el('dropFileInput').click()">
-          <div>点击选择文件，或直接拖拽文件到这里上传</div>
+      <div class="card" data-suite="studio" data-tab="文件闪传">
+        <div id="dropZone" style="border:1.5px dashed var(--border2);border-radius:12px;padding:18px;text-align:center;cursor:pointer;color:var(--muted)" onclick="el('dropFileInput').click()">
+          点击或拖拽文件到此上传
           <input type="file" id="dropFileInput" style="display:none" onchange="uploadDropFiles(this.files)">
         </div>
-        <div class="row" style="margin-top:10px">
+        <div class="row" style="margin-top:12px">
           <div class="col"><label>有效期</label>
-            <select id="dropTTL">
-              <option value="600">10 分钟</option>
-              <option value="3600" selected>1 小时</option>
-              <option value="86400">24 小时</option>
-              <option value="604800">7 天</option>
-            </select>
+            <select id="dropTTL"><option value="600">10 分钟</option><option value="3600" selected>1 小时</option><option value="86400">24 小时</option><option value="604800">7 天</option></select>
           </div>
           <div class="col" style="display:flex;align-items:flex-end;padding-bottom:6px">
-            <label style="margin:0"><input type="checkbox" id="dropOnce" style="width:auto"> 一次性链接（被下载一次后立即销毁）</label>
+            <label style="margin:0"><input type="checkbox" id="dropOnce" style="width:auto"> 阅后即焚</label>
           </div>
         </div>
-        <div class="row" style="margin-top:6px">
-          <input id="dropURL" class="col" placeholder="也可以填入 http(s) 直链，拉取到小鸡后生成闪传分享">
-          <button onclick="createDropFromURL()">从直链拉取并分享</button>
-          <button onclick="loadDropList()">刷新列表</button>
+        <div class="row" style="margin-top:10px">
+          <input id="dropURL" class="col" placeholder="或填入直链 URL 拉取分享…">
+          <button onclick="createDropFromURL()">拉取</button>
+          <button class="sm" onclick="loadDropList()">刷新</button>
         </div>
-        <div id="dropList" style="margin-top:10px"></div>
+        <div id="dropList" style="margin-top:14px"></div>
       </div>
-      <div class="grid4" style="grid-template-columns:1fr 1fr">
+      <div class="grid4" data-suite="ops" data-tab="测速与探针" style="grid-template-columns:1fr 1fr">
         <div class="card" style="margin-bottom:0">
-          <h3 style="margin-top:0">🚀 带宽测速（Cloudflare）</h3>
-          <p class="muted">测量小鸡到 Cloudflare 节点的上下行吞吐，内存开销 < 1MB。</p>
-          <button class="primary" id="speedBtn" onclick="runSpeed()">开始测速（约 8 秒）</button>
-          <pre class="code" id="speedOut" style="white-space:pre-wrap;margin-top:10px"></pre>
+          <h3>带宽测速</h3>
+          <button class="primary" id="speedBtn" onclick="runSpeed()">开始测速</button>
+          <pre class="code" id="speedOut" style="white-space:pre-wrap;margin-top:12px"></pre>
         </div>
         <div class="card" style="margin-bottom:0">
-          <h3 style="margin-top:0">🛰 网络 / 证书探针</h3>
-          <p class="muted">输入 <code>https://...</code> 测 HTTP 状态与 TLS 证书剩余天数；输入 <code>ip:port</code> 测 TCP 连通；输入域名测 DNS。</p>
+          <h3>网络与证书探针</h3>
           <div class="row"><input id="probeTarget" class="col" value="https://www.youtube.com" style="flex:3"><button onclick="runProbe()">探测</button></div>
-          <pre class="code" id="probeOut" style="white-space:pre-wrap;margin-top:10px"></pre>
+          <pre class="code" id="probeOut" style="white-space:pre-wrap;margin-top:12px"></pre>
         </div>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h3 style="margin-top:0">🧭 网络诊断箱（TCP 路由追踪 / 端口矩阵 / WHOIS 到期）</h3>
-        <p class="muted">纯 Go 标准库实现，无需 <code>CAP_NET_RAW</code>、不装 mtr/tcptraceroute/whois。TCP 逐跳追踪用 TTL 限定的 SYN 测逐跳 RTT 与丢包（无 raw socket 故不显示中间跳 IP）；端口矩阵并发上限 8；WHOIS 走 TCP 43 自动定位权威服务器并解析到期日。</p>
+      <div class="card" data-suite="ops" data-tab="网络诊断">
         <div class="row">
-          <div class="col" style="flex:1"><label>诊断类型</label>
+          <div class="col" style="flex:1"><label>类型</label>
             <select id="diagKind" onchange="diagKindChanged()">
-              <option value="trace">TCP 路由追踪（逐跳 RTT / 端口可达）</option>
-              <option value="ports">端口连通矩阵</option>
-              <option value="whois">WHOIS 域名到期查询</option>
+              <option value="trace">TCP 路由追踪</option>
+              <option value="ports">端口矩阵</option>
+              <option value="whois">WHOIS 查询</option>
             </select>
           </div>
           <div class="col" style="flex:2" id="diagHostWrap"><label>目标主机</label><input id="diagHost" value="1.1.1.1" placeholder="域名或 IP"></div>
-          <div class="col" id="diagPortWrap"><label>目标端口</label><input id="diagPort" type="number" value="443" min="1" max="65535"></div>
+          <div class="col" id="diagPortWrap"><label>端口</label><input id="diagPort" type="number" value="443" min="1" max="65535"></div>
           <div class="col hidden" id="diagDomainWrap"><label>域名</label><input id="diagDomain" placeholder="example.com"></div>
         </div>
-        <div class="row hidden" id="diagHostsRow">
-          <div class="col"><label>主机列表（逗号分隔，最多 8 个）</label><input id="diagHosts" value="127.0.0.1,1.1.1.1"></div>
-          <div class="col"><label>端口列表（逗号分隔，最多 16 个）</label><input id="diagPorts" value="22,80,443,8745"></div>
+        <div class="row hidden" id="diagHostsRow" style="margin-top:10px">
+          <div class="col"><label>主机列表</label><input id="diagHosts" value="127.0.0.1,1.1.1.1"></div>
+          <div class="col"><label>端口列表</label><input id="diagPorts" value="22,80,443,8745"></div>
         </div>
-        <div class="row" style="align-items:flex-end;margin-top:6px">
-          <button class="primary" onclick="runDiag()">开始诊断</button>
-        </div>
-        <pre class="code" id="diagOut" style="white-space:pre-wrap;margin-top:10px"></pre>
+        <div class="row" style="margin-top:12px"><button class="primary" onclick="runDiag()">开始诊断</button></div>
+        <pre class="code" id="diagOut" style="white-space:pre-wrap;margin-top:12px"></pre>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h3 style="margin-top:0">解析 Cookie 与通知 / 调度参数</h3>
+      <div class="card" data-tab="全局设置">
         <div class="row">
-          <div class="col"><label>时区（默认 Asia/Shanghai）</label><input id="setTimezone"></div>
-          <div class="col"><label>最大并发任务数（64MB 建议 1）</label><input id="setMaxParallel" type="number" min="1" max="8"></div>
-          <div class="col"><label>默认脚本内存限额 MiB</label><input id="setDefaultMemMB" type="number" min="8" max="48"></div>
-          <div class="col"><label>落盘/拉库最低剩余磁盘 MiB</label><input id="setMinFreeDiskMB" type="number" min="32"></div>
+          <div class="col"><label>时区</label><input id="setTimezone"></div>
+          <div class="col"><label>最大并发</label><input id="setMaxParallel" type="number" min="1" max="8"></div>
+          <div class="col"><label>脚本内存上限 MiB</label><input id="setDefaultMemMB" type="number" min="8" max="48"></div>
+          <div class="col"><label>最低余盘 MiB</label><input id="setMinFreeDiskMB" type="number" min="32"></div>
         </div>
         <div class="row" style="margin-top:10px">
-          <div class="col"><label>B 站 Cookie（填 SESSDATA 值或整段 Cookie 可解锁 1080P+）</label><input id="setBiliCookie" type="password" autocomplete="off" placeholder="SESSDATA=... 或直接粘贴 SESSDATA 值"></div>
-          <div class="col"><label>通知推送地址（tgbot://token/chat_id 或企微/钉钉 Webhook）</label><input id="setNotifyURL" placeholder="tgbot://123456:abc/987654"></div>
+          <div class="col"><label>B 站 Cookie</label><input id="setBiliCookie" type="password" autocomplete="off" placeholder="SESSDATA"></div>
+          <div class="col"><label>通知推送 URL</label><input id="setNotifyURL" placeholder="tgbot://... 或 Webhook"></div>
         </div>
         <div class="row" style="margin-top:10px">
-          <div class="col"><label>YouTube Cookie（可选，解锁受限视频）</label><input id="setYtCookie" type="password" autocomplete="off"></div>
-          <div class="col"><label>YouTube PO Token（可选）</label><input id="setYtPoToken" type="password" autocomplete="off"></div>
-          <div class="col"><label>下载专用代理（可选 http:// 或 socks5://）</label><input id="setDlProxy" placeholder="留空走直连"></div>
+          <div class="col"><label>YouTube Cookie</label><input id="setYtCookie" type="password" autocomplete="off"></div>
+          <div class="col"><label>YouTube PO Token</label><input id="setYtPoToken" type="password" autocomplete="off"></div>
+          <div class="col"><label>下载代理</label><input id="setDlProxy" placeholder="留空直连"></div>
         </div>
-        <div class="row" style="margin-top:12px">
-          <label style="margin:0;color:var(--text)"><input type="checkbox" id="setNotifyFail" style="width:auto"> 任务失败推送（5分钟冷却）</label>
-          <label style="margin:0;color:var(--text)"><input type="checkbox" id="setNotifyOK" style="width:auto"> 任务成功也推送</label>
-          <button class="primary" onclick="saveSettings()">保存全局设置</button>
+        <div class="row" style="margin-top:14px">
+          <label style="margin:0;color:var(--text)"><input type="checkbox" id="setNotifyFail" style="width:auto"> 失败推送</label>
+          <label style="margin:0;color:var(--text)"><input type="checkbox" id="setNotifyOK" style="width:auto"> 成功推送</label>
+          <button class="primary" onclick="saveSettings()">保存设置</button>
         </div>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">备份与恢复</h3>
-        <p class="muted">包含任务、环境变量、订阅与设置（含 Cookie 等敏感配置，请妥善保管备份文件）。恢复会覆盖当前配置并立即重载调度。</p>
+      <div class="card" data-suite="ops" data-tab="本地备份">
         <div class="row">
-          <a class="btn primary" href="/api/backup">⬇ 下载完整备份 JSON</a>
+          <a class="btn primary" href="/api/backup">下载备份 JSON</a>
           <input type="file" id="restoreFile" accept=".json,application/json" style="width:auto">
-          <button class="danger" onclick="restoreBackup()">从所选文件恢复</button>
+          <button class="danger" onclick="restoreBackup()">恢复</button>
         </div>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">☁ 异机备份到对象存储（S3 / Cloudflare R2 / Backblaze B2）</h3>
-        <p class="muted">把 <code>state.json + env.sh + scripts/</code> 打包成 tar.gz 流式上传到你的对象存储桶（防小鸡整机挂掉）。上传不占用本地长期磁盘、峰值内存恒定，凭证只存本机 <code>backup_target.json</code>（0600），不会进入面板 JSON 备份导出。建议开启 R2 的免费桶。</p>
+      <div class="card" data-suite="ops" data-tab="S3 备份">
         <div class="row">
-          <div class="col"><label>Endpoint URL</label><input id="s3Endpoint" placeholder="https://&lt;accountid&gt;.r2.cloudflarestorage.com"></div>
+          <div class="col"><label>Endpoint</label><input id="s3Endpoint" placeholder="https://....r2.cloudflarestorage.com"></div>
           <div class="col"><label>Bucket</label><input id="s3Bucket" placeholder="nano-backups"></div>
         </div>
-        <div class="row">
-          <div class="col"><label>Region</label><input id="s3Region" value="auto" placeholder="auto（R2）/ us-east-1（AWS）"></div>
-          <div class="col"><label>对象前缀</label><input id="s3Prefix" value="nano" placeholder="nano"></div>
+        <div class="row" style="margin-top:10px">
+          <div class="col"><label>Region</label><input id="s3Region" value="auto"></div>
+          <div class="col"><label>前缀</label><input id="s3Prefix" value="nano"></div>
         </div>
-        <div class="row">
-          <div class="col"><label>Access Key</label><input id="s3AK" autocomplete="off" placeholder="Access Key ID"></div>
-          <div class="col"><label>Secret Key</label><input id="s3SK" type="password" autocomplete="new-password" placeholder="留空表示沿用已保存的密钥"></div>
+        <div class="row" style="margin-top:10px">
+          <div class="col"><label>Access Key</label><input id="s3AK" autocomplete="off"></div>
+          <div class="col"><label>Secret Key</label><input id="s3SK" type="password" autocomplete="new-password" placeholder="留空不变"></div>
         </div>
-        <div class="row">
-          <div class="col"><label>端到端加密口令（强烈建议，防 Cookie/Token 在云端明文泄露）</label><input id="s3EncKey" type="password" autocomplete="new-password" placeholder="设置后上传 AES-256-GCM 加密流（.enc），留空沿用已保存口令"></div>
+        <div class="row" style="margin-top:10px">
+          <div class="col"><label>端到端加密口令</label><input id="s3EncKey" type="password" autocomplete="new-password" placeholder="AES-256-GCM 口令（留空不变）"></div>
         </div>
-        <div class="row" style="align-items:center">
-          <button class="primary" onclick="saveS3Target(false)">保存备份配置</button>
-          <button onclick="saveS3Target(true)">保存并立即备份一次</button>
-          <input id="s3Cron" style="max-width:200px" value="0 4 * * *" placeholder="Cron 如 0 4 * * *">
-          <button class="primary" onclick="setupS3Cron()">启用定时备份（填 Cron）</button>
+        <div class="row" style="margin-top:14px;align-items:center">
+          <button class="primary" onclick="saveS3Target(false)">保存</button>
+          <button onclick="saveS3Target(true)">立即备份</button>
+          <input id="s3Cron" style="max-width:160px" value="0 4 * * *" placeholder="Cron">
+          <button class="sm" onclick="setupS3Cron()">定时备份</button>
         </div>
-        <p class="muted" id="s3TargetHint" style="margin-bottom:0"></p>
+        <p class="muted" id="s3TargetHint" style="margin:10px 0 0"></p>
       </div>
-      <div class="card">
-        <h3 style="margin-top:0">🤖 Telegram Bot 远程控制</h3>
-        <p class="muted">用小鸡本机主动 Long Polling 连接 Telegram（不需要公网回调、不需要 IPv6、不装任何依赖，闲置约 1MB 内存）。支持指令：<code>/status</code> 看内存磁盘、<code>/tasks</code> 看任务、<code>/run &lt;任务名&gt;</code> 跑任务、<code>/runs</code> 看进度、<code>/stop &lt;运行ID&gt;</code> 停止、<code>/dl &lt;URL&gt;</code> 解析视频、<code>/save &lt;URL&gt; &lt;选项ID&gt;</code> 后台下载。<br><strong>安全机制</strong>：只认你填写的 Chat ID，其他人发的指令一律静默忽略；开启/重启时自动跳过历史积压消息，绝不会重放旧命令。</p>
+      <div class="card" data-suite="studio" data-tab="Telegram Bot">
         <div class="row" style="align-items:center">
-          <label style="margin:0"><input type="checkbox" id="tgEnabled" style="width:auto"> 启用 Telegram Bot</label>
-          <div class="col"><label>Chat ID（必填，白名单）</label><input id="tgChat" placeholder="你的数字 Chat ID，如 123456789"></div>
-          <div class="col"><label>Bot Token（来自 @BotFather）</label><input id="tgToken" type="password" autocomplete="new-password" placeholder="留空表示沿用已保存 Token"></div>
+          <label style="margin:0"><input type="checkbox" id="tgEnabled" style="width:auto"> 启用</label>
+          <div class="col"><label>Chat ID</label><input id="tgChat" placeholder="白名单数字 ID"></div>
+          <div class="col"><label>Bot Token</label><input id="tgToken" type="password" autocomplete="new-password" placeholder="留空不变"></div>
         </div>
-        <div class="row">
-          <button class="primary" onclick="saveTgBot()">保存配置</button>
-          <button onclick="testTgBot()">测试连接并发送测试消息</button>
+        <div class="row" style="margin-top:14px">
+          <button class="primary" onclick="saveTgBot()">保存</button>
+          <button onclick="testTgBot()">测试连接</button>
         </div>
-        <p class="muted" id="tgHint" style="margin-bottom:0">快速开始：1）在 @BotFather 用 /newbot 建一个 Bot 拿到 Token；2）先别急着启用，填 Token 保存后点「测试连接」，或直接给 Bot 发 <code>/id</code>，它会回给你一串数字 Chat ID；3）把 Chat ID 填进来勾选「启用」再保存即可。</p>
+        <p class="muted" id="tgHint" style="margin:10px 0 0"></p>
       </div>
     </section>
   </main>
@@ -535,7 +723,12 @@ pre.logbox { background: #0a0d13; color: #d5e2ff; padding: 14px; border-radius: 
 
 <script>
 const el = id => document.getElementById(id);
+function applyTheme(t){ if(t) document.documentElement.dataset.theme=t; else delete document.documentElement.dataset.theme; }
+applyTheme(localStorage.getItem('nano_theme')||'');
+function toggleTheme(){ const cur=document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark'); const nxt=cur==='dark'?'light':'dark'; localStorage.setItem('nano_theme',nxt); applyTheme(nxt); }
+window.toggleTheme = toggleTheme;
 let currentPage = 'overview';
+let panelMode = 'full';
 let tasksCache = [];
 let subsCache = [];
 let envsCache = [];
@@ -603,12 +796,75 @@ function showLogin() {
   el('appView').classList.add('hidden');
   el('loginView').classList.remove('hidden');
 }
+const PANEL_CFG = {
+  full:   { pages: null, suites: ['vault','ops','studio'], def: 'overview' },
+  tools:  { pages: ['overview','publish','integrate','studio','access','tools'], suites: ['vault','ops','studio'], def: 'tools' },
+  tasks:  { pages: ['overview','tasks','runs','envs','subs','files','tools'], suites: [], def: 'overview' },
+  media:  { pages: ['overview','dl','tools'], suites: [], def: 'dl' },
+  vault:  { pages: ['overview','tools','integrate'], suites: ['vault'], def: 'tools' },
+  ops:    { pages: ['overview','access','tools','integrate'], suites: ['ops'], def: 'tools' },
+  studio: { pages: ['overview','studio','publish','integrate','tools'], suites: ['studio'], def: 'studio' },
+};
+function hasSuite(s) {
+  const cfg = PANEL_CFG[panelMode] || PANEL_CFG.full;
+  return cfg.suites.includes(s);
+}
+function buildSubTabs(sec) {
+  if (!sec) return;
+  let bar = sec.querySelector(':scope > .subtabs');
+  const items = [...sec.querySelectorAll(':scope > [data-tab]')].filter(n => !n.classList.contains('hidden'));
+  if (items.length <= 1) {
+    if (bar) bar.remove();
+    items.forEach(n => n.classList.remove('tab-off'));
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'subtabs';
+    const top = sec.querySelector(':scope > .topbar');
+    if (top) top.after(bar); else sec.prepend(bar);
+  }
+  const prev = sec.dataset.activeTab;
+  let idx = items.findIndex(n => n.dataset.tab === prev);
+  if (idx < 0) idx = 0;
+  const activate = i => {
+    sec.dataset.activeTab = items[i].dataset.tab;
+    items.forEach((n, k) => n.classList.toggle('tab-off', k !== i));
+    bar.querySelectorAll('button').forEach((b, k) => b.classList.toggle('on', k === i));
+  };
+  bar.innerHTML = items.map(n => `<button type="button">${esc(n.dataset.tab)}</button>`).join('');
+  bar.querySelectorAll('button').forEach((b, i) => b.onclick = () => activate(i));
+  activate(idx);
+}
+function applyPanelMode(mode, canSwitch) {
+  panelMode = mode || 'full';
+  const cfg = PANEL_CFG[panelMode] || PANEL_CFG.full;
+  document.querySelectorAll('.nav-item[data-page]').forEach(b => {
+    const ok = !cfg.pages || cfg.pages.includes(b.dataset.page);
+    b.classList.toggle('hidden', !ok);
+  });
+  document.querySelectorAll('[data-suite]').forEach(node => {
+    node.classList.toggle('hidden', !cfg.suites.includes(node.dataset.suite));
+  });
+  document.querySelectorAll('.page').forEach(buildSubTabs);
+  if (el('overviewRunsCard')) {
+    el('overviewRunsCard').classList.toggle('hidden', panelMode !== 'full' && panelMode !== 'tasks');
+  }
+  if (el('panelSwitcher')) {
+    el('panelSwitcher').classList.toggle('hidden', !canSwitch);
+    el('panelSwitcher').value = '';
+  }
+  if (el('returnHubBtn')) el('returnHubBtn').classList.toggle('hidden', !canSwitch);
+  if (cfg.pages && !cfg.pages.includes(currentPage)) currentPage = cfg.def;
+  else if (currentPage === 'overview' && cfg.def !== 'overview') currentPage = cfg.def;
+}
 async function showApp() {
   el('loginView').classList.add('hidden');
   el('appView').classList.remove('hidden');
   try {
     const s = await api('/api/session');
-    el('verText').textContent = s.version || '';
+    el('verText').textContent = (s.version || '') + (s.panel_mode && s.panel_mode !== 'full' ? ' · ' + s.panel_mode : '');
+    applyPanelMode(s.panel_mode || 'full', !!s.can_return_hub);
     await switchPage(currentPage);
   } catch (e) {
     showLogin();
@@ -639,13 +895,34 @@ el('logoutBtn').onclick = async () => {
   await api('/api/logout', {method: 'POST', body: {}}).catch(() => {});
   showLogin();
 };
+async function returnToHub() {
+  try {
+    await api('/api/hub/return', {method: 'POST', body: {}});
+    toast('正在返回 NanoOS…');
+    setTimeout(() => location.href = '/', 650);
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.returnToHub = returnToHub;
+async function switchPanel(mod) {
+  try {
+    const r = await api('/api/hub/switch', {method: 'POST', body: {module: mod}});
+    toast('正在切换至 ' + mod + '…');
+    setTimeout(() => location.href = (r && r.redirect) ? r.redirect : '/', 550);
+  } catch (e) {
+    if (el('panelSwitcher')) el('panelSwitcher').value = '';
+    toast(e.message, 'err');
+  }
+}
+window.switchPanel = switchPanel;
 
-const titles = {overview:'运行概览', tasks:'定时任务', runs:'运行日志', envs:'环境变量', subs:'订阅拉库', files:'脚本文件', dl:'视频解析与极速流', access:'公网与终端', tools:'小工具与全局设置'};
+const titles = {overview:'概览', tasks:'定时任务', runs:'运行日志', envs:'环境变量', subs:'订阅拉库', files:'脚本文件', dl:'媒体下载', publish:'短链博客', integrate:'便签与隧道', studio:'内容与插件', access:'公网与终端', tools:'工具与设置'};
 async function switchPage(p) {
   currentPage = p;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === p));
   document.querySelectorAll('.page').forEach(sec => sec.classList.add('hidden'));
-  el('page-' + p).classList.remove('hidden');
+  const sec = el('page-' + p);
+  sec.classList.remove('hidden');
+  buildSubTabs(sec);
   try {
     if (p === 'overview') await loadOverview();
     if (p === 'tasks') await loadTasks();
@@ -653,8 +930,15 @@ async function switchPage(p) {
     if (p === 'envs') await loadEnvs();
     if (p === 'subs') await loadSubs();
     if (p === 'files') await loadFiles(currentDir);
-    if (p === 'dl') await loadDownloads();
-    if (p === 'access') { await loadTunnelStatus(); if (!termDoneLog) appendTermRaw('欢迎使用 NanoEngine 网页终端。所有命令都在 64MB 沙箱保护下运行。\n'); }
+    if (p === 'dl') { await loadDownloads(); loadWebDAV(); loadPushJobs(); }
+    if (p === 'publish') { if (hasSuite('ops')) loadWakeStatus(); loadShortlinks(); loadSite(); }
+    if (p === 'integrate') {
+      if (hasSuite('vault')) loadPastes();
+      if (hasSuite('studio')) loadHooks();
+      if (hasSuite('ops')) loadRtunStatus();
+    }
+    if (p === 'studio') { loadRSS(); loadPlugins(); }
+    if (p === 'access') { await loadTunnelStatus(); if (!termDoneLog) appendTermRaw('$ ready\n'); }
     if (p === 'tools') await loadSettings();
   } catch (e) { toast(e.message, 'err'); }
 }
@@ -663,22 +947,27 @@ document.querySelectorAll('.nav-item[data-page]').forEach(b => b.onclick = () =>
 
 async function loadOverview() {
   const o = await api('/api/overview');
-  el('mCgroupMem').textContent = fmtBytes(o.cgroup_mem_current) + ' / ' + fmtBytes(o.cgroup_mem_max);
+  el('mCgroupMem').textContent = fmtBytes(o.cgroup_mem_current);
   const memPct = o.cgroup_mem_max ? Math.min(100, o.cgroup_mem_current / o.cgroup_mem_max * 100) : 0;
   el('mCgroupBar').style.width = memPct.toFixed(1) + '%';
   el('mCgroupBar').style.background = memPct > 80 ? 'var(--danger)' : memPct > 60 ? 'var(--warn)' : 'var(--accent2)';
-  el('mCgroupDetail').textContent = '占用 ' + memPct.toFixed(1) + '% · load ' + (o.load_avg || '-');
+  el('mCgroupDetail').textContent = memPct.toFixed(1) + '% / ' + fmtBytes(o.cgroup_mem_max);
   el('mDaemonRSS').textContent = fmtBytes(o.daemon_rss_bytes);
   el('mDisk').textContent = fmtBytes(o.disk_free_bytes);
-  el('mDiskDetail').textContent = '总容量 ' + fmtBytes(o.disk_total_bytes) + ' · 数据目录位于磁盘非 tmpfs';
-  el('mJobs').textContent = `${o.active_jobs} 运行 / ${o.queue_len} 排队`;
-  el('mJobsDetail').textContent = `最大并发 ${o.max_parallel} · 时区 ${o.timezone} · 运行 ${Math.floor(o.uptime_sec/60)} 分钟`;
+  el('mDiskDetail').textContent = '总计 ' + fmtBytes(o.disk_total_bytes);
+  if (el('mDiskBar') && o.disk_total_bytes) {
+    el('mDiskBar').style.width = Math.min(100, (1 - o.disk_free_bytes / o.disk_total_bytes) * 100).toFixed(1) + '%';
+  }
+  el('mJobs').textContent = `${o.active_jobs} / ${o.queue_len}`;
+  el('mJobsDetail').textContent = `并发 ${o.max_parallel} · 运行 ${Math.floor(o.uptime_sec/60)}m`;
   el('mTasks').textContent = `${o.enabled_tasks} / ${o.task_count}`;
-  el('mEnvSub').textContent = `${o.env_count} 变量 / ${o.sub_count} 订阅`;
+  el('mEnvSub').textContent = `${o.env_count} 变量 · ${o.sub_count} 订阅`;
   el('srvTimeText').textContent = fmtTime(o.server_time_ms, true);
 
-  const r = await api('/api/runs?limit=8');
-  renderRunsTable(el('overviewRuns'), r.runs, true);
+  if (panelMode === 'full' || panelMode === 'tasks') {
+    const r = await api('/api/runs?limit=8');
+    renderRunsTable(el('overviewRuns'), r.runs, true);
+  }
 }
 el('refreshOverviewBtn').onclick = loadOverview;
 
@@ -794,11 +1083,6 @@ function openTaskModalById(id) {
 }
 window.openTaskModalById = openTaskModalById;
 
-function quickPreset(kind) {
-  const map = {
-    probe: {name:'HTTP 健康巡检', cron:'*/5 * * * *', command:'nano probe https://www.bilibili.com', mem_limit_mb:24},
-  };
-}
 async function saveTask(id) {
   const kind = el('tKind').value;
   const body = {
@@ -895,14 +1179,14 @@ setInterval(() => {
   if (currentPage === 'runs' && el('runsAuto').checked) loadRuns().catch(() => {});
   if (currentPage === 'access' && !termRunning) loadTunnelStatus().catch(() => {});
   if (activeLogRun) pollActiveLog(false);
-}, 2000);
+}, 5000);
 
 // Environments
 async function loadEnvs() {
   const d = await api('/api/envs');
   envsCache = d.envs || [];
   if (!envsCache.length) {
-    el('envsBody').innerHTML = '<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">暂无环境变量</td></tr>';
+    el('envsBody').innerHTML = '<tr><td colspan="5" class="empty">暂无环境变量</td></tr>';
     return;
   }
   el('envsBody').innerHTML = envsCache.map(e => `<tr>
@@ -977,7 +1261,7 @@ async function loadSubs() {
     <td>${u.cron ? '<code>' + esc(u.cron) + '</code>' : '<span class="muted">仅手动</span>'}<div>${u.enabled ? '启用' : '停用自动'}</div></td>
     <td>${u.last_status ? badge(u.last_status) + '<div class="muted">' + fmtTime(u.last_sync_at) + '</div>' : '<span class="muted">未同步</span>'}</td>
     <td><div class="row" style="gap:4px"><button class="sm primary" onclick="syncSub('${esc(u.id)}')">立即拉取</button><button class="sm" onclick="openSubModalById('${esc(u.id)}')">编辑</button><button class="sm danger" onclick="delSub('${esc(u.id)}')">删除</button></div></td>
-  </tr>`).join('') : '<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">暂无订阅。添加 GitHub 仓库或脚本直链即可自动拉取到脚本目录。</td></tr>';
+  </tr>`).join('') : '<tr><td colspan="5" class="empty">暂无订阅。添加 GitHub 仓库或脚本直链即可自动拉取到脚本目录。</td></tr>';
 }
 function openSubModal(u) {
   const isEdit = !!(u && u.id);
@@ -1101,7 +1385,9 @@ async function parseDL() {
           <td><div class="row" style="gap:5px">
             <a class="btn sm primary" href="/api/dl/stream?url=${encodeURIComponent(info.page_url || url)}&id=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">⬇ 直接下载</a>
             <button class="sm" onclick="previewDL('${esc(o.id)}')">预览</button>
-            <button class="sm" onclick="saveDL('${esc(o.id)}')">后台存盘</button>
+            <button class="sm" onclick="saveDL('${esc(o.id)}')">存盘</button>
+            <button class="sm" onclick="pushDL('${esc(o.id)}','webdav')">☁️ WebDAV</button>
+            <button class="sm" onclick="pushDL('${esc(o.id)}','s3')">☁️ S3</button>
           </div></td>
         </tr>`).join('')}</tbody>
       </table></div>`;
@@ -1228,12 +1514,18 @@ async function loadSettings() {
   el('setDlProxy').value = s.download_proxy || '';
   el('setNotifyFail').checked = !!s.notify_on_failure;
   el('setNotifyOK').checked = !!s.notify_on_success;
-  loadS3Target();
-  loadTgBot();
-  loadDropList();
-  loadMonitor();
-  loadDDNS();
-  loadVaultStatus();
+  if (hasSuite('ops')) {
+    loadS3Target();
+    loadMonitor();
+    loadDDNS();
+  }
+  if (hasSuite('studio')) {
+    loadTgBot();
+    loadDropList();
+  }
+  if (hasSuite('vault')) {
+    loadVaultStatus();
+  }
 }
 
 function fmtSize(n) {
@@ -1873,6 +2165,341 @@ async function runTermCmd(ev) {
   }
 }
 window.runTermCmd = runTermCmd;
+
+// --- Nano 2.0 Ecosystem UI Handlers ---
+async function loadWebDAV() {
+  try {
+    const d = await api('/api/dl/webdav');
+    if (d.config) { el('davEndpoint').value = d.config.endpoint || ''; el('davUser').value = d.config.username || ''; }
+  } catch {}
+}
+async function saveWebDAV() {
+  try {
+    await api('/api/dl/webdav', {method:'PUT', body:{endpoint:el('davEndpoint').value, username:el('davUser').value, password:el('davPass').value}});
+    el('davPass').value = ''; toast('WebDAV 配置已保存 (0600)');
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.saveWebDAV = saveWebDAV;
+
+async function pushDL(optId, target) {
+  const url = (lastDLInfo && lastDLInfo.page_url) || el('dlUrl').value;
+  try {
+    await api('/api/dl/push', {method:'POST', body:{url, opt_id: optId, target}});
+    toast('已启动零落盘 ' + target.toUpperCase() + ' 流式搬运');
+    await loadPushJobs();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.pushDL = pushDL;
+
+async function loadPushJobs() {
+  try {
+    const d = await api('/api/dl/push/jobs');
+    const list = d.jobs || [];
+    el('pushJobsBody').innerHTML = list.map(j => `<tr>
+      <td><span class="badge b-gray">${esc(j.target_kind.toUpperCase())}</span></td>
+      <td><code>${esc(j.filename || j.opt_id || j.url.slice(0,36))}</code>${j.error ? `<div style="color:var(--danger);font-size:11px">${esc(j.error)}</div>` : ''}</td>
+      <td>${badge(j.status)}</td>
+      <td class="muted">${j.bytes ? fmtBytes(j.bytes) : '-'} ${j.elapsed ? '· ' + esc(j.elapsed) : ''}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="empty">暂无云端搬运任务（解析视频后点击「☁️ WebDAV / S3」即可零盘直传）</td></tr>';
+  } catch {}
+}
+window.loadPushJobs = loadPushJobs;
+
+// Wake & Shortlinks & Static Site
+async function loadWakeStatus() {
+  try {
+    const d = await api('/api/wake/status');
+    el('wakeInfo').textContent = d.next_wake_unix
+      ? `下次 C 壳精准唤醒时间：${fmtTime(d.next_wake_unix)}（公开状态页 ${d.status_ready ? '已生成' : '未生成'}）`
+      : '当前无启用的定时唤醒计划（添加 Cron / 监控 / DDNS 后自动计算）';
+  } catch {}
+}
+async function refreshWake() {
+  try { await api('/api/wake/refresh', {method:'POST', body:{}}); toast('已同步 C 壳唤醒时间与公开状态页'); await loadWakeStatus(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.refreshWake = refreshWake;
+
+async function loadShortlinks() {
+  try {
+    const d = await api('/api/shortlinks');
+    el('slBody').innerHTML = (d.links || []).map(l => `<tr>
+      <td><a href="/s/${esc(l.code)}" target="_blank" rel="noopener"><code>/s/${esc(l.code)}</code></a></td>
+      <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.url)}</td>
+      <td><strong>${l.hits || 0}</strong></td>
+      <td class="muted">${esc(l.note || '-')}</td>
+      <td><button class="sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/s/${esc(l.code)}');toast('已复制短链')">复制</button> <button class="sm danger" onclick="delShortlink('${esc(l.code)}')">删</button></td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty">还没有短链接，创建后即使切回 C 壳休眠也能 24×7 秒级 302 跳转</td></tr>';
+  } catch {}
+}
+async function createShortlink() {
+  try {
+    const r = await api('/api/shortlinks', {method:'POST', body:{url:el('slUrl').value, code:el('slCode').value, note:el('slNote').value, ttl_sec:Number(el('slTTL').value||0)}});
+    el('slUrl').value = ''; el('slCode').value = ''; el('slNote').value = '';
+    toast('短链创建成功：/s/' + r.link.code); await loadShortlinks();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.createShortlink = createShortlink;
+async function delShortlink(code) {
+  try { await api('/api/shortlinks/' + encodeURIComponent(code), {method:'DELETE'}); await loadShortlinks(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delShortlink = delShortlink;
+
+async function loadSite() {
+  try {
+    const d = await api('/api/site');
+    if (d.config) { el('siteTitle').value = d.config.title || ''; el('siteSub').value = d.config.subtitle || ''; }
+    el('sitePostsBody').innerHTML = (d.posts || []).map(p => `<tr>
+      <td><code>${esc(p.slug)}</code></td>
+      <td><strong>${esc(p.title)}</strong><div class="muted">${esc(p.summary)}</div></td>
+      <td class="muted">${fmtTime(p.updated_at)}</td>
+      <td><div class="row" style="gap:4px">
+        <a class="btn sm" href="/site/${esc(p.slug)}.html" target="_blank" rel="noopener">看</a>
+        <button class="sm primary" onclick="editSitePost('${esc(p.slug)}')">编辑</button>
+        <button class="sm danger" onclick="delSitePost('${esc(p.slug)}')">删</button>
+      </div></td>
+    </tr>`).join('') || '<tr><td colspan="4" class="empty">暂无文章，点「+ 新文章」写第一篇 Markdown 静态页</td></tr>';
+  } catch {}
+}
+function newSitePost() { el('postSlug').value = ''; el('postBody').value = '# 标题\n\n你好，NanoEngine 零拷贝博客！\n'; el('siteEditorBox').classList.remove('hidden'); }
+window.newSitePost = newSitePost;
+async function editSitePost(slug) {
+  try {
+    const d = await api('/api/site/post?slug=' + encodeURIComponent(slug));
+    el('postSlug').value = d.post.slug; el('postBody').value = d.post.body || '';
+    el('siteEditorBox').classList.remove('hidden');
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.editSitePost = editSitePost;
+async function saveSiteConfig() {
+  try { await api('/api/site/config', {method:'PUT', body:{title:el('siteTitle').value, subtitle:el('siteSub').value}}); toast('站名已保存'); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.saveSiteConfig = saveSiteConfig;
+async function saveSitePost(build) {
+  try {
+    await api('/api/site/post', {method:'POST', body:{slug:el('postSlug').value, body:el('postBody').value, build:!!build}});
+    toast('文章已保存并构建到 /site/'); await loadSite();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.saveSitePost = saveSitePost;
+async function delSitePost(slug) {
+  try { await api('/api/site/post/' + encodeURIComponent(slug), {method:'DELETE'}); await buildSite(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delSitePost = delSitePost;
+async function buildSite() {
+  try { const r = await api('/api/site/build', {method:'POST', body:{}}); toast(`构建完成：${r.stats.posts} 篇文章 (${fmtBytes(r.stats.total_bytes)})`); await loadSite(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.buildSite = buildSite;
+
+// Pastes & Webhooks & rtun
+async function loadPastes() {
+  try {
+    const d = await api('/api/pastes');
+    el('pstBody').innerHTML = (d.pastes || []).map(p => `<tr>
+      <td><a href="/p/${esc(p.id)}" target="_blank" rel="noopener"><code>/p/${esc(p.id)}</code></a></td>
+      <td><strong>${esc(p.title)}</strong> <span class="muted">(${fmtBytes(p.size)})</span></td>
+      <td>${p.burn_after_read ? '<span class="badge b-failed">阅后即焚</span>' : '<span class="badge b-gray">保留</span>'} ${p.has_password ? '<span class="badge b-queued">密保</span>' : ''}</td>
+      <td>${p.views || 0}</td>
+      <td><button class="sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/p/${esc(p.id)}');toast('已复制链接')">复制</button> <button class="sm danger" onclick="delPaste('${esc(p.id)}')">销毁</button></td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty">暂无加密便签</td></tr>';
+  } catch {}
+}
+async function createPaste() {
+  try {
+    const r = await api('/api/pastes', {method:'POST', body:{
+      title:el('pstTitle').value, content:el('pstContent').value, password:el('pstPass').value,
+      burn_after_read:el('pstBurn').checked, ttl_sec:Number(el('pstTTL').value||3600)
+    }});
+    el('pstContent').value = ''; el('pstPass').value = '';
+    const link = location.origin + '/p/' + r.paste.id;
+    el('pstLastLink').innerHTML = `已生成：<a href="/p/${esc(r.paste.id)}" target="_blank"><code>${esc(link)}</code></a>`;
+    toast('加密便签已创建'); await loadPastes();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.createPaste = createPaste;
+async function delPaste(id) {
+  try { await api('/api/pastes/' + encodeURIComponent(id), {method:'DELETE'}); await loadPastes(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delPaste = delPaste;
+
+async function loadHooks() {
+  try {
+    const d = await api('/api/hooks');
+    el('hkBody').innerHTML = (d.hooks || []).map(h => `<tr>
+      <td><strong>${esc(h.name)}</strong><div class="muted">${esc(h.action)}${h.task_id ? ' → ' + esc(h.task_id) : ''}</div></td>
+      <td><code>POST /hook/${esc(h.id)}</code></td>
+      <td><code>${esc(h.secret.slice(0,4))}****</code></td>
+      <td>${h.hits || 0}</td>
+      <td><button class="sm" onclick="navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/hook/${esc(h.id)}?secret=${esc(h.secret)}');toast('已复制带密钥 URL')">复制 URL</button> <button class="sm danger" onclick="delHook('${esc(h.id)}')">删</button></td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty">暂无入站 Webhook</td></tr>';
+  } catch {}
+}
+async function createHook() {
+  try {
+    await api('/api/hooks', {method:'POST', body:{name:el('hkName').value, action:el('hkAction').value, task_id:el('hkTask').value, secret:el('hkSecret').value}});
+    el('hkName').value = ''; el('hkSecret').value = ''; toast('Webhook 已保存'); await loadHooks();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.createHook = createHook;
+async function delHook(id) {
+  try { await api('/api/hooks/' + encodeURIComponent(id), {method:'DELETE'}); await loadHooks(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delHook = delHook;
+
+async function loadRtunStatus() {
+  try {
+    const d = await api('/api/rtun/status');
+    el('rtunBox').innerHTML = d.configured
+      ? `<div>令牌指纹：<code>${esc(d.fingerprint)}</code> · 文件 <code>${esc(d.key_path)}</code></div><pre class="logbox" style="margin-top:8px"># 1. 公网 VPS 服务端\n${esc(d.server_cmd)}\n# 2. 本机客户端\n${esc(d.client_cmd)}</pre>`
+      : '尚未生成 rtun 令牌，点击右上角按钮一键生成 0600 密钥文件。';
+  } catch {}
+}
+async function keygenRtun() {
+  if (!confirm('生成新令牌会覆盖旧 rtun.key，确定继续？')) return;
+  try {
+    const r = await api('/api/rtun/keygen', {method:'POST', body:{}});
+    openModal(`<h3 style="margin-top:0">rtun 共享令牌（仅显示这一次）</h3><p class="muted">请复制到对端 VPS 的 <code>rtun.key</code> 或设置 <code>NANO_RTUN_TOKEN</code>：</p><pre class="logbox">${esc(r.token)}</pre><p class="muted">指纹：${esc(r.fingerprint)}</p>`);
+    await loadRtunStatus();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.keygenRtun = keygenRtun;
+
+// RSS & Image Optimizer & Plugins
+async function loadRSS() {
+  try {
+    const d = await api('/api/rss?limit=30');
+    el('rssFeedsRow').innerHTML = (d.feeds || []).map(f =>
+      `<span class="badge b-gray" style="gap:6px">${esc(f.name)} <a href="javascript:void(0)" onclick="delRSSFeed('${esc(f.id)}')" style="color:var(--danger);text-decoration:none">×</a></span>`
+    ).join('') || '<span class="muted">暂未添加订阅源</span>';
+    el('rssItemsBox').innerHTML = (d.items || []).map(it =>
+      `<div style="padding:10px 0;border-bottom:1px solid var(--border);opacity:${it.read?0.55:1}">
+        <div class="row" style="justify-content:space-between">
+          <a href="${esc(it.link||'#')}" target="_blank" rel="noopener" style="font-weight:600">${esc(it.title)}</a>
+          <span class="muted">${it.read ? '已读' : `<button class="sm" onclick="markRSSRead('${esc(it.id)}')">标已读</button>`}</span>
+        </div>
+        ${it.summary ? `<div class="muted" style="margin-top:4px">${esc(it.summary)}</div>` : ''}
+      </div>`
+    ).join('') || '<div class="empty">暂无订阅条目，添加源后点击「立即抓取全部」</div>';
+  } catch {}
+}
+async function addRSSFeed() {
+  try { await api('/api/rss/feeds', {method:'POST', body:{url:el('rssUrl').value, name:el('rssName').value}}); el('rssUrl').value=''; el('rssName').value=''; toast('已添加订阅源'); await loadRSS(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.addRSSFeed = addRSSFeed;
+async function delRSSFeed(id) {
+  try { await api('/api/rss/feeds/' + encodeURIComponent(id), {method:'DELETE'}); await loadRSS(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delRSSFeed = delRSSFeed;
+async function fetchRSS() {
+  const b = el('rssFetchBtn'); b.disabled = true; b.textContent = '抓取中...';
+  try { const r = await api('/api/rss/fetch', {method:'POST', body:{}}); toast(`抓取完成：新增 ${r.report.added} 条，失败 ${r.report.failed} 源`); await loadRSS(); }
+  catch (e) { toast(e.message, 'err'); }
+  finally { b.disabled = false; b.textContent = '立即抓取全部'; }
+}
+window.fetchRSS = fetchRSS;
+async function markRSSRead(id) { try { await api('/api/rss/read', {method:'POST', body:{id}}); await loadRSS(); } catch {} }
+window.markRSSRead = markRSSRead;
+async function markAllRSSRead() { try { await api('/api/rss/read', {method:'POST', body:{id:'all'}}); toast('已全部标为已读'); await loadRSS(); } catch {} }
+window.markAllRSSRead = markAllRSSRead;
+async function showRSSDigest() {
+  try { const r = await api('/api/rss/digest?hours=24'); openModal(`<h3 style="margin-top:0">近 24 小时订阅摘要</h3><pre class="logbox">${esc(r.digest)}</pre>`); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.showRSSDigest = showRSSDigest;
+
+async function runImgProcess() {
+  const f = el('imgFile').files[0];
+  if (!f) return toast('请先选择一张图片', 'err');
+  const btn = el('imgBtn'); btn.disabled = true; btn.textContent = '处理中...';
+  try {
+    const fd = new FormData();
+    fd.append('file', f);
+    fd.append('max', el('imgMax').value || '0');
+    fd.append('quality', el('imgQuality').value || '80');
+    fd.append('format', el('imgFmt').value);
+    fd.append('strip_exif', el('imgStrip').checked ? '1' : '0');
+    const resp = await fetch('/api/img/process', {method:'POST', body: fd});
+    const d = await resp.json();
+    if (!resp.ok) throw new Error(d.error || '处理失败');
+    const r = d.result;
+    const ratio = r.src_bytes ? ((1 - r.dst_bytes / r.src_bytes) * 100).toFixed(1) : '0';
+    el('imgResultBox').innerHTML = `<div class="row" style="align-items:flex-start">
+      <img src="${d.data_url}" style="max-width:220px;max-height:180px;border-radius:10px;border:1px solid var(--border)">
+      <div>
+        <div><strong>${esc(d.filename)}</strong></div>
+        <div class="muted" style="margin:6px 0">${r.src.upright_width}×${r.src.upright_height} → <strong>${r.dst.width}×${r.dst.height}</strong> · ${fmtBytes(r.src_bytes)} → <strong>${fmtBytes(r.dst_bytes)}</strong>（省 ${ratio}%）· 耗时 ${r.elapsed_ms}ms</div>
+        <a class="btn sm primary" href="${d.data_url}" download="${esc(d.filename)}">⬇ 保存压缩图</a>
+      </div>
+    </div>`;
+    toast('图片处理完成');
+  } catch (e) { toast(e.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = '压缩 / 缩放'; }
+}
+window.runImgProcess = runImgProcess;
+
+let pluginsCache = [];
+async function loadPlugins() {
+  try {
+    const d = await api('/api/plugins');
+    pluginsCache = d.plugins || [];
+    el('pluginsBox').innerHTML = pluginsCache.map(p => `<div style="border:1px solid var(--border);border-radius:11px;padding:12px;margin-bottom:10px">
+      <div class="row" style="justify-content:space-between">
+        <div><strong>${esc(p.name)}</strong> <code>${esc(p.id)}</code><div class="muted">${esc(p.desc || p.command)}</div></div>
+        <div class="row" style="gap:6px"><button class="sm primary" onclick="runPlugin('${esc(p.id)}')">▶ 运行</button><button class="sm danger" onclick="delPlugin('${esc(p.id)}')">删</button></div>
+      </div>
+      ${(p.fields||[]).length ? `<div class="row" style="margin-top:8px">${p.fields.map(f=>`<div class="col"><label>${esc(f.label||f.key)}</label><input id="plg_${esc(p.id)}_${esc(f.key)}" value="${esc(f.default||'')}" placeholder="${esc(f.placeholder||'')}"></div>`).join('')}</div>` : ''}
+    </div>`).join('') || '<div class="empty">暂无插件，点右上角「安装内置示例插件」或「+ 新建插件」</div>';
+  } catch {}
+}
+async function installExamplePlugins() {
+  try { const r = await api('/api/plugins/examples', {method:'POST', body:{}}); toast('已安装 ' + r.added + ' 个示例插件'); await loadPlugins(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.installExamplePlugins = installExamplePlugins;
+function openNewPluginModal() {
+  openModal(`<h3 style="margin-top:0">新建沙箱插件</h3>
+    <div class="row"><div class="col"><label>插件 ID (小写字母数字)</label><input id="npId" placeholder="my-tool"></div><div class="col"><label>显示名称</label><input id="npName" placeholder="我的工具"></div></div>
+    <label style="margin-top:8px">描述</label><input id="npDesc" placeholder="一句话说明用途">
+    <label style="margin-top:8px">Shell 命令（表单参数以 $NANO_ARG_KEY 注入）</label><textarea id="npCmd" class="code" rows="4" placeholder="echo Hello $NANO_ARG_INPUT"></textarea>
+    <label style="margin-top:8px">参数定义（每行：KEY|显示名|默认值，可选）</label><textarea id="npFields" class="code" rows="3" placeholder="INPUT|输入内容|world"></textarea>
+    <div class="row" style="margin-top:12px"><button class="primary" onclick="saveNewPlugin()">保存插件</button><button onclick="closeModal()">取消</button></div>`);
+}
+window.openNewPluginModal = openNewPluginModal;
+async function saveNewPlugin() {
+  const fields = (el('npFields').value || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const [key, label, def] = l.split('|'); return {key: (key||'').trim(), label: (label||key||'').trim(), default: (def||'').trim()};
+  });
+  try {
+    await api('/api/plugins', {method:'POST', body:{id:el('npId').value, name:el('npName').value, desc:el('npDesc').value, command:el('npCmd').value, fields}});
+    closeModal(); toast('插件已保存'); await loadPlugins();
+  } catch (e) { toast(e.message, 'err'); }
+}
+window.saveNewPlugin = saveNewPlugin;
+async function runPlugin(id) {
+  const p = pluginsCache.find(x => x.id === id);
+  const args = {};
+  if (p && p.fields) p.fields.forEach(f => { const inp = el(`plg_${id}_${f.key}`); if (inp) args[f.key] = inp.value; });
+  const out = el('pluginOut'); out.classList.remove('hidden'); out.textContent = '⏳ 沙箱运行中...';
+  try {
+    const r = await api('/api/plugins/' + encodeURIComponent(id) + '/run', {method:'POST', body:{args}});
+    const res = r.result;
+    out.textContent = `[${res.status} · exit=${res.exit_code} · ${res.duration_ms}ms · 峰值RSS ${fmtBytes((res.peak_rss_kb||0)*1024)}]\n\n${res.output || '(无输出)'}`;
+  } catch (e) { out.textContent = '运行失败: ' + e.message; }
+}
+window.runPlugin = runPlugin;
+async function delPlugin(id) {
+  try { await api('/api/plugins/' + encodeURIComponent(id), {method:'DELETE'}); await loadPlugins(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+window.delPlugin = delPlugin;
 
 // Bootstrap session check.
 (async () => {

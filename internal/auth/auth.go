@@ -1,4 +1,6 @@
-package web
+// Package auth provides shared PBKDF2 + HMAC session authentication so the hub
+// and every on-demand sub-panel accept the exact same auth.json and session cookie.
+package auth
 
 import (
 	"crypto/hmac"
@@ -18,9 +20,11 @@ import (
 )
 
 const (
-	sessionCookie = "nano_sess"
-	sessionTTL    = 7 * 24 * time.Hour
+	SessionCookie = "nano_sess"
+	SessionTTL    = 7 * 24 * time.Hour
 )
+
+var ErrBadCredentials = errors.New("密码错误")
 
 type authFile struct {
 	Salt   string `json:"salt"`
@@ -29,7 +33,7 @@ type authFile struct {
 	Iter   int    `json:"iter"`
 }
 
-type authManager struct {
+type Manager struct {
 	mu       sync.RWMutex
 	path     string
 	salt     []byte
@@ -39,8 +43,8 @@ type authManager struct {
 	attempts map[string][]int64
 }
 
-func loadOrInitAuth(dir, envPassword string) (*authManager, string, error) {
-	a := &authManager{
+func LoadOrInit(dir, envPassword string) (*Manager, string, error) {
+	a := &Manager{
 		path:     filepath.Join(dir, "auth.json"),
 		iter:     60000,
 		attempts: map[string][]int64{},
@@ -68,7 +72,7 @@ func loadOrInitAuth(dir, envPassword string) (*authManager, string, error) {
 	if len(a.salt) != 16 || len(a.hash) != 32 {
 		pw := envPassword
 		if pw == "" {
-			pw = randomPassword(20)
+			pw = RandomPassword(20)
 			initialPassword = pw
 		}
 		a.salt = make([]byte, 16)
@@ -93,7 +97,7 @@ func loadOrInitAuth(dir, envPassword string) (*authManager, string, error) {
 	return a, initialPassword, nil
 }
 
-func (a *authManager) save() error {
+func (a *Manager) save() error {
 	af := authFile{
 		Salt:   hex.EncodeToString(a.salt),
 		Hash:   hex.EncodeToString(a.hash),
@@ -109,7 +113,7 @@ func (a *authManager) save() error {
 	return os.Rename(tmp, a.path)
 }
 
-func randomPassword(n int) string {
+func RandomPassword(n int) string {
 	const alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
@@ -149,7 +153,7 @@ func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
 	return dk[:keyLen]
 }
 
-func (a *authManager) verifyPassword(pw string) bool {
+func (a *Manager) VerifyPassword(pw string) bool {
 	if len(pw) > 256 {
 		return false
 	}
@@ -159,15 +163,15 @@ func (a *authManager) verifyPassword(pw string) bool {
 	return subtle.ConstantTimeCompare(h, a.hash) == 1
 }
 
-func (a *authManager) makeToken(now time.Time) string {
-	exp := strconv.FormatInt(now.Add(sessionTTL).Unix(), 10)
+func (a *Manager) MakeToken(now time.Time) string {
+	exp := strconv.FormatInt(now.Add(SessionTTL).Unix(), 10)
 	mac := hmac.New(sha256.New, a.secret)
 	mac.Write([]byte("sess:" + exp))
 	sig := hex.EncodeToString(mac.Sum(nil))
 	return exp + "." + sig
 }
 
-func (a *authManager) validToken(tok string, now time.Time) bool {
+func (a *Manager) ValidToken(tok string, now time.Time) bool {
 	i := strings.IndexByte(tok, '.')
 	if i <= 0 || i == len(tok)-1 {
 		return false
@@ -175,7 +179,7 @@ func (a *authManager) validToken(tok string, now time.Time) bool {
 	expStr := tok[:i]
 	sigHex := tok[i+1:]
 	exp, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || now.Unix() > exp || exp > now.Add(sessionTTL+time.Hour).Unix() {
+	if err != nil || now.Unix() > exp || exp > now.Add(SessionTTL+time.Hour).Unix() {
 		return false
 	}
 	mac := hmac.New(sha256.New, a.secret)
@@ -184,8 +188,8 @@ func (a *authManager) validToken(tok string, now time.Time) bool {
 	return subtle.ConstantTimeCompare([]byte(want), []byte(sigHex)) == 1
 }
 
-// allowAttempt rate-limits failed logins to 8 per 5 minutes per client IP.
-func (a *authManager) allowAttempt(ip string) (bool, int) {
+// AllowAttempt rate-limits failed logins to 8 per 5 minutes per client IP.
+func (a *Manager) AllowAttempt(ip string) (bool, int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now().UnixMilli()
@@ -214,15 +218,13 @@ func (a *authManager) allowAttempt(ip string) (bool, int) {
 	return true, 0
 }
 
-func (a *authManager) clearAttempts(ip string) {
+func (a *Manager) ClearAttempts(ip string) {
 	a.mu.Lock()
 	delete(a.attempts, ip)
 	a.mu.Unlock()
 }
 
-var errBadCredentials = errors.New("密码错误")
-
-func clientIP(remoteAddr string) string {
+func ClientIP(remoteAddr string) string {
 	if i := strings.LastIndexByte(remoteAddr, ':'); i > 0 {
 		s := strings.Trim(remoteAddr[:i], "[]")
 		if s != "" {

@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_ops
+
 package web
 
 import (
@@ -8,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -31,8 +32,6 @@ func (b *botBackend) StatusText() string {
 	if v, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil && string(v) != "max\n" {
 		fmt.Sscanf(strings.TrimSpace(string(v)), "%d", &memMax)
 	}
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
 	freeDisk, _ := core.DiskFree(b.s.store.Dir())
 	var tasks, runningRuns int
 	var activeNames []string
@@ -49,7 +48,7 @@ func (b *botBackend) StatusText() string {
 	})
 	text := fmt.Sprintf("NanoEngine 运行状态\n- 面板在线：已运行 %d 分钟\n- cgroup 内存：%s / %s\n- 磁盘剩余：%s\n- 正在运行的进程任务：%d / 已配置任务 %d\n- 队列等待：%d，活跃句柄：%d",
 		core.UptimeSec()/60, core.FormatBytes(memB), core.FormatBytes(memMax), core.FormatBytes(freeDisk),
-		runningRuns, tasks, b.s.sched.QueueLen(), b.s.sched.ActiveHandlesCount())
+		runningRuns, tasks, b.s.queueCount(), b.s.activeCount())
 	if len(activeNames) > 0 {
 		text += "\n正在执行：" + strings.Join(activeNames, ", ")
 	}
@@ -106,41 +105,31 @@ func (b *botBackend) RunsText() string {
 }
 
 func (b *botBackend) TriggerTask(ctx context.Context, idOrName string) (string, error) {
-	return b.s.sched.Trigger(idOrName, "bot")
+	sc := b.s.scheduler()
+	if sc == nil {
+		return "", fmt.Errorf("当前面板模式未启用调度器，请切换到全功能面板")
+	}
+	return sc.Trigger(idOrName, "bot")
 }
 
 func (b *botBackend) StopRun(ctx context.Context, runID string) error {
-	return b.s.sched.StopRun(runID)
+	sc := b.s.scheduler()
+	if sc == nil {
+		return fmt.Errorf("当前面板模式未启用调度器")
+	}
+	return sc.StopRun(runID)
 }
 
 func (b *botBackend) SaveVideo(ctx context.Context, rawURL, optID string) (string, error) {
-	return b.s.sched.TriggerDownloadNow(rawURL, optID)
+	sc := b.s.scheduler()
+	if sc == nil {
+		return "", fmt.Errorf("当前面板模式未启用调度器，请切换到全功能面板")
+	}
+	return sc.TriggerDownloadNow(rawURL, optID)
 }
 
 func (b *botBackend) ParseVideo(ctx context.Context, rawURL string) (string, error) {
-	info, err := b.s.dl.Parse(ctx, rawURL)
-	if err != nil {
-		return "", err
-	}
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "《%s》\n时长 %ds | %s\n", info.Title, info.DurationSec, info.Site)
-	limit := len(info.Options)
-	if limit > 12 {
-		limit = 12
-	}
-	for i := 0; i < limit; i++ {
-		o := info.Options[i]
-		sz := ""
-		if o.SizeBytes > 0 {
-			sz = " " + core.FormatBytes(uint64(o.SizeBytes))
-		}
-		fmt.Fprintf(&sb, "• %s → %s%s\n", o.ID, o.Label, sz)
-	}
-	if info.Warning != "" {
-		fmt.Fprintf(&sb, "注意：%s\n", info.Warning)
-	}
-	sb.WriteString("后台下载：/save " + rawURL + " <选项ID>")
-	return sb.String(), nil
+	return b.s.parseVideoText(ctx, rawURL)
 }
 
 func nonEmptyStr(s, def string) string {
@@ -212,7 +201,7 @@ func (s *Server) handleTestTGBot(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var body struct {
-		OK     bool   `json:"ok"`
+		OK     bool `json:"ok"`
 		Result struct {
 			Username string `json:"username"`
 		} `json:"result"`

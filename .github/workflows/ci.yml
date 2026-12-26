@@ -18,11 +18,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: go vet
-        run: go vet ./...
-      - name: unit & integration tests (race detector)
-        run: go test -race ./...
-      - name: check static build is CGO-free
+      - name: go vet (default + 6 sub-panel variants)
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o build/nano-linux-amd64 ./cmd/nano
-          ls -lh build/nano-linux-amd64
+          go vet ./...
+          for t in panel_tasks panel_media panel_vault panel_ops panel_studio panel_tools; do
+            go vet -tags $t ./cmd/panel ./internal/web
+          done
+      - name: unit & integration tests (race detector + sub-panels)
+        run: |
+          go test -race -count=1 ./...
+          for t in panel_tasks panel_media panel_vault panel_ops panel_studio panel_tools; do
+            go test -race -count=1 -tags $t ./internal/web
+          done
+      - name: build static CGO-free binaries
+        run: |
+          go run scripts/build.go --modular
+          ls -lh build/nano-*

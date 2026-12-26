@@ -7,7 +7,7 @@ name="nano"
 description="NanoEngine ultra-light task scheduler and video stream engine"
 
 command="/opt/nano/nano"
-command_args="serve"
+command_args="hub"
 pidfile="/run/${RC_SVCNAME}.pid"
 directory="/opt/nano"
 

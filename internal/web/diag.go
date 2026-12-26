@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_studio
+
 package web
 
 import (

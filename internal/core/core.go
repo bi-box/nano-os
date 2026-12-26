@@ -6,24 +6,36 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
 const (
 	Name     = "NanoEngine"
-	Version  = "0.1.0"
-	Codename = "Dallas Seed"
+	Version  = "0.4.0"
+	Codename = "NanoOS"
 )
 
 // TuneRuntime pins the process to tiny memory footprints on 1-vCPU / 64MB boxes.
 func TuneRuntime(softMemBytes int64) {
 	runtime.GOMAXPROCS(1)
-	debug.SetGCPercent(30)
+	debug.SetGCPercent(10)
 	if softMemBytes <= 0 {
-		softMemBytes = 24 << 20
+		softMemBytes = 2 << 20
 	}
 	debug.SetMemoryLimit(softMemBytes)
+	// Fast post-boot convergence: return startup JSON/init scratch heaps to the OS
+	// within 2s instead of waiting 2 minutes, then sweep gently every 60s.
+	go func() {
+		time.Sleep(600 * time.Millisecond)
+		debug.FreeOSMemory()
+		time.Sleep(1400 * time.Millisecond)
+		debug.FreeOSMemory()
+		t := time.NewTicker(60 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			debug.FreeOSMemory()
+		}
+	}()
 }
 
 // NewID returns a short, collision-resistant identifier safe for filenames.
@@ -56,14 +68,6 @@ func FormatBytes(n uint64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
-
-// AtomicallyInt64 is a tiny helper wrapper used for cross-goroutine counters.
-type AtomicInt64 struct{ v atomic.Int64 }
-
-func (a *AtomicInt64) Add(d int64) int64              { return a.v.Add(d) }
-func (a *AtomicInt64) Load() int64                    { return a.v.Load() }
-func (a *AtomicInt64) Store(n int64)                  { a.v.Store(n) }
-func (a *AtomicInt64) CompareAndSwap(o, n int64) bool { return a.v.CompareAndSwap(o, n) }
 
 func SanitizeFilename(name string, maxRunes int) string {
 	name = strings.TrimSpace(name)

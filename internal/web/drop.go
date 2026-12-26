@@ -1,30 +1,44 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_ops
+
 package web
 
 import (
 	"context"
 	"io"
-	"os"
-	"sync"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"nano/internal/drop"
 )
 
+type dropHolder struct {
+	mu sync.Mutex
+	st *drop.Store
+}
+
+var globalDropStates sync.Map // map[*Server]*dropHolder
+
 func (s *Server) getDropStore() (*drop.Store, error) {
-	s.dropMu.Lock()
-	defer s.dropMu.Unlock()
-	if s.drop != nil {
-		return s.drop, nil
+	v, ok := globalDropStates.Load(s)
+	if !ok {
+		v, _ = globalDropStates.LoadOrStore(s, &dropHolder{})
+	}
+	h := v.(*dropHolder)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.st != nil {
+		return h.st, nil
 	}
 	d, err := drop.Open(s.store.Dir(), 128, 256)
 	if err != nil {
 		return nil, err
 	}
-	s.drop = d
+	h.st = d
 	return d, nil
 }
 

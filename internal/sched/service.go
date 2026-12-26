@@ -2,6 +2,7 @@ package sched
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,16 +13,13 @@ import (
 
 	"nano/internal/core"
 	"nano/internal/cron"
-	"nano/internal/dl"
 	"nano/internal/notify"
 	"nano/internal/runner"
-	"nano/internal/s3"
 	"nano/internal/store"
 )
 
 type Service struct {
 	store *store.Store
-	dlSvc *dl.Service
 
 	wgMu       sync.Mutex // serializes wg.Add against Shutdown's wg.Wait (WaitGroup contract)
 	closing    bool
@@ -41,10 +39,9 @@ type Service struct {
 	wg       sync.WaitGroup
 }
 
-func New(st *store.Store, dlSvc *dl.Service) *Service {
+func New(st *store.Store, _ any) *Service {
 	return &Service{
 		store:      st,
-		dlSvc:      dlSvc,
 		handles:    map[string]*runner.Handle{},
 		taskActive: map[string]int{},
 		nextFire:   map[string]time.Time{},
@@ -651,7 +648,7 @@ func (s *Service) execute(runID string) {
 		}
 	})
 
-	selfExe, _ := os.Executable()
+	selfExe := resolveCLIExe()
 	switch kindDefault(run.Kind) {
 	case "download":
 		if memMB <= 0 {
@@ -695,7 +692,7 @@ func (s *Service) execute(runID string) {
 			memMB = 32
 		}
 		args := []string{selfExe, "backup", "--data", s.store.Dir()}
-		if tgt, err := s3.LoadTarget(s.store.Dir()); err == nil && tgt != nil {
+		if tgt := loadS3BackupTarget(s.store.Dir()); tgt != nil {
 			args = append(args, "--endpoint", tgt.Endpoint, "--bucket", tgt.Bucket)
 			if strings.TrimSpace(run.Command) != "" {
 				args = append(args, "--key", strings.TrimSpace(run.Command))
@@ -704,7 +701,11 @@ func (s *Service) execute(runID string) {
 				if tgt.EncryptKey != "" {
 					suffix = ".tar.gz.enc"
 				}
-				args = append(args, "--key", tgt.Prefix+"/backup"+suffix)
+				prefix := strings.Trim(tgt.Prefix, "/")
+				if prefix == "" {
+					prefix = "nano"
+				}
+				args = append(args, "--key", prefix+"/backup"+suffix)
 			}
 		}
 		ro.Args = args
@@ -860,8 +861,9 @@ func (s *Service) buildChildEnv(run *store.Run, settings store.Settings) []strin
 		}
 	}
 	// S3 backup credentials only for `s3backup` tasks (passed via env, never argv).
+	// Read backup_target.json directly so internal/sched does not link internal/s3 (and tar/xml).
 	if kindDefault(run.Kind) == "s3backup" {
-		if tgt, err := s3.LoadTarget(s.store.Dir()); err == nil && tgt != nil {
+		if tgt := loadS3BackupTarget(s.store.Dir()); tgt != nil {
 			base = append(base, "NANO_S3_ACCESS_KEY="+tgt.AccessKey, "NANO_S3_SECRET_KEY="+tgt.SecretKey)
 			if tgt.Region != "" {
 				base = append(base, "NANO_S3_REGION="+tgt.Region)
@@ -872,6 +874,49 @@ func (s *Service) buildChildEnv(run *store.Run, settings store.Settings) []strin
 		}
 	}
 	return base
+}
+
+type s3TargetLite struct {
+	Endpoint   string `json:"endpoint"`
+	Bucket     string `json:"bucket"`
+	Region     string `json:"region"`
+	AccessKey  string `json:"access_key"`
+	SecretKey  string `json:"secret_key"`
+	Prefix     string `json:"prefix"`
+	EncryptKey string `json:"encrypt_key"`
+}
+
+func loadS3BackupTarget(dataDir string) *s3TargetLite {
+	b, err := os.ReadFile(filepath.Join(dataDir, "backup_target.json"))
+	if err != nil {
+		return nil
+	}
+	var t s3TargetLite
+	if json.Unmarshal(b, &t) != nil {
+		return nil
+	}
+	t.Endpoint = strings.TrimSpace(t.Endpoint)
+	t.Bucket = strings.TrimSpace(t.Bucket)
+	t.Region = strings.TrimSpace(t.Region)
+	t.AccessKey = strings.TrimSpace(t.AccessKey)
+	t.SecretKey = strings.TrimSpace(t.SecretKey)
+	t.Prefix = strings.TrimSpace(t.Prefix)
+	t.EncryptKey = strings.TrimSpace(t.EncryptKey)
+	if t.Endpoint == "" && t.AccessKey == "" {
+		return nil
+	}
+	return &t
+}
+
+func resolveCLIExe() string {
+	exe, _ := os.Executable()
+	if strings.HasPrefix(filepath.Base(exe), "nano-mod-") {
+		cand := filepath.Join(filepath.Dir(exe), "nano-full")
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return cand
+		}
+	}
+	return exe
 }
 
 func subDirName(subID, urlStr string) string {

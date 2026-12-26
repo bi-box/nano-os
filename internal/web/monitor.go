@@ -1,3 +1,5 @@
+//go:build !panel_tasks && !panel_media && !panel_vault && !panel_studio
+
 package web
 
 import (
@@ -7,37 +9,21 @@ import (
 	"time"
 
 	"nano/internal/monitor"
-	"nano/internal/store"
-	"nano/internal/tgbot"
 )
 
-// fallbackNotifyTarget resolves alert destination without duplicating config:
-// 1. settings.NotifyURL (existing webhook / tgbot:// config);
-// 2. enabled Telegram Bot owner chat (works out of the box once TG bot is set up).
-func (s *Server) fallbackNotifyTarget() string {
-	var notifyURL string
-	s.store.View(func(d *store.Data) { notifyURL = d.Settings.NotifyURL })
-	if notifyURL != "" {
-		return notifyURL
-	}
-	if cfg, err := tgbot.LoadConfig(s.store.Dir()); err == nil && cfg != nil && cfg.Enabled && cfg.Token != "" && cfg.ChatID != "" {
-		return "tgbot://" + cfg.Token + "/" + cfg.ChatID
-	}
-	return ""
-}
-
 func (s *Server) getMonitor() (*monitor.Manager, error) {
-	s.monMu.Lock()
-	defer s.monMu.Unlock()
-	if s.mon != nil {
-		return s.mon, nil
+	ts := s.ts()
+	ts.monMu.Lock()
+	defer ts.monMu.Unlock()
+	if ts.mon != nil {
+		return ts.mon, nil
 	}
 	m, err := monitor.Open(s.store.Dir(), s.fallbackNotifyTarget)
 	if err != nil {
 		return nil, err
 	}
-	s.mon = m
-	return s.mon, nil
+	ts.mon = m
+	return ts.mon, nil
 }
 
 // StartMonitor runs the lightweight uptime scheduler bound to guardCtx.
