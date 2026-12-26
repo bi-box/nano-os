@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240" fill="none">
+  <defs>
+    <radialGradient id="g1" cx="24%" cy="0%" r="65%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="84%" cy="15%" r="55%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.06"/>
+    </pattern>
+    <clipPath id="clip">
+      <rect width="960" height="240" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clip)">
+    <rect width="960" height="240" fill="#09090d"/>
+    <rect width="960" height="240" fill="url(#dots)"/>
+    <rect width="960" height="240" fill="url(#g1)"/>
+    <rect width="960" height="240" fill="url(#g2)"/>
+    <rect x="0.75" y="0.75" width="958.5" height="238.5" rx="21.25" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+
+    <!-- Minimal geometric cube icon -->
+    <g transform="translate(48, 56)">
+      <rect width="58" height="58" rx="16" fill="url(#mark)"/>
+      <g transform="translate(15, 15)" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="14,1 26,8 26,20 14,27 2,20 2,8"/>
+        <polyline points="2.5,8.5 14,15 25.5,8.5"/>
+        <line x1="14" y1="27" x2="14" y2="15"/>
+      </g>
+    </g>
+
+    <!-- Brand wordmark & concise tagline -->
+    <text x="124" y="88" fill="#f5f5f7" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif" font-size="38" font-weight="750" letter-spacing="-1.2">NanoOS</text>
+    <rect x="282" y="64" width="60" height="24" rx="12" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.38"/>
+    <text x="312" y="80" text-anchor="middle" fill="#34d399" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12" font-weight="600">v0.4.2</text>
+
+    <text x="124" y="116" fill="#9ca3b4" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="15.5" font-weight="450">为 64 MiB 极限内存机器打造的双核个人云工作台 · 零依赖 · 24×7 常驻不足 1 MiB</text>
+
+    <!-- Subtle minimalist live waveform on the right -->
+    <g transform="translate(650, 48)">
+      <path d="M0,74 L32,71 L64,73 L96,65 L128,69 L160,58 L192,64 L224,52 L256,56 L256,88 L0,88 Z" fill="#10b981" fill-opacity="0.14"/>
+      <path d="M0,74 L32,71 L64,73 L96,65 L128,69 L160,58 L192,64 L224,52 L256,56" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="256" cy="56" r="4" fill="#34d399"/>
+      <text x="256" y="34" text-anchor="end" fill="#6b7280" font-family="ui-monospace,Consolas,monospace" font-size="11">cgroup · 0.90 / 64 MiB</text>
+    </g>
+
+    <!-- Bottom calm metric strip -->
+    <line x1="48" y1="156" x2="912" y2="156" stroke="#ffffff" stroke-opacity="0.07"/>
+
+    <g transform="translate(48, 174)" font-family="ui-monospace,SFMono-Regular,Consolas,monospace">
+      <text x="0" y="16" fill="#f5f5f7" font-size="18" font-weight="700">110 KiB</text>
+      <text x="0" y="35" fill="#7c8294" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">常驻纯 C 微核</text>
+
+      <text x="220" y="16" fill="#34d399" font-size="18" font-weight="700">0.90 MiB</text>
+      <text x="220" y="35" fill="#7c8294" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">待机整机容器内存</text>
+
+      <text x="440" y="16" fill="#f5f5f7" font-size="18" font-weight="700">8.09 MiB</text>
+      <text x="440" y="35" fill="#7c8294" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">按需 Go 引擎稳态</text>
+
+      <text x="660" y="16" fill="#818cf8" font-size="18" font-weight="700">0 Deps · 0 OOM</text>
+      <text x="660" y="35" fill="#7c8294" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">Debian / Ubuntu / Alpine</text>
+    </g>
+  </g>
+</svg>
