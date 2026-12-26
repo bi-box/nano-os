@@ -130,6 +130,7 @@ func buildRelease() {
 		if err := writeReleaseTarGz(tgzPath, []tarItem{
 			{name: "nano", data: cBytes, mode: 0o755},
 			{name: "nano-full", data: goBytes, mode: 0o755},
+			{name: "install.sh", data: instLF, mode: 0o755},
 			{name: "SHA256SUMS", data: []byte(innerSums), mode: 0o644},
 		}); err != nil {
 			fatal(err)

@@ -836,7 +836,7 @@ function buildSubTabs(sec) {
   bar.querySelectorAll('button').forEach((b, i) => b.onclick = () => activate(i));
   activate(idx);
 }
-function applyPanelMode(mode, canSwitch) {
+function applyPanelMode(mode, canSwitch, enabledStr) {
   panelMode = mode || 'full';
   const cfg = PANEL_CFG[panelMode] || PANEL_CFG.full;
   document.querySelectorAll('.nav-item[data-page]').forEach(b => {
@@ -853,6 +853,12 @@ function applyPanelMode(mode, canSwitch) {
   if (el('panelSwitcher')) {
     el('panelSwitcher').classList.toggle('hidden', !canSwitch);
     el('panelSwitcher').value = '';
+    const em = (enabledStr || 'all').trim();
+    const emSet = em === 'all' ? null : new Set(em.split(',').map(x => x.trim()).filter(Boolean));
+    el('panelSwitcher').querySelectorAll('option[value]').forEach(opt => {
+      if (!opt.value || opt.value === 'hub') return;
+      opt.hidden = !!(emSet && !emSet.has('all') && !emSet.has(opt.value));
+    });
   }
   if (el('returnHubBtn')) el('returnHubBtn').classList.toggle('hidden', !canSwitch);
   if (cfg.pages && !cfg.pages.includes(currentPage)) currentPage = cfg.def;
@@ -864,7 +870,7 @@ async function showApp() {
   try {
     const s = await api('/api/session');
     el('verText').textContent = (s.version || '') + (s.panel_mode && s.panel_mode !== 'full' ? ' · ' + s.panel_mode : '');
-    applyPanelMode(s.panel_mode || 'full', !!s.can_return_hub);
+    applyPanelMode(s.panel_mode || 'full', !!s.can_return_hub, s.enabled_modules);
     await switchPage(currentPage);
   } catch (e) {
     showLogin();

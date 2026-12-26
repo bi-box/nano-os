@@ -200,10 +200,10 @@ pre.term{background:#0b0c10;color:#dce6f7;border:1px solid var(--bd);border-radi
         <div class="h-spark"><svg id="sparkSvg" viewBox="0 0 220 54" preserveAspectRatio="none"></svg></div>
       </div>
 
-      <div class="sec-lbl">即时工作区</div>
+      <div class="sec-lbl" id="lblC">即时工作区</div>
       <div class="dock" id="dockC"></div>
 
-      <div class="sec-lbl">扩展引擎</div>
+      <div class="sec-lbl" id="lblG">扩展引擎</div>
       <div class="dock-go" id="dockG"></div>
 
       <div class="foot-links">
@@ -399,12 +399,29 @@ function showLogin(){$('loginWrap').classList.remove('hidden');$('app').classLis
 function showApp(){$('loginWrap').classList.add('hidden');$('app').classList.remove('hidden')}
 async function logout(){await fetch('/api/logout',{method:'POST'}).catch(()=>{});showLogin()}
 
+let enabledSet=null,lastModStr='';
+function isModOn(k){return !enabledSet||enabledSet.has('all')||enabledSet.has(k)}
+function applyEnabledMods(str){
+  const s=(str||'all').trim()||'all';
+  if(s===lastModStr)return;
+  lastModStr=s;
+  enabledSet=new Set(s.split(',').map(x=>x.trim()).filter(Boolean));
+  renderDock();
+  rebuildCmds();
+}
 function renderDock(){
-  $('dockC').innerHTML=C_MODS.map(m=>`<button class="tile" onclick="nav('${m.key}')"><i class="live-dot"></i><div class="ic" style="color:${m.tint};background:${m.tint}18;border-color:${m.tint}30">${ic(m.key)}</div><span>${m.name}</span></button>`).join('');
-  $('dockG').innerHTML=G_MODS.map(m=>`<button class="tile soft" onclick="launchGo('${m.key}')"><div class="ic" style="color:${m.tint};background:${m.tint}14">${ic(m.key)}</div><span>${m.name}</span></button>`).join('');
+  const cList=C_MODS.filter(m=>isModOn(m.key));
+  const gList=G_MODS.filter(m=>isModOn(m.key));
+  $('lblC').classList.toggle('hidden',!cList.length);
+  $('dockC').classList.toggle('hidden',!cList.length);
+  $('lblG').classList.toggle('hidden',!gList.length);
+  $('dockG').classList.toggle('hidden',!gList.length);
+  $('dockC').innerHTML=cList.map(m=>`<button class="tile" onclick="nav('${m.key}')"><i class="live-dot"></i><div class="ic" style="color:${m.tint};background:${m.tint}18;border-color:${m.tint}30">${ic(m.key)}</div><span>${m.name}</span></button>`).join('');
+  $('dockG').innerHTML=gList.map(m=>`<button class="tile soft" onclick="launchGo('${m.key}')"><div class="ic" style="color:${m.tint};background:${m.tint}14">${ic(m.key)}</div><span>${m.name}</span></button>`).join('');
 }
 
 function nav(v){
+  if(v!=='home'&&!isModOn(v))return;
   location.hash=v==='home'?'':'#'+v;
   document.querySelectorAll('.view').forEach(x=>x.classList.add('hidden'));
   ($('v-'+v)||$('v-home')).classList.remove('hidden');
@@ -434,6 +451,7 @@ function drawSpark(){
 
 async function poll(){
   const [st,m]=await Promise.all([api('/api/hub/state'),api('/api/sys/metrics')]);
+  applyEnabledMods(st.enabled_modules);
   showApp();
   const maxB=m.cgroup_max||67108864,pct=Math.min(100,m.cgroup_cur/maxB*100),cpu=(m.cpu_x10/10).toFixed(1);
   $('tMem').textContent=fmt(m.cgroup_cur);
@@ -548,12 +566,16 @@ async function kit(op){
   }catch(e){$('kOut').value='错误: '+e.message}
 }
 
-const CMDS=[
-  {t:'总览',k:'home',fn:()=>nav('home'),b:''},
-  ...C_MODS.map(m=>({t:m.name,k:m.key,fn:()=>nav(m.key),b:'即时'})),
-  ...G_MODS.map(m=>({t:m.name,k:m.key,fn:()=>launchGo(m.key),b:'扩展'})),
-  {t:'切换主题',k:'theme dark light',fn:toggleTheme,b:'外观'}
-];
+let CMDS=[];
+function rebuildCmds(){
+  CMDS=[
+    {t:'总览',k:'home',fn:()=>nav('home'),b:''},
+    ...C_MODS.filter(m=>isModOn(m.key)).map(m=>({t:m.name,k:m.key,fn:()=>nav(m.key),b:'即时'})),
+    ...G_MODS.filter(m=>isModOn(m.key)).map(m=>({t:m.name,k:m.key,fn:()=>launchGo(m.key),b:'扩展'})),
+    {t:'切换主题',k:'theme dark light',fn:toggleTheme,b:'外观'}
+  ];
+}
+rebuildCmds();
 let cmdIdx=0,cmdFiltered=[];
 function openCmd(){$('cmdBg').classList.remove('hidden');$('cmdIn').value='';cmdIdx=0;renderCmd();setTimeout(()=>$('cmdIn').focus(),20)}
 function closeCmd(){$('cmdBg').classList.add('hidden')}

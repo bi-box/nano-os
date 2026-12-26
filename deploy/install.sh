@@ -1,25 +1,20 @@
 #!/bin/sh
-# NanoOS (NanoEngine) Universal One-Line Installer / Upgrader / Uninstaller
+# NanoOS Universal Interactive Installer / Module Manager / Uninstaller
 # Supports: Debian, Ubuntu (systemd) & Alpine Linux (OpenRC), amd64 & arm64
 # Safe for 64 MiB RAM / 1 GiB disk containers: NEVER writes downloads to /tmp (tmpfs).
 #
-# Quick Install (GitHub Release):
+# Interactive One-Line Install (reads menu input from /dev/tty even under curl | sh):
 #   curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --port 8080
 #
-# Offline / Direct Tarball / Mirror Install:
-#   sh install.sh --from-dir ./dist
-#   sh install.sh --from-url https://example.com/nano-linux-amd64.tar.gz --port 80
-#   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --mirror https://gh-proxy.com/
-#
-# Management:
-#   sh install.sh --status
-#   sh install.sh --uninstall          # keeps /opt/nano/data
-#   sh install.sh --uninstall --purge  # removes everything including data
+# Non-interactive / Scripted Examples:
+#   curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- -y --port 8080
+#   curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --modules 1,6,7
+#   curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --remove 1
+#   nano-menu                         # re-open module install/remove menu anytime after install
 
 set -eu
 
-# ---- Defaults (overridable by env vars or CLI flags) ----
+# ---- Defaults ----
 NANO_REPO="${NANO_REPO:-bi-box/nano-os}"
 NANO_VERSION="${NANO_VERSION:-latest}"
 NANO_MIRROR="${NANO_MIRROR:-}"
@@ -31,15 +26,25 @@ NANO_PASSWORD="${NANO_PASSWORD:-}"
 NANO_IDLE_SEC="${NANO_IDLE_SEC:-180}"
 FROM_URL="${NANO_FROM_URL:-}"
 FROM_DIR="${NANO_FROM_DIR:-}"
-ACTION="install"
+ACTION=""
+REQ_MODULES=""
+REQ_REMOVE=""
 PURGE=0
 NO_START=0
 NO_DEPS=0
+AUTO_YES=0
+FORCE_MENU=0
+INTERACTIVE_PICK=0
 PORT_EXPLICIT=0
 STAGING=""
+ALL_MOD_KEYS="media,tasks,vault,ops,studio,full,sys,files,shell,publish,net"
 
-# ---- Formatting (POSIX safe, degrades cleanly without TTY) ----
-if [ -t 1 ]; then
+has_tty() {
+  ( : </dev/tty >/dev/tty ) 2>/dev/null
+}
+
+# ---- Colors (POSIX safe) ----
+if [ -t 1 ] || has_tty; then
   C_RESET=$(printf '\033[0m')
   C_BOLD=$(printf '\033[1m')
   C_DIM=$(printf '\033[2m')
@@ -58,35 +63,48 @@ die()   { printf '%s[err ]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-NanoOS 一键安装 / 升级 / 卸载脚本 (Debian / Ubuntu / Alpine, amd64 / arm64)
+NanoOS 交互式模块化安装 / 增删功能 / 卸载脚本 (Debian / Ubuntu / Alpine)
 
 用法:
   sh install.sh [选项]
 
+交互菜单（默认在终端运行自动弹出）:
+  0. 所有功能       1. 媒体下载       2. 定时任务       3. 密码保险柜
+  4. 运维与网络     5. 内容与插件     6. 系统监控       7. 零拷贝文件
+  8. 纯 C 极速终端  9. 短链与静态博客 10. 网络探针工具  11. 删除面板
+
 常用选项:
+  -y, --yes               非交互模式（直接按参数或默认安装所有功能）
+      --menu              强制进入交互式模块增删菜单
+      --modules <列表>    指定安装模块（如 all 或 1,6,7 或 media,sys,files）
+      --remove <列表>     指定删除模块（如 all 或 1,3 或 media,vault）
   -p, --port <端口>       监听端口（默认 80）
-      --listen <地址>     完整监听地址（如 :8080 或 127.0.0.1:8080，覆盖 --port）
-      --dir <目录>        安装目录，必须位于真实磁盘而非 /tmp（默认 /opt/nano）
+      --listen <地址>     完整监听地址（如 :8080 或 127.0.0.1:8080）
+      --dir <目录>        安装目录，必须位于真实磁盘（默认 /opt/nano）
       --data <目录>       数据目录（默认 <dir>/data）
-      --password <密码>   预设管理员密码（首次安装生效，留空自动生成高熵密码）
-      --idle <秒>         Go 引擎闲置自动回落 C 微核秒数（默认 180）
-      --version <版本>    指定版本标签如 v0.4.0（默认 latest）
+      --password <密码>   预设管理员密码（仅首次安装生效）
+      --idle <秒>         Go 引擎闲置回落秒数（默认 180）
+      --version <版本>    版本标签如 v0.4.1（默认 latest）
       --repo <owner/repo> GitHub 仓库（默认 bi-box/nano-os）
       --mirror <前缀>     下载加速镜像前缀（如 https://gh-proxy.com/）
-      --from-url <URL>    直接从指定 .tar.gz 地址下载安装（无需 GitHub）
-      --from-dir <目录>   从本地目录离线安装（含 nano+nano-full 或 .tar.gz）
-      --no-start          只安装文件与服务，不立即启动
-      --no-deps           不自动调用 apk/apt 安装缺失工具
-      --status            查看当前服务状态、内存与健康检查
-      --uninstall         卸载 NanoOS（默认保留数据目录）
-      --purge             配合 --uninstall 一并删除数据目录与 /etc/nano.env
-  -h, --help              显示此帮助
+      --from-url <URL>    直接从指定 .tar.gz 地址安装
+      --from-dir <目录>   从本地目录离线安装
+      --no-start          只写入文件与服务，不立即启动
+      --no-deps           不自动调用 apk/apt 安装依赖
+      --status            查看服务状态、已装模块与内存
+      --uninstall         卸载整个 NanoOS（默认保留数据）
+      --purge             配合 --uninstall 一并清除数据与配置
+  -h, --help              显示帮助
 EOF
 }
 
 # ---- Parse CLI flags ----
 while [ $# -gt 0 ]; do
   case "$1" in
+    -y|--yes)       AUTO_YES=1; shift ;;
+    --menu)         FORCE_MENU=1; shift ;;
+    --modules)      [ $# -ge 2 ] || die "缺少 --modules 参数"; REQ_MODULES="$2"; ACTION="install"; shift 2 ;;
+    --remove)       [ $# -ge 2 ] || die "缺少 --remove 参数"; REQ_REMOVE="$2"; ACTION="remove"; shift 2 ;;
     -p|--port)      [ $# -ge 2 ] || die "缺少 --port 参数"; NANO_PORT="$2"; PORT_EXPLICIT=1; shift 2 ;;
     --listen)       [ $# -ge 2 ] || die "缺少 --listen 参数"; NANO_LISTEN="$2"; PORT_EXPLICIT=1; shift 2 ;;
     --dir)          [ $# -ge 2 ] || die "缺少 --dir 参数"; NANO_DIR="$2"; shift 2 ;;
@@ -112,7 +130,6 @@ done
 if [ -z "$NANO_LISTEN" ]; then
   NANO_LISTEN=":${NANO_PORT}"
 else
-  # Extract numeric port from listen address for health check
   NANO_PORT=$(printf '%s' "$NANO_LISTEN" | sed 's/.*://')
 fi
 
@@ -122,6 +139,288 @@ cleanup() {
   fi
 }
 trap cleanup EXIT INT TERM
+
+# ---- Module set helpers (pure POSIX) ----
+mod_key_of() {
+  case "$1" in
+    0|all)          printf 'all' ;;
+    1|media)        printf 'media' ;;
+    2|tasks)        printf 'tasks' ;;
+    3|vault)        printf 'vault' ;;
+    4|ops)          printf 'ops' ;;
+    5|studio)       printf 'studio' ;;
+    6|sys)          printf 'sys' ;;
+    7|files)        printf 'files' ;;
+    8|shell)        printf 'shell' ;;
+    9|publish)      printf 'publish' ;;
+    10|net)         printf 'net' ;;
+    full)           printf 'full' ;;
+    *)              printf '' ;;
+  esac
+}
+
+mod_name_of() {
+  case "$1" in
+    all)     printf '所有功能' ;;
+    media)   printf '媒体下载' ;;
+    tasks)   printf '定时任务' ;;
+    vault)   printf '密码保险柜' ;;
+    ops)     printf '运维与网络' ;;
+    studio)  printf '内容与插件' ;;
+    sys)     printf '系统监控' ;;
+    files)   printf '零拷贝文件' ;;
+    shell)   printf '纯C极速终端' ;;
+    publish) printf '短链与静态博客' ;;
+    net)     printf '网络探针工具' ;;
+    full)    printf '全功能工作台' ;;
+    *)       printf '%s' "$1" ;;
+  esac
+}
+
+csv_has() {
+  list="$1"
+  item="$2"
+  case ",${list}," in
+    *",all,"*) return 0 ;;
+    *",${item},"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+csv_add() {
+  list="$1"
+  item="$2"
+  [ -n "$item" ] || { printf '%s' "$list"; return; }
+  if [ "$item" = "all" ] || [ "$list" = "all" ]; then
+    printf 'all'
+    return
+  fi
+  if [ -z "$list" ]; then
+    printf '%s' "$item"
+  elif csv_has "$list" "$item"; then
+    printf '%s' "$list"
+  else
+    printf '%s,%s' "$list" "$item"
+  fi
+}
+
+csv_remove_item() {
+  list="$1"
+  rem="$2"
+  if [ "$list" = "all" ]; then
+    list="$ALL_MOD_KEYS"
+  fi
+  out=""
+  for k in $(printf '%s' "$list" | tr ',' ' '); do
+    [ "$k" = "$rem" ] && continue
+    # Removing any Go module also disables the full all-in-one Go view
+    if [ "$k" = "full" ]; then
+      case "$rem" in
+        media|tasks|vault|ops|studio) continue ;;
+      esac
+    fi
+    out=$(csv_add "$out" "$k")
+  done
+  printf '%s' "$out"
+}
+
+csv_normalize() {
+  list="$1"
+  [ "$list" = "all" ] && { printf 'all'; return; }
+  # Check if all 10 core modules are present -> collapse to "all"
+  all_ten=1
+  for k in media tasks vault ops studio sys files shell publish net; do
+    if ! csv_has "$list" "$k"; then
+      all_ten=0
+      break
+    fi
+  done
+  if [ "$all_ten" -eq 1 ]; then
+    printf 'all'
+    return
+  fi
+  # Canonical ordering
+  out=""
+  for k in media tasks vault ops studio full sys files shell publish net; do
+    if csv_has "$list" "$k"; then
+      out=$(csv_add "$out" "$k")
+    fi
+  done
+  printf '%s' "$out"
+}
+
+csv_needs_go() {
+  list="$1"
+  [ "$list" = "all" ] && return 0
+  for k in media tasks vault ops studio full; do
+    csv_has "$list" "$k" && return 0
+  done
+  return 1
+}
+
+csv_human() {
+  list="$1"
+  if [ -z "$list" ]; then
+    printf '无'
+    return
+  fi
+  if [ "$list" = "all" ]; then
+    printf '所有功能 (全部 10 模块)'
+    return
+  fi
+  out=""
+  for k in $(printf '%s' "$list" | tr ',' ' '); do
+    [ "$k" = "full" ] && continue
+    nm=$(mod_name_of "$k")
+    if [ -z "$out" ]; then out="$nm"; else out="${out}, ${nm}"; fi
+  done
+  printf '%s' "$out"
+}
+
+read_installed_modules() {
+  if [ ! -x "${NANO_DIR}/nano" ]; then
+    printf ''
+    return
+  fi
+  if [ -f /etc/nano.env ]; then
+    val=$(grep '^NANO_MODULES=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    if [ -n "$val" ]; then
+      printf '%s' "$val"
+      return
+    fi
+  fi
+  printf 'all'
+}
+
+parse_mod_selection() {
+  raw="$1"
+  cleaned=$(printf '%s' "$raw" | tr ',，;；/' '     ')
+  out=""
+  for tok in $cleaned; do
+    k=$(mod_key_of "$tok")
+    [ -n "$k" ] || return 1
+    out=$(csv_add "$out" "$k")
+  done
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+
+# ---- Interactive TTY helpers ----
+read_tty() {
+  printf '%s' "$1" >/dev/tty
+  IFS= read -r REPLY </dev/tty || REPLY=""
+}
+
+mod_tag() {
+  cur="$1"
+  k="$2"
+  if [ -n "$cur" ] && csv_has "$cur" "$k"; then
+    printf '%s[已装]%s' "$C_GREEN" "$C_RESET"
+  else
+    printf '%s[未装]%s' "$C_DIM" "$C_RESET"
+  fi
+}
+
+show_delete_menu() {
+  cur=$(read_installed_modules)
+  if [ -z "$cur" ]; then
+    warn "当前尚未安装 NanoOS，无需删除。"
+    return 1
+  fi
+  printf '\n%s==================================================%s\n' "$C_RED" "$C_RESET" >/dev/tty
+  printf '%s  删除面板 / 移除指定功能%s\n' "$C_BOLD" "$C_RESET" >/dev/tty
+  printf '%s==================================================%s\n' "$C_RED" "$C_RESET" >/dev/tty
+  printf '  当前已装: %s\n\n' "$(csv_human "$cur")" >/dev/tty
+  printf '   0. 所有功能（彻底删除 NanoOS 面板与服务）\n' >/dev/tty
+  printf '   1. 媒体下载        %s\n' "$(mod_tag "$cur" media)" >/dev/tty
+  printf '   2. 定时任务        %s\n' "$(mod_tag "$cur" tasks)" >/dev/tty
+  printf '   3. 密码保险柜      %s\n' "$(mod_tag "$cur" vault)" >/dev/tty
+  printf '   4. 运维与网络      %s\n' "$(mod_tag "$cur" ops)" >/dev/tty
+  printf '   5. 内容与插件      %s\n' "$(mod_tag "$cur" studio)" >/dev/tty
+  printf '   6. 系统监控        %s\n' "$(mod_tag "$cur" sys)" >/dev/tty
+  printf '   7. 零拷贝文件      %s\n' "$(mod_tag "$cur" files)" >/dev/tty
+  printf '   8. 纯 C 极速终端   %s\n' "$(mod_tag "$cur" shell)" >/dev/tty
+  printf '   9. 短链与静态博客  %s\n' "$(mod_tag "$cur" publish)" >/dev/tty
+  printf '  10. 网络探针与工具  %s\n' "$(mod_tag "$cur" net)" >/dev/tty
+  printf '\n' >/dev/tty
+  read_tty "输入你要删除的功能（多选如 1,3；回车返回）："
+  choice=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  [ -n "$choice" ] || return 1
+
+  parsed=$(parse_mod_selection "$choice") || {
+    warn "无效序号: ${choice}"
+    return 1
+  }
+  if [ "$parsed" = "all" ]; then
+    read_tty "是否同时删除数据目录 ${NANO_DATA}？[y/N]: "
+    case "$REPLY" in
+      y|Y|yes|YES) PURGE=1 ;;
+    esac
+    ACTION="uninstall"
+    return 0
+  fi
+  REQ_REMOVE="$parsed"
+  ACTION="remove"
+  return 0
+}
+
+run_interactive_menu() {
+  while :; do
+    cur=$(read_installed_modules)
+    printf '\n%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
+    printf '%s  NanoOS · 模块化安装管理%s (%s · %s)\n' "$C_BOLD" "$C_RESET" "$OS_ID" "$ARCH" >/dev/tty
+    printf '%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
+    if [ -n "$cur" ]; then
+      printf '  当前状态: %s已安装%s (%s)\n\n' "$C_GREEN" "$C_RESET" "$(csv_human "$cur")" >/dev/tty
+    else
+      printf '  当前状态: 未安装（2 文件极简架构 · 常驻 <1 MiB）\n\n' >/dev/tty
+    fi
+    printf '   0. 所有功能        全部 10 大模块（C微核 108 KiB + 按需 Go 引擎）\n' >/dev/tty
+    printf '   1. 媒体下载        %s B站 / YouTube / HLS / WebDAV·S3 云搬运\n' "$(mod_tag "$cur" media)" >/dev/tty
+    printf '   2. 定时任务        %s 青龙-lite Cron / 脚本 / 环境变量 / 拉库\n' "$(mod_tag "$cur" tasks)" >/dev/tty
+    printf '   3. 密码保险柜      %s AES-256-GCM 密码库 / TOTP / 加密便签\n' "$(mod_tag "$cur" vault)" >/dev/tty
+    printf '   4. 运维与网络      %s Uptime / DDNS / 诊断 / 测速 / 备份 / 隧道\n' "$(mod_tag "$cur" ops)" >/dev/tty
+    printf '   5. 内容与插件      %s RSS 阅读器 / 图片工坊 / Webhook / 插件 / TG\n' "$(mod_tag "$cur" studio)" >/dev/tty
+    printf '   6. 系统监控        %s 实时 CPU / 内存波形 / 进程查杀 / 日志 [纯C]\n' "$(mod_tag "$cur" sys)" >/dev/tty
+    printf '   7. 零拷贝文件      %s sendfile 下载 / 流式上传 / 在线编辑 [纯C]\n' "$(mod_tag "$cur" files)" >/dev/tty
+    printf '   8. 纯 C 极速终端   %s 0 Go 内存沙箱 Shell [纯C]\n' "$(mod_tag "$cur" shell)" >/dev/tty
+    printf '   9. 短链与静态博客  %s 24×7 短链跳转 / 零 Go 静态建站 [纯C]\n' "$(mod_tag "$cur" publish)" >/dev/tty
+    printf '  10. 网络探针与工具  %s 非阻塞 TCP/DNS 探针 / 编解码工具箱 [纯C]\n' "$(mod_tag "$cur" net)" >/dev/tty
+    printf '  11. %s删除面板%s        卸载面板或删除指定已装功能\n\n' "$C_RED" "$C_RESET" >/dev/tty
+
+    read_tty "请输入序号（支持多选，如 0 或 1,6,7）："
+    choice=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    if [ -z "$choice" ]; then
+      warn "未输入序号，退出。"
+      exit 0
+    fi
+    if [ "$choice" = "11" ]; then
+      if show_delete_menu; then
+        return 0
+      fi
+      continue
+    fi
+    parsed=$(parse_mod_selection "$choice") || {
+      warn "序号无效: ${choice}，请输入 0-11（多选用逗号或空格分隔）"
+      continue
+    }
+    REQ_MODULES="$parsed"
+    INTERACTIVE_PICK=1
+    ACTION="install"
+
+    # Prompt port only on fresh install if user didn't pass --port
+    if [ -z "$cur" ] && [ "$PORT_EXPLICIT" -eq 0 ]; then
+      read_tty "请输入面板监听端口 [回车默认 ${NANO_PORT}]："
+      p_in=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+      if [ -n "$p_in" ]; then
+        NANO_PORT="$p_in"
+        NANO_LISTEN=":${NANO_PORT}"
+        PORT_EXPLICIT=1
+      fi
+    fi
+    return 0
+  done
+}
 
 # ---- Environment detection ----
 require_root() {
@@ -167,13 +466,11 @@ detect_system() {
       ;;
   esac
 
-  # Detect active init system (Alpine OpenRC vs Debian/Ubuntu systemd vs container no-init)
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     INIT_SYS="systemd"
   elif command -v rc-service >/dev/null 2>&1 && [ -x /sbin/openrc-run ]; then
     INIT_SYS="openrc"
   elif command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
-    # systemd installed (e.g. image build / chroot without PID 1 systemd)
     INIT_SYS="systemd-offline"
   elif [ -d /etc/init.d ] && [ -x /sbin/openrc-run ]; then
     INIT_SYS="openrc-offline"
@@ -182,7 +479,7 @@ detect_system() {
   fi
 }
 
-# ---- HTTP downloader (curl or wget, auto-install if needed) ----
+# ---- HTTP downloader ----
 ensure_fetch_tool() {
   if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
     return 0
@@ -222,15 +519,11 @@ http_probe() {
   fi
 }
 
-# ---- Service management helpers ----
+# ---- Service & env management ----
 stop_service() {
   case "$INIT_SYS" in
-    systemd)
-      systemctl stop nano >/dev/null 2>&1 || true
-      ;;
-    openrc)
-      rc-service nano stop >/dev/null 2>&1 || true
-      ;;
+    systemd) systemctl stop nano >/dev/null 2>&1 || true ;;
+    openrc)  rc-service nano stop >/dev/null 2>&1 || true ;;
     direct|systemd-offline|openrc-offline)
       if [ -f /run/nano.pid ]; then
         oldpid=$(cat /run/nano.pid 2>/dev/null || true)
@@ -244,16 +537,32 @@ stop_service() {
   esac
 }
 
+set_env_kv() {
+  key="$1"
+  val="$2"
+  tmp_env="${NANO_DIR}/.nano.env.tmp"
+  umask 077
+  if [ -f /etc/nano.env ]; then
+    grep -v "^${key}=" /etc/nano.env > "$tmp_env" 2>/dev/null || true
+  else
+    : > "$tmp_env"
+  fi
+  printf '%s=%s\n' "$key" "$val" >> "$tmp_env"
+  mv -f "$tmp_env" /etc/nano.env
+  chmod 600 /etc/nano.env
+  umask 022
+}
+
 write_env_file() {
-  # Preserve existing /etc/nano.env on upgrade unless user explicitly overrides port/dir/password
+  mods="$1"
   if [ -f /etc/nano.env ] && [ "$PORT_EXPLICIT" -eq 0 ] && [ -z "$NANO_PASSWORD" ]; then
-    # Read existing listen port for health checks
     cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
     if [ -n "$cur_listen" ]; then
       NANO_LISTEN="$cur_listen"
       NANO_PORT=$(printf '%s' "$NANO_LISTEN" | sed 's/.*://')
     fi
-    info "保留已有配置 /etc/nano.env（监听 ${NANO_LISTEN}）"
+    set_env_kv "NANO_MODULES" "$mods"
+    info "更新模块配置 /etc/nano.env（监听 ${NANO_LISTEN} · 模块 ${mods}）"
     return 0
   fi
 
@@ -265,6 +574,7 @@ write_env_file() {
     printf 'NANO_DATA_DIR=%s\n' "$NANO_DATA"
     printf 'NANO_BIN_DIR=%s\n' "$NANO_DIR"
     printf 'NANO_HUB_IDLE_SEC=%s\n' "$NANO_IDLE_SEC"
+    printf 'NANO_MODULES=%s\n' "$mods"
     printf 'TMPDIR=%s/tmp\n' "$NANO_DATA"
   } > "$tmp_env"
   mv -f "$tmp_env" /etc/nano.env
@@ -306,9 +616,7 @@ start_pre() {
 }
 EOF
   chmod 755 /etc/init.d/nano
-  if command -v rc-update >/dev/null 2>&1; then
-    rc-update add nano default >/dev/null 2>&1 || true
-  fi
+  command -v rc-update >/dev/null 2>&1 && rc-update add nano default >/dev/null 2>&1 || true
 }
 
 install_systemd_service() {
@@ -341,23 +649,14 @@ EOF
 }
 
 start_service() {
-  # Inject NANO_ADMIN_PASSWORD transiently via 0600 /etc/nano.env on fresh install so both
-  # systemd and OpenRC supervise-daemon see it, then immediately strip it once auth.json exists.
   pw_injected=0
   if [ -n "$NANO_PASSWORD" ] && [ ! -f "${NANO_DATA}/auth.json" ]; then
-    umask 077
-    printf 'NANO_ADMIN_PASSWORD=%s\n' "$NANO_PASSWORD" >> /etc/nano.env
-    chmod 600 /etc/nano.env
-    umask 022
+    set_env_kv "NANO_ADMIN_PASSWORD" "$NANO_PASSWORD"
     pw_injected=1
   fi
   case "$INIT_SYS" in
-    systemd)
-      systemctl restart nano
-      ;;
-    openrc)
-      rc-service nano restart
-      ;;
+    systemd) systemctl restart nano ;;
+    openrc)  rc-service nano restart ;;
     direct|systemd-offline|openrc-offline)
       stop_service
       if [ -f /etc/nano.env ]; then
@@ -383,15 +682,35 @@ start_service() {
   fi
 }
 
-# ---- Status & Uninstall ----
+install_manager_cmd() {
+  # Save local copy of this script so `nano-menu` works anytime offline/online.
+  mkdir -p /usr/local/bin 2>/dev/null || true
+  if [ -n "$STAGING" ] && [ -f "${STAGING}/install.sh" ]; then
+    cp -f "${STAGING}/install.sh" "${NANO_DIR}/manage.sh"
+  elif [ -f "$0" ] && grep -q 'NANO_MODULES' "$0" 2>/dev/null; then
+    if [ "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" != "${NANO_DIR}/manage.sh" ]; then
+      cp -f "$0" "${NANO_DIR}/manage.sh"
+    fi
+  elif [ -n "$FROM_DIR" ] && [ -f "${FROM_DIR}/install.sh" ]; then
+    cp -f "${FROM_DIR}/install.sh" "${NANO_DIR}/manage.sh"
+  fi
+  if [ -f "${NANO_DIR}/manage.sh" ]; then
+    chmod 755 "${NANO_DIR}/manage.sh"
+    ln -sf "${NANO_DIR}/manage.sh" /usr/local/bin/nano-menu 2>/dev/null || true
+  fi
+}
+
+# ---- Status & Uninstall & Remove Modules ----
 do_status() {
   detect_system
+  cur_m=$(read_installed_modules)
   printf '%sNanoOS 状态检查%s (%s · %s · init=%s)\n' "$C_BOLD" "$C_RESET" "$OS_PRETTY" "$ARCH" "$INIT_SYS"
   if [ -f /etc/nano.env ]; then
     cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
     [ -n "$cur_listen" ] && NANO_PORT=$(printf '%s' "$cur_listen" | sed 's/.*://')
   fi
   if [ -x "${NANO_DIR}/nano" ]; then
+    info "已装模块: $(csv_human "$cur_m") (${cur_m})"
     ls -lh "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" 2>/dev/null || true
   else
     warn "未安装于 ${NANO_DIR}"
@@ -434,13 +753,54 @@ do_uninstall() {
       rm -f /etc/init.d/nano
       ;;
   esac
-  rm -f "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" "${NANO_DIR}"/nano-c-* "${NANO_DIR}"/nano-mod-* /usr/local/bin/nano-cli
+  rm -f "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" "${NANO_DIR}/manage.sh" \
+        "${NANO_DIR}"/nano-c-* "${NANO_DIR}"/nano-mod-* \
+        /usr/local/bin/nano-cli /usr/local/bin/nano-menu
   if [ "$PURGE" -eq 1 ]; then
     rm -rf "${NANO_DATA}" /etc/nano.env /var/log/nano.log
     rmdir "${NANO_DIR}" 2>/dev/null || true
-    ok "已彻底卸载 NanoOS（含数据目录与配置）"
+    ok "已彻底删除 NanoOS（含数据目录与配置）"
   else
-    ok "已卸载 NanoOS 程序与服务（数据保留在 ${NANO_DATA}；加 --purge 可彻底清理）"
+    ok "已删除 NanoOS 程序与服务（数据保留在 ${NANO_DATA}；加 --purge 可彻底清理）"
+  fi
+}
+
+do_remove_modules() {
+  require_root
+  detect_system
+  parsed=$(parse_mod_selection "$REQ_REMOVE") || die "无效的删除模块参数: ${REQ_REMOVE}"
+  if [ "$parsed" = "all" ]; then
+    do_uninstall
+    return 0
+  fi
+  cur=$(read_installed_modules)
+  [ -n "$cur" ] || die "当前尚未安装 NanoOS"
+
+  next="$cur"
+  for k in $(printf '%s' "$parsed" | tr ',' ' '); do
+    next=$(csv_remove_item "$next" "$k")
+  done
+  next=$(csv_normalize "$next")
+
+  if [ -z "$next" ]; then
+    warn "所有功能均已移除，将卸载整个 NanoOS 面板。"
+    do_uninstall
+    return 0
+  fi
+
+  set_env_kv "NANO_MODULES" "$next"
+  # Reclaim 10 MiB disk immediately if no Go modules remain
+  if ! csv_needs_go "$next" && [ -f "${NANO_DIR}/nano-full" ]; then
+    rm -f "${NANO_DIR}/nano-full" /usr/local/bin/nano-cli
+    ok "已无 Go 模块，自动移除 nano-full（释放 ~10 MiB 磁盘，仅保留 108 KiB C微核）"
+  fi
+  ok "已移除模块: $(csv_human "$parsed")"
+  ok "当前保留模块: $(csv_human "$next") (${next})"
+
+  if [ "$NO_START" -eq 0 ]; then
+    info "正在重启 NanoOS 使新模块配置生效..."
+    start_service
+    ok "服务已重载"
   fi
 }
 
@@ -463,13 +823,13 @@ extract_tarball() {
   tgz="$1"
   out="$2"
   tar -xzf "$tgz" -C "$out" || die "解压失败: ${tgz}"
-  # Support flat tarball or single top-level directory
   if [ ! -f "${out}/nano" ]; then
     found=$(find "$out" -maxdepth 2 -type f -name 'nano' | head -n 1 || true)
     if [ -n "$found" ]; then
       sub=$(dirname "$found")
       [ -f "${sub}/nano" ] && mv -f "${sub}/nano" "${out}/nano"
       [ -f "${sub}/nano-full" ] && mv -f "${sub}/nano-full" "${out}/nano-full"
+      [ -f "${sub}/install.sh" ] && mv -f "${sub}/install.sh" "${out}/install.sh"
       [ -f "${sub}/SHA256SUMS" ] && mv -f "${sub}/SHA256SUMS" "${out}/SHA256SUMS"
     fi
   fi
@@ -483,9 +843,7 @@ acquire_binaries() {
   if [ -n "$FROM_DIR" ]; then
     info "从本地目录安装: ${FROM_DIR}"
     if [ -f "${FROM_DIR}/nano-linux-${ARCH}.tar.gz" ]; then
-      if [ -f "${FROM_DIR}/SHA256SUMS" ]; then
-        verify_sha256_file "${FROM_DIR}/SHA256SUMS" "${FROM_DIR}/nano-linux-${ARCH}.tar.gz"
-      fi
+      [ -f "${FROM_DIR}/SHA256SUMS" ] && verify_sha256_file "${FROM_DIR}/SHA256SUMS" "${FROM_DIR}/nano-linux-${ARCH}.tar.gz"
       extract_tarball "${FROM_DIR}/nano-linux-${ARCH}.tar.gz" "$STAGING"
     elif [ -f "${FROM_DIR}/nano" ] && [ -f "${FROM_DIR}/nano-full" ]; then
       cp -f "${FROM_DIR}/nano" "${STAGING}/nano"
@@ -495,7 +853,7 @@ acquire_binaries() {
       cp -f "${FROM_DIR}/nano-hub-c" "${STAGING}/nano"
       cp -f "${FROM_DIR}/nano-full" "${STAGING}/nano-full"
     else
-      die "本地目录 ${FROM_DIR} 未找到 nano + nano-full 或 nano-linux-${ARCH}.tar.gz"
+      die "本地目录 ${FROM_DIR} 未找到安装包"
     fi
   else
     ensure_fetch_tool
@@ -513,7 +871,7 @@ acquire_binaries() {
     fi
     info "正在下载 NanoOS (${ARCH}) 到真实磁盘 ${STAGING}（不碰 /tmp）..."
     if ! http_get "$dl_url" "${STAGING}/pkg.tar.gz"; then
-      die "下载失败: ${dl_url}\n提示：若尚未发布 GitHub Release，可用 --from-dir <目录> 或 --from-url <tar.gz地址> 安装；国内网络可加 --mirror <镜像前缀>。"
+      die "下载失败: ${dl_url}\n提示：国内网络可加 --mirror https://gh-proxy.com/ ；离线安装可用 --from-dir <目录>。"
     fi
     if [ -n "$sum_url" ]; then
       if http_get "$sum_url" "${STAGING}/SHA256SUMS.outer" 2>/dev/null; then
@@ -544,24 +902,19 @@ check_disk_space() {
   chmod 700 "$NANO_DATA" "${NANO_DATA}/tmp"
   avail_kb=$(df -Pk "$NANO_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
   if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 24576 ] 2>/dev/null; then
-    die "磁盘可用空间不足 24 MiB（当前剩余 $((avail_kb / 1024)) MiB），请清理后重试"
+    die "磁盘可用空间不足 24 MiB（当前剩余 $((avail_kb / 1024)) MiB）"
   fi
 }
 
 check_port_conflict() {
-  # Only warn if port is held by a non-nano process on fresh install
-  if [ -f "${NANO_DIR}/nano" ]; then
-    return 0
-  fi
+  [ ! -f "${NANO_DIR}/nano" ] || return 0
   busy=0
   if command -v ss >/dev/null 2>&1; then
     ss -tln 2>/dev/null | grep -E "[:.]${NANO_PORT}[[:space:]]" >/dev/null 2>&1 && busy=1
   elif command -v netstat >/dev/null 2>&1; then
     netstat -tln 2>/dev/null | grep -E "[:.]${NANO_PORT}[[:space:]]" >/dev/null 2>&1 && busy=1
   fi
-  if [ "$busy" -eq 1 ]; then
-    warn "端口 ${NANO_PORT} 当前已被其他进程占用！可改用 --port 8080 重新运行"
-  fi
+  [ "$busy" -eq 0 ] || warn "端口 ${NANO_PORT} 当前已被占用！可改用 --port 8080"
 }
 
 detect_host_ips() {
@@ -573,11 +926,34 @@ detect_host_ips() {
   fi
 }
 
-# ---- Main install / upgrade flow ----
+# ---- Main install / modular add flow ----
 do_install() {
   require_root
   detect_system
+
+  # Resolve target module set (merge with already-installed modules unless "all" or explicit --modules on fresh)
+  sel="${REQ_MODULES:-all}"
+  sel=$(parse_mod_selection "$sel") || die "无效模块列表: ${REQ_MODULES}"
+  cur_m=$(read_installed_modules)
+  if [ "$sel" = "all" ]; then
+    final_mods="all"
+  elif [ "$INTERACTIVE_PICK" -eq 1 ] && [ -n "$cur_m" ]; then
+    if [ "$cur_m" = "all" ]; then
+      info "当前已安装所有功能（如需移除指定功能，请选 11. 删除面板）"
+      final_mods="all"
+    else
+      merged="$cur_m"
+      for k in $(printf '%s' "$sel" | tr ',' ' '); do
+        merged=$(csv_add "$merged" "$k")
+      done
+      final_mods=$(csv_normalize "$merged")
+    fi
+  else
+    final_mods=$(csv_normalize "$sel")
+  fi
+
   info "目标环境: ${OS_PRETTY} · ${ARCH} · init=${INIT_SYS}"
+  info "目标模块: $(csv_human "$final_mods") (${final_mods})"
   check_disk_space
   check_port_conflict
 
@@ -585,32 +961,36 @@ do_install() {
   [ ! -f "${NANO_DATA}/auth.json" ] && WAS_FRESH=1
 
   acquire_binaries
-
-  # Write config & init service before atomic binary swap
-  write_env_file
+  write_env_file "$final_mods"
   case "$INIT_SYS" in
     openrc|openrc-offline)   install_openrc_service ;;
     systemd|systemd-offline) install_systemd_service ;;
     direct)                  warn "未检测到 systemd 或 OpenRC，将使用后台守护模式运行" ;;
   esac
 
-  # Atomic 2-binary installation (works cleanly even if old binary is running)
   mv -f "${STAGING}/nano" "${NANO_DIR}/nano"
-  mv -f "${STAGING}/nano-full" "${NANO_DIR}/nano-full"
-  # Clean obsolete v0.3 split binaries if upgrading
+  if csv_needs_go "$final_mods"; then
+    mv -f "${STAGING}/nano-full" "${NANO_DIR}/nano-full"
+    mkdir -p /usr/local/bin 2>/dev/null || true
+    ln -sf "${NANO_DIR}/nano-full" /usr/local/bin/nano-cli 2>/dev/null || true
+  else
+    rm -f "${NANO_DIR}/nano-full" /usr/local/bin/nano-cli
+  fi
   rm -f "${NANO_DIR}"/nano-c-* "${NANO_DIR}"/nano-mod-* "${NANO_DIR}/.nano-hub.prev"
-  # Convenience symlink for CLI subcommands (nano-cli dl / vault / rss / rtun / ddns ...)
-  mkdir -p /usr/local/bin 2>/dev/null || true
-  ln -sf "${NANO_DIR}/nano-full" /usr/local/bin/nano-cli 2>/dev/null || true
+  install_manager_cmd
   sync
-  # Reclaim cold extraction page cache on cgroup v2 containers (64 MiB friendly)
   if [ -w /sys/fs/cgroup/memory.reclaim ]; then
     printf '16777216' > /sys/fs/cgroup/memory.reclaim 2>/dev/null || true
   fi
 
   nano_sz=$(ls -lh "${NANO_DIR}/nano" | awk '{print $5}')
-  full_sz=$(ls -lh "${NANO_DIR}/nano-full" | awk '{print $5}')
-  ok "已原子写入 2 个静态二进制: nano (${nano_sz}) + nano-full (${full_sz})"
+  if [ -f "${NANO_DIR}/nano-full" ]; then
+    full_sz=$(ls -lh "${NANO_DIR}/nano-full" | awk '{print $5}')
+    bin_desc="2 文件: ${nano_sz} + ${full_sz}"
+  else
+    bin_desc="纯 C 极简模式: 仅 1 文件 ${nano_sz}（0 Go 体积）"
+  fi
+  ok "已原子写入程序 (${bin_desc})"
 
   if [ "$NO_START" -eq 1 ]; then
     ok "已完成安装（--no-start 模式，未启动服务）"
@@ -622,7 +1002,6 @@ do_install() {
   [ -f /var/log/nano.log ] && log_lines_before=$(wc -l < /var/log/nano.log 2>/dev/null || echo 0)
   start_service
 
-  # Health check loop (up to 10s)
   healthy=0
   i=0
   while [ "$i" -lt 20 ]; do
@@ -640,7 +1019,6 @@ do_install() {
     warn "等待健康检查超时，请检查日志: tail -n 30 /var/log/nano.log"
   fi
 
-  # Extract generated initial password if fresh install
   init_pw=""
   if [ "$WAS_FRESH" -eq 1 ]; then
     if [ -n "$NANO_PASSWORD" ]; then
@@ -654,7 +1032,8 @@ do_install() {
   printf '\n%s==================================================%s\n' "$C_GREEN" "$C_RESET"
   printf '%s  NanoOS 安装完成%s (%s · %s)\n' "$C_BOLD" "$C_RESET" "$OS_ID" "$ARCH"
   printf '%s==================================================%s\n' "$C_GREEN" "$C_RESET"
-  printf '  安装目录 : %s  (仅 2 文件: %s + %s)\n' "$NANO_DIR" "$nano_sz" "$full_sz"
+  printf '  已装模块 : %s\n' "$(csv_human "$final_mods")"
+  printf '  程序体积 : %s (%s)\n' "$NANO_DIR" "$bin_desc"
   printf '  数据目录 : %s\n' "$NANO_DATA"
   printf '  本地入口 : http://127.0.0.1:%s\n' "$NANO_PORT"
   [ -n "$IPV4" ] && printf '  IPv4 入口: http://%s:%s\n' "$IPV4" "$NANO_PORT"
@@ -662,19 +1041,46 @@ do_install() {
   if [ "$WAS_FRESH" -eq 1 ] && [ -n "$init_pw" ]; then
     printf '  初始密码 : %s%s%s  (请立即保存)\n' "$C_YELLOW" "$init_pw" "$C_RESET"
   elif [ "$WAS_FRESH" -eq 0 ]; then
-    printf '  登录密码 : 沿用原密码（数据无损升级）\n'
+    printf '  登录密码 : 沿用原密码（数据无损保留）\n'
   fi
   case "$INIT_SYS" in
     systemd) printf '  服务管理 : systemctl status|restart|stop nano\n' ;;
     openrc)  printf '  服务管理 : rc-service nano status|restart|stop\n' ;;
     *)       printf '  服务日志 : tail -f /var/log/nano.log\n' ;;
   esac
-  printf '  命令行   : nano-cli --help\n'
+  printf '  增删模块 : 随时运行 %snano-menu%s 重新呼出菜单\n' "$C_CYAN" "$C_RESET"
   printf '%s==================================================%s\n' "$C_GREEN" "$C_RESET"
 }
 
+# ---- Entrypoint dispatch ----
+if [ "$ACTION" = "status" ]; then
+  do_status
+  exit 0
+fi
+
+if [ "$ACTION" = "uninstall" ]; then
+  do_uninstall
+  exit 0
+fi
+
+if [ "$ACTION" = "remove" ]; then
+  do_remove_modules
+  exit 0
+fi
+
+if [ -z "$ACTION" ]; then
+  if [ "$FORCE_MENU" -eq 1 ] || { [ "$AUTO_YES" -eq 0 ] && [ "$NO_START" -eq 0 ] && has_tty; }; then
+    require_root
+    detect_system
+    run_interactive_menu
+  else
+    ACTION="install"
+  fi
+fi
+
 case "$ACTION" in
   install)   do_install ;;
-  status)    do_status ;;
+  remove)    do_remove_modules ;;
   uninstall) do_uninstall ;;
+  status)    do_status ;;
 esac

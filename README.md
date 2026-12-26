@@ -15,21 +15,27 @@
 ## 一键安装（Debian / Ubuntu / Alpine · `amd64` & `arm64`）
 
 ```sh
+# 交互式模块化安装（自动弹出序号菜单：0.所有功能 / 1-10.按需多选模块 / 11.删除面板）
 curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh
 ```
 
-常用参数：
+常用参数（也支持非交互模式）：
 
 ```sh
-# 指定端口与自定义初始密码
+# 无人值守安装全部功能并指定端口与密码
 curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | \
-  sh -s -- --port 8080 --password 'YourStrongPassword'
+  sh -s -- -y --port 8080 --password 'YourStrongPassword'
 
-# 国内网络使用镜像加速
+# 仅按需安装指定模块（如 1=媒体下载, 6=系统监控, 7=零拷贝文件；只装 C 模块仅占 ~109 KiB）
+curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | \
+  sh -s -- --modules 1,6,7
+
+# 国内加速镜像
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | \
   sh -s -- --mirror https://gh-proxy.com/
 
-# 状态检查 / 卸载（默认保留数据，加 --purge 彻底清除）
+# 装完随时呼出增删模块菜单 / 查状态 / 卸载（默认保留数据，加 --purge 彻底清除）
+nano-menu
 curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --status
 curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh -s -- --uninstall
 ```

@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NANO_VERSION "0.4.0"
+#define NANO_VERSION "0.4.1"
 #define MAX_HEAD 8192
 #define MAX_BODY 524288 /* 512 KiB max buffered JSON/text body; large uploads stream directly */
 
@@ -69,6 +69,8 @@ int64_t wake_runs_count(void);
 int64_t hub_uptime_sec(void);
 void exec_module(int fd, const char *key);
 void exec_return_hub(int fd);
+const char *enabled_modules_str(void);
+int module_enabled(const char *key);
 
 /* Integrated C micro-panel module handlers */
 void mod_sys_init(void);

@@ -166,7 +166,14 @@ func (s *Server) routes() http.Handler {
 	// Authenticated API.
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": core.Version, "codename": core.Codename, "panel_mode": s.panelMode(), "can_return_hub": core.HasHubReturn()})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"version":         core.Version,
+			"codename":        core.Codename,
+			"panel_mode":      s.panelMode(),
+			"can_return_hub":  core.HasHubReturn(),
+			"enabled_modules": enabledModulesEnv(),
+		})
 	})
 	mux.HandleFunc("POST /api/hub/return", func(w http.ResponseWriter, r *http.Request) {
 		if !core.TriggerHubReturn(250 * time.Millisecond) {
@@ -201,6 +208,30 @@ func (s *Server) routes() http.Handler {
 	return s.middleware(mux)
 }
 
+func enabledModulesEnv() string {
+	if v := strings.TrimSpace(os.Getenv("NANO_MODULES")); v != "" {
+		return v
+	}
+	return "all"
+}
+
+func moduleEnabled(key string) bool {
+	if key == "" || key == "hub" {
+		return true
+	}
+	raw := enabledModulesEnv()
+	if raw == "all" {
+		return true
+	}
+	for _, tok := range strings.Split(raw, ",") {
+		t := strings.TrimSpace(tok)
+		if t == "all" || t == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Module string `json:"module"`
@@ -210,6 +241,10 @@ func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimSpace(in.Module)
+	if key != "" && key != "hub" && !moduleEnabled(key) {
+		writeErr(w, http.StatusForbidden, "该模块未安装，请运行 nano-menu 添加")
+		return
+	}
 	if key == "" || key == "hub" || key == "sys" || key == "files" || key == "publish" || key == "shell" || key == "net" {
 		if !core.TriggerHubReturn(180 * time.Millisecond) {
 			writeErr(w, http.StatusConflict, "当前并非由总面板启动，无法原地切换")

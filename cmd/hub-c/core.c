@@ -943,7 +943,33 @@ static void maybe_spawn_wake(void) {
     }
 }
 
-/* --- Module switching via single-process execve --- */
+/* --- Module enablement & switching via single-process execve --- */
+
+const char *enabled_modules_str(void) {
+    const char *m = getenv("NANO_MODULES");
+    if (!m || !*m) return "all";
+    return m;
+}
+
+int module_enabled(const char *key) {
+    if (!key || !*key || strcmp(key, "hub") == 0) return 1;
+    const char *m = enabled_modules_str();
+    if (strcmp(m, "all") == 0) return 1;
+    size_t klen = strlen(key);
+    const char *p = m;
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        const char *q = p;
+        while (*q && *q != ',' && *q != ' ' && *q != '\t') q++;
+        size_t len = (size_t)(q - p);
+        if ((len == 3 && strncmp(p, "all", 3) == 0) ||
+            (len == klen && strncmp(p, key, klen) == 0)) {
+            return 1;
+        }
+        p = q;
+    }
+    return 0;
+}
 
 static int is_go_mode(const char *key) {
     return strcmp(key, "tasks") == 0 || strcmp(key, "media") == 0 ||
@@ -987,6 +1013,10 @@ static const char *hub_exec_path(char buf[512]) {
 
 void exec_module(int fd, const char *key) {
     if (!key || !*key) { send_err(fd, 400, "未知模块"); return; }
+    if (strcmp(key, "hub") != 0 && !module_enabled(key)) {
+        send_err(fd, 403, "该模块未安装，请运行 nano-menu 添加");
+        return;
+    }
     if (strcmp(g_role, "hub") == 0 &&
         (strcmp(key, "sys") == 0 || strcmp(key, "files") == 0 ||
          strcmp(key, "publish") == 0 || strcmp(key, "shell") == 0 || strcmp(key, "net") == 0)) {

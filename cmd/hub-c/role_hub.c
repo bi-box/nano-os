@@ -14,13 +14,19 @@
 #include <stdio.h>
 #include <string.h>
 
+static int guarded_files_upload(const char *method, const char *path) {
+    return module_enabled("files") && mod_files_is_upload(method, path);
+}
+
 static int all_c_handler(int fd, const req_t *r) {
     if (strcmp(r->method, "GET") == 0 && strcmp(r->path, "/api/hub/state") == 0) {
         int64_t cur = read_long_file("/sys/fs/cgroup/memory.current");
         int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
-        char b[2800];
+        char em_esc[256];
+        json_escape(enabled_modules_str(), em_esc, sizeof em_esc);
+        char b[3072];
         snprintf(b, sizeof b,
-            "{\"version\":\"" NANO_VERSION "\",\"engine\":\"nano-os-c\",\"uptime_sec\":%lld,\"active\":\"\","
+            "{\"version\":\"" NANO_VERSION "\",\"engine\":\"nano-os-c\",\"enabled_modules\":\"%s\",\"uptime_sec\":%lld,\"active\":\"\","
             "\"idle_sec\":%lld,\"hub_rss_bytes\":%lld,\"cgroup_current\":%lld,"
             "\"cgroup_max\":%lld,\"next_wake_unix\":%lld,\"wake_runs\":%lld,"
             "\"shortlink_count\":%d,\"site_ready\":%s,\"modules\":["
@@ -35,20 +41,40 @@ static int all_c_handler(int fd, const req_t *r) {
             "{\"key\":\"ops\",\"tier\":\"go\",\"name\":\"运维网络\",\"desc\":\"Uptime / DDNS / TCP 路由与端口矩阵 / 测速 / S3 备份 / 隧道\"},"
             "{\"key\":\"studio\",\"tier\":\"go\",\"name\":\"内容与插件\",\"desc\":\"流式 RSS / YCbCr 图片工坊 / Webhook / CLI 插件 / TG Bot\"},"
             "{\"key\":\"full\",\"tier\":\"go\",\"name\":\"全功能工作台\",\"desc\":\"单进程全 20+ 模块同屏一站式运行\"}]}",
+            em_esc,
             (long long)hub_uptime_sec(), (long long)g_idle_sec, (long long)self_rss_bytes(),
             (long long)cur, (long long)max, (long long)read_next_wake(), (long long)wake_runs_count(),
             count_shortlinks(), site_is_ready() ? "true" : "false");
         send_json(fd, 200, b, NULL);
         return 1;
     }
-    if (mod_sys_handler(fd, r)) return 1;
-    if (mod_files_handler(fd, r)) return 1;
-    if (mod_publish_handler(fd, r)) return 1;
-    if (mod_shell_net_handler(fd, r)) return 1;
+    if (strcmp(r->path, "/api/sys/metrics") == 0) {
+        if (mod_sys_handler(fd, r)) return 1;
+    }
+    if (strncmp(r->path, "/api/sys/", 9) == 0) {
+        if (!module_enabled("sys")) { send_err(fd, 403, "系统监控模块未安装"); return 1; }
+        if (mod_sys_handler(fd, r)) return 1;
+    }
+    if (strncmp(r->path, "/api/fm/", 8) == 0) {
+        if (!module_enabled("files")) { send_err(fd, 403, "文件管理模块未安装"); return 1; }
+        if (mod_files_handler(fd, r)) return 1;
+    }
+    if (strncmp(r->path, "/api/pub/", 9) == 0) {
+        if (!module_enabled("publish")) { send_err(fd, 403, "短链博客模块未安装"); return 1; }
+        if (mod_publish_handler(fd, r)) return 1;
+    }
+    if (strcmp(r->path, "/api/c/exec") == 0) {
+        if (!module_enabled("shell")) { send_err(fd, 403, "终端模块未安装"); return 1; }
+        if (mod_shell_net_handler(fd, r)) return 1;
+    }
+    if (strcmp(r->path, "/api/c/probe") == 0) {
+        if (!module_enabled("net")) { send_err(fd, 403, "网络探针模块未安装"); return 1; }
+        if (mod_shell_net_handler(fd, r)) return 1;
+    }
     return 0;
 }
 
 int main(int argc, char **argv) {
     mod_sys_init();
-    return core_run_gz(argc, argv, "hub", ui_html_gz, ui_html_gz_len, mod_files_is_upload, all_c_handler);
+    return core_run_gz(argc, argv, "hub", ui_html_gz, ui_html_gz_len, guarded_files_upload, all_c_handler);
 }
