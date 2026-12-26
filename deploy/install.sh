@@ -401,7 +401,7 @@ run_interactive_menu() {
     else
       printf '  当前状态: 未安装（2 文件极简架构 · 常驻 <1 MiB）\n\n' >/dev/tty
     fi
-    printf '   0. 所有功能        全部 10 大模块（C微核 108 KiB + 按需 Go 引擎）\n' >/dev/tty
+    printf '   0. 所有功能        全部 10 大模块（C微核 110 KiB + 按需 Go 引擎）\n' >/dev/tty
     printf '   1. 媒体下载        %s B站 / YouTube / HLS / WebDAV·S3 云搬运\n' "$(mod_tag "$cur" media)" >/dev/tty
     printf '   2. 定时任务        %s 青龙-lite Cron / 脚本 / 环境变量 / 拉库\n' "$(mod_tag "$cur" tasks)" >/dev/tty
     printf '   3. 密码保险柜      %s AES-256-GCM 密码库 / TOTP / 加密便签\n' "$(mod_tag "$cur" vault)" >/dev/tty
@@ -412,14 +412,29 @@ run_interactive_menu() {
     printf '   8. 纯 C 极速终端   %s 0 Go 内存沙箱 Shell [纯C]\n' "$(mod_tag "$cur" shell)" >/dev/tty
     printf '   9. 短链与静态博客  %s 24×7 短链跳转 / 零 Go 静态建站 [纯C]\n' "$(mod_tag "$cur" publish)" >/dev/tty
     printf '  10. 网络探针与工具  %s 非阻塞 TCP/DNS 探针 / 编解码工具箱 [纯C]\n' "$(mod_tag "$cur" net)" >/dev/tty
-    printf '  11. %s删除面板%s        卸载面板或删除指定已装功能\n\n' "$C_RED" "$C_RESET" >/dev/tty
-
-    read_tty "请输入序号（支持多选，如 0 或 1,6,7）："
-    choice=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-    if [ -z "$choice" ]; then
-      warn "未输入序号，退出。"
-      exit 0
+    printf '  11. %s删除面板%s        卸载面板或删除指定已装功能\n' "$C_RED" "$C_RESET" >/dev/tty
+    if [ "${IN_NOS_MENU:-0}" -eq 1 ]; then
+      printf '  12. 返回主菜单      回到 NanoOS 主控制台\n\n' >/dev/tty
+      read_tty "请输入序号（多选如 1,6,7；输入 12 / q / 回车返回主菜单）："
+    else
+      printf '\n' >/dev/tty
+      read_tty "请输入序号（多选如 1,6,7；输入 q / 回车退出）："
     fi
+    choice=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    case "$choice" in
+      ''|q|Q|b|B|back|BACK)
+        if [ "${IN_NOS_MENU:-0}" -eq 1 ]; then
+          return 1
+        fi
+        info "已退出。"
+        exit 0
+        ;;
+      12)
+        if [ "${IN_NOS_MENU:-0}" -eq 1 ]; then
+          return 1
+        fi
+        ;;
+    esac
     if [ "$choice" = "11" ]; then
       if show_delete_menu; then
         return 0
@@ -1422,12 +1437,15 @@ run_nos_panel() {
     case "$c" in
       0) do_update ;;
       1)
-        run_interactive_menu
-        case "$ACTION" in
-          install)   do_install ;;
-          remove)    do_remove_modules ;;
-          uninstall) do_uninstall; exit 0 ;;
-        esac
+        IN_NOS_MENU=1
+        if run_interactive_menu; then
+          case "$ACTION" in
+            install)   do_install ;;
+            remove)    do_remove_modules ;;
+            uninstall) do_uninstall; exit 0 ;;
+          esac
+        fi
+        IN_NOS_MENU=0
         ACTION=""
         ;;
       2)
