@@ -66,16 +66,18 @@ usage() {
 NanoOS 一键安装与快捷控制台 (Debian / Ubuntu / Alpine)
 
 装完后的极简指令（随时在终端敲 nos）:
-  nos                 打开 NanoOS 快捷总控菜单（拉起/停止/改端口/改密码/增删模块）
+  nos                 打开 0-8 主菜单（检测更新/下载/卸载/信息/修改/启停/日志/体检）
+  nos /help           查看全部指令
   nos up              一键拉起 / 启动面板并显示访问地址
   nos stop            停止面板
   nos restart         重启面板
-  nos info            查看面板访问地址、已装模块与实时内存
+  nos info            查看基础信息（IP / 域名 / 端口 / 密码状态 / 模块）
   nos port [端口]     修改监听端口并自动重启
   nos passwd          重置管理员密码
-  nos menu            进入 0-11 模块安装 / 删除功能菜单
+  nos menu            进入 0-11 模块下载 / 安装 / 删除菜单
   nos log             查看最近 40 行运行日志
-  nos update          无损升级到最新版
+  nos doctor          一键回收冷页缓存并检查内存 / OOM / 磁盘
+  nos update          检测 GitHub 最新版本并无损升级
 
 安装脚本选项:
   -y, --yes               非交互安装（默认安装所有功能）
@@ -108,6 +110,7 @@ while [ $# -gt 0 ]; do
     stop|down)      ACTION="stop"; shift ;;
     restart)        ACTION="restart"; shift ;;
     info|status)    ACTION="status"; shift ;;
+    doctor|opt)     ACTION="doctor"; shift ;;
     log|logs)       ACTION="log"; shift ;;
     menu|mod)       FORCE_MENU=1; shift ;;
     update|upgrade) ACTION="update"; shift ;;
@@ -123,7 +126,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     uninstall)      ACTION="uninstall"; shift ;;
-    help)           usage; exit 0 ;;
+    /help|help)     usage; exit 0 ;;
     -y|--yes)       AUTO_YES=1; shift ;;
     --menu)         FORCE_MENU=1; shift ;;
     --modules)      [ $# -ge 2 ] || die "缺少 --modules 参数"; REQ_MODULES="$2"; ACTION="install"; shift 2 ;;
@@ -1215,11 +1218,168 @@ do_passwd() {
 do_update() {
   require_root
   detect_system
+  ensure_fetch_tool
+  load_configured_port
+  cur_ver=""
+  if health=$(http_probe "http://127.0.0.1:${NANO_PORT}/api/health"); then
+    cur_ver=$(printf '%s' "$health" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)
+  fi
+  [ -n "$cur_ver" ] || cur_ver="未知"
+  info "正在检测 GitHub 最新版本 (${NANO_REPO})..."
+  api_url="https://api.github.com/repos/${NANO_REPO}/releases/latest"
+  rel_json=$(http_probe "$api_url" || true)
+  latest_tag=""
+  if [ -n "$rel_json" ]; then
+    latest_tag=$(printf '%s' "$rel_json" | tr '\n' ' ' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)
+  fi
+  if [ -n "$latest_tag" ]; then
+    latest_clean=$(printf '%s' "$latest_tag" | sed 's/^v//')
+    printf '  当前版本: %s\n' "$cur_ver"
+    printf '  最新版本: %s\n' "$latest_tag"
+    if [ "$cur_ver" = "$latest_clean" ]; then
+      ok "当前已是最新版本 (${latest_tag})"
+      if has_tty && [ "$AUTO_YES" -eq 0 ]; then
+        read_tty "是否仍要强制重装 ${latest_tag}？[y/N]："
+        case "$REPLY" in
+          y|Y|yes|YES) ;;
+          *) return 0 ;;
+        esac
+      else
+        return 0
+      fi
+    elif has_tty && [ "$AUTO_YES" -eq 0 ]; then
+      read_tty "发现新版本 ${latest_tag}，是否立即无损更新？[Y/n]："
+      case "$REPLY" in
+        n|N|no|NO) info "已取消更新"; return 0 ;;
+      esac
+    fi
+  else
+    warn "未能获取 GitHub Release 版本信息，将直接尝试拉取 latest 包"
+  fi
   cur_m=$(read_installed_modules)
   [ -n "$cur_m" ] || cur_m="all"
   REQ_MODULES="$cur_m"
   AUTO_YES=1
   do_install
+  AUTO_YES=0
+}
+
+do_basic_info() {
+  detect_system
+  load_configured_port
+  cur_m=$(read_installed_modules)
+  cur_dom=""
+  cur_idle="$NANO_IDLE_SEC"
+  if [ -f /etc/nano.env ]; then
+    cur_dom=$(grep '^NANO_DOMAIN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    v_idle=$(grep '^NANO_HUB_IDLE_SEC=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    [ -n "$v_idle" ] && cur_idle="$v_idle"
+  fi
+  run_st="已停止"
+  cur_ver="未知"
+  if health=$(http_probe "http://127.0.0.1:${NANO_PORT}/api/health"); then
+    run_st="运行中"
+    v=$(printf '%s' "$health" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)
+    [ -n "$v" ] && cur_ver="$v"
+  fi
+  detect_host_ips
+  printf '\n%s================ NanoOS 基础信息 ================%s\n' "$C_CYAN" "$C_RESET"
+  printf '  运行状态 : %s (v%s · %s · %s)\n' "$run_st" "$cur_ver" "$OS_ID" "$ARCH"
+  printf '  监听端口 : %s\n' "$NANO_PORT"
+  if [ -n "$cur_dom" ]; then printf '  绑定域名 : %s\n' "$cur_dom"; else printf '  绑定域名 : (未设置，可在「4.修改信息」中配置)\n'; fi
+  if [ -n "$IPV4" ]; then printf '  IPv4 入口: http://%s:%s\n' "$IPV4" "$NANO_PORT"; fi
+  if [ -n "$IPV6" ]; then printf '  IPv6 入口: http://[%s]:%s\n' "$IPV6" "$NANO_PORT"; fi
+  if [ -n "$cur_dom" ]; then printf '  域名入口 : http://%s:%s\n' "$cur_dom" "$NANO_PORT"; fi
+  if [ -f "${NANO_DATA}/auth.json" ]; then
+    printf '  登录密码 : 已设置 (PBKDF2 哈希存储不可查看，忘记请选 4 重置)\n'
+  else
+    printf '  登录密码 : 首次启动自动生成（详见 nos log）\n'
+  fi
+  printf '  已装模块 : %s (%s)\n' "$(csv_human "$cur_m")" "$cur_m"
+  printf '  闲置回落 : %s 秒\n' "$cur_idle"
+  printf '  安装目录 : %s   数据目录 : %s\n' "$NANO_DIR" "$NANO_DATA"
+  printf '%s=================================================%s\n' "$C_CYAN" "$C_RESET"
+}
+
+do_edit_info_menu() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS"
+  while :; do
+    load_configured_port
+    cur_dom=$(grep '^NANO_DOMAIN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    cur_idle=$(grep '^NANO_HUB_IDLE_SEC=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+    [ -n "$cur_idle" ] || cur_idle="$NANO_IDLE_SEC"
+    printf '\n%s--- 修改面板信息 ---%s\n' "$C_BOLD" "$C_RESET" >/dev/tty
+    printf '  1. 修改监听端口     (当前: %s)\n' "$NANO_PORT" >/dev/tty
+    printf '  2. 重置管理员密码\n' >/dev/tty
+    printf '  3. 修改绑定域名     (当前: %s)\n' "${cur_dom:-未设置}" >/dev/tty
+    printf '  4. 修改闲置回落秒数 (当前: %ss)\n' "$cur_idle" >/dev/tty
+    printf '  0. 返回主菜单\n\n' >/dev/tty
+    read_tty "请选择要修改的项 [0-4]："
+    ec=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    case "$ec" in
+      1) NEW_PORT=""; do_set_port ;;
+      2) do_passwd ;;
+      3)
+        read_tty "请输入域名（如 panel.example.com，留空清除）："
+        d_in=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s|^https*://||;s|/.*||')
+        set_env_kv "NANO_DOMAIN" "$d_in"
+        ok "绑定域名已更新为: ${d_in:-未设置}"
+        ;;
+      4)
+        read_tty "请输入 Go 引擎闲置回落秒数（30-3600）："
+        s_in=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        case "$s_in" in
+          ''|*[!0-9]*) warn "请输入有效数字" ;;
+          *)
+            if [ "$s_in" -ge 30 ] && [ "$s_in" -le 3600 ]; then
+              set_env_kv "NANO_HUB_IDLE_SEC" "$s_in"
+              NANO_IDLE_SEC="$s_in"
+              info "正在重启使新闲置时间生效..."
+              start_service
+              ok "已更新为 ${s_in}s"
+            else
+              warn "范围应为 30-3600 秒"
+            fi
+            ;;
+        esac
+        ;;
+      0|'') return 0 ;;
+      *) warn "无效序号: ${ec}" ;;
+    esac
+  done
+}
+
+do_doctor() {
+  detect_system
+  printf '\n%s================ 体检与一键优化 ================%s\n' "$C_CYAN" "$C_RESET"
+  if [ -w /sys/fs/cgroup/memory.reclaim ]; then
+    printf '33554432' > /sys/fs/cgroup/memory.reclaim 2>/dev/null || true
+    ok "已触发 cgroup v2 memory.reclaim 回收冷页缓存"
+  fi
+  if [ -r /sys/fs/cgroup/memory.current ] && [ -r /sys/fs/cgroup/memory.max ]; then
+    cb=$(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)
+    mb=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+    cm=$(awk "BEGIN{printf \"%.2f\", ${cb}/1048576}")
+    if [ "$mb" = "max" ]; then
+      printf '  容器内存 : %s MiB / 无限制\n' "$cm"
+    else
+      mm=$(awk "BEGIN{printf \"%.0f\", ${mb}/1048576}")
+      printf '  容器内存 : %s MiB / %s MiB\n' "$cm" "$mm"
+    fi
+  fi
+  if [ -r /sys/fs/cgroup/memory.events ]; then
+    ev_oom=$(awk '/^oom / {print $2}' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0)
+    ev_kill=$(awk '/^oom_kill / {print $2}' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0)
+    printf '  OOM 计数 : oom=%s · oom_kill=%s\n' "$ev_oom" "$ev_kill"
+  fi
+  if [ -d "$NANO_DIR" ]; then
+    printf '  磁盘空间 : '
+    df -h "$NANO_DIR" | awk 'NR==2 {print "已用 "$3" / 总计 "$2" (剩余 "$4", "$5")"}'
+    ls -lh "${NANO_DIR}/nano" "${NANO_DIR}/nano-full" 2>/dev/null || true
+  fi
+  printf '%s=================================================%s\n' "$C_CYAN" "$C_RESET"
 }
 
 run_nos_panel() {
@@ -1244,33 +1404,24 @@ run_nos_panel() {
       if [ "$mb" = "max" ]; then mem_str=" · ${cm} MiB"
       else mm=$(awk "BEGIN{printf \"%.0f\", ${mb}/1048576}"); mem_str=" · ${cm}/${mm} MiB"; fi
     fi
-    detect_host_ips
     printf '\n%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
-    printf '%s  NanoOS 快捷控制台%s (%s%s)\n' "$C_BOLD" "$C_RESET" "$run_st" "$mem_str" >/dev/tty
-    if [ -n "$IPV4" ]; then printf '  访问地址: http://%s:%s\n' "$IPV4" "$NANO_PORT" >/dev/tty; fi
-    if [ -n "$IPV6" ]; then printf '  IPv6地址: http://[%s]:%s\n' "$IPV6" "$NANO_PORT" >/dev/tty; fi
-    printf '  已装模块: %s\n' "$(csv_human "$cur_m")" >/dev/tty
+    printf '%s  NanoOS 控制台%s (%s%s · %s)\n' "$C_BOLD" "$C_RESET" "$run_st" "$mem_str" "$OS_ID" >/dev/tty
     printf '%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
-    printf '  1. 拉起 / 启动面板      (nos up)\n' >/dev/tty
-    printf '  2. 停止面板             (nos stop)\n' >/dev/tty
-    printf '  3. 重启面板             (nos restart)\n' >/dev/tty
-    printf '  4. 查看详细状态         (nos info)\n' >/dev/tty
-    printf '  5. 修改监听端口         (nos port)\n' >/dev/tty
-    printf '  6. 重置管理员密码       (nos passwd)\n' >/dev/tty
-    printf '  7. 增删功能 / 删除面板  (nos menu)\n' >/dev/tty
-    printf '  8. 查看运行日志         (nos log)\n' >/dev/tty
-    printf '  9. 检查更新到最新版     (nos update)\n' >/dev/tty
-    printf '  0. 退出\n\n' >/dev/tty
-    read_tty "请输入序号 [0-9]："
+    printf '  0. 检测更新    检查 GitHub 最新版本并无损升级\n' >/dev/tty
+    printf '  1. 下载        进入模块下载 / 安装菜单 (0-11)\n' >/dev/tty
+    printf '  2. 卸载        进入功能移除 / 面板卸载菜单\n' >/dev/tty
+    printf '  3. 基础信息    查看 IP、域名、端口、密码与模块\n' >/dev/tty
+    printf '  4. 修改信息    修改端口、密码、域名与闲置时间\n' >/dev/tty
+    printf '  5. 启动/重启   拉起或重启 NanoOS 面板服务\n' >/dev/tty
+    printf '  6. 停止面板    停止服务释放内存\n' >/dev/tty
+    printf '  7. 运行日志    查看最近 40 行运行日志\n' >/dev/tty
+    printf '  8. 体检优化    一键回收冷页缓存并检查 OOM/磁盘\n\n' >/dev/tty
+    printf '  提示: 输入 %s/help%s 查看全部指令（直接回车退出）\n\n' "$C_CYAN" "$C_RESET" >/dev/tty
+    read_tty "请输入序号 [0-8]："
     c=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     case "$c" in
-      1) do_up ;;
-      2) do_stop ;;
-      3) do_restart ;;
-      4) do_status ;;
-      5) NEW_PORT=""; do_set_port ;;
-      6) do_passwd ;;
-      7)
+      0) do_update ;;
+      1)
         run_interactive_menu
         case "$ACTION" in
           install)   do_install ;;
@@ -1279,10 +1430,24 @@ run_nos_panel() {
         esac
         ACTION=""
         ;;
-      8) do_log ;;
-      9) do_update ;;
-      0|'') exit 0 ;;
-      *) warn "无效序号: ${c}" ;;
+      2)
+        if show_delete_menu; then
+          case "$ACTION" in
+            remove)    do_remove_modules ;;
+            uninstall) do_uninstall; exit 0 ;;
+          esac
+          ACTION=""
+        fi
+        ;;
+      3) do_basic_info ;;
+      4) do_edit_info_menu ;;
+      5) do_restart ;;
+      6) do_stop ;;
+      7) do_log ;;
+      8) do_doctor ;;
+      /help|help|h|'?') usage ;;
+      q|Q|'') exit 0 ;;
+      *) warn "无效输入: ${c}（请输入 0-8 或 /help）" ;;
     esac
   done
 }
@@ -1291,12 +1456,13 @@ run_nos_panel() {
 PROG_NAME=$(basename "$0" 2>/dev/null || echo "install.sh")
 
 case "$ACTION" in
-  status)    do_status; exit 0 ;;
+  status)    do_basic_info; exit 0 ;;
   uninstall) do_uninstall; exit 0 ;;
   remove)    do_remove_modules; exit 0 ;;
   up)        do_up; exit 0 ;;
   stop)      do_stop; exit 0 ;;
   restart)   do_restart; exit 0 ;;
+  doctor)    do_doctor; exit 0 ;;
   log)       do_log; exit 0 ;;
   set_port)  do_set_port; exit 0 ;;
   passwd)    do_passwd; exit 0 ;;
