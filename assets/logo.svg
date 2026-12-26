@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#090b10"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="24%" cy="18%" r="60%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="80%" cy="84%" r="58%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leftBlade" x1="34" y1="28" x2="50" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="48%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="rightBlade" x1="78" y1="28" x2="94" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="52%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#4338ca"/>
+    </linearGradient>
+    <linearGradient id="diagRibbon" x1="36" y1="30" x2="92" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.22"/>
+    </linearGradient>
+    <filter id="softShadow" x="18" y="18" width="92" height="96" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Obsidian Squircle Tile -->
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#glow1)"/>
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#glow2)"/>
+  <rect x="2.75" y="2.75" width="122.5" height="122.5" rx="29.25" stroke="url(#rim)" stroke-width="1.5"/>
+
+  <!-- Dual-Core Folded Prism "N" -->
+  <g filter="url(#softShadow)">
+    <!-- Left pillar (C Core) -->
+    <rect x="31" y="29" width="17" height="70" rx="8.5" fill="url(#leftBlade)"/>
+    <!-- Right pillar (Go Engine) -->
+    <rect x="80" y="29" width="17" height="70" rx="8.5" fill="url(#rightBlade)"/>
+    <!-- Interlocking diagonal blade (execve transition) -->
+    <path d="M32.5 34.5 C34.5 30.2 40.2 28.4 45.2 31.2 L94.8 89.2 C97.4 92.8 95.8 97.6 91.5 98.8 C87.5 99.8 83.4 98.2 80.8 94.8 L33.4 39.2 C31.6 37.2 31.6 36.2 32.5 34.5 Z" fill="url(#diagRibbon)"/>
+    <!-- Crisp inner fold highlight -->
+    <path d="M40.5 33.5 L87.5 91.5" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+</svg>
