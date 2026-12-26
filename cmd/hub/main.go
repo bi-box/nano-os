@@ -114,8 +114,12 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
+	ln, err := core.ListenOrInherit("tcp", *addr)
+	if err != nil {
+		fatal("listen: %v", err)
+	}
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fatal("http server: %v", err)
 		}
 	}()

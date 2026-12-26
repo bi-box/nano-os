@@ -433,10 +433,27 @@ function nav(v){
   if(v==='shell')setTimeout(()=>$('shCmd').focus(),40);
 }
 
+let switching=false;
 async function launchGo(mod){
+  if(switching)return;
+  switching=true;
   $('busyTxt').textContent='正在唤醒 '+mod+'…';$('busyBg').classList.remove('hidden');
-  try{await api('/api/hub/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:mod})});setTimeout(()=>location.href='/',520)}
-  catch(e){$('busyBg').classList.add('hidden');if(e.message!=='UNAUTH')alert(e.message)}
+  try{
+    await api('/api/hub/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:mod})});
+    const deadline=Date.now()+12000;
+    await new Promise(r=>setTimeout(r,160));
+    while(Date.now()<deadline){
+      try{
+        const hr=await fetch('/api/health',{cache:'no-store'});
+        if(hr.ok){
+          const h=await hr.json().catch(()=>({}));
+          if(h&&h.ok&&h.engine!=='nano-c'){location.href='/';return}
+        }
+      }catch(e){}
+      await new Promise(r=>setTimeout(r,200));
+    }
+    throw new Error('等待引擎就绪超时，请手动刷新');
+  }catch(e){switching=false;$('busyBg').classList.add('hidden');if(e.message!=='UNAUTH')alert(e.message)}
 }
 
 let memHist=[],prevNet=null,prevT=0,procsCache=[];
@@ -451,6 +468,7 @@ function drawSpark(){
 }
 
 async function poll(){
+  if(switching)return;
   const [st,m]=await Promise.all([api('/api/hub/state'),api('/api/sys/metrics')]);
   applyEnabledMods(st.enabled_modules);
   showApp();

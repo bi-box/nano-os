@@ -1205,6 +1205,27 @@ static const char *hub_exec_path(char buf[512]) {
     return buf;
 }
 
+static int g_listen_fd = -1;
+
+static int prepare_exec_listen_fd(void) {
+    if (g_listen_fd < 3) return 0;
+    int flags = fcntl(g_listen_fd, F_GETFD);
+    if (flags < 0) return 0;
+    if (fcntl(g_listen_fd, F_SETFD, flags & ~FD_CLOEXEC) < 0) return 0;
+    char buf[32];
+    snprintf(buf, sizeof buf, "%d", g_listen_fd);
+    setenv("NANO_LISTEN_FD", buf, 1);
+    return 1;
+}
+
+static void restore_exec_listen_fd(void) {
+    unsetenv("NANO_LISTEN_FD");
+    if (g_listen_fd >= 3) {
+        int flags = fcntl(g_listen_fd, F_GETFD);
+        if (flags >= 0) (void)fcntl(g_listen_fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+}
+
 void exec_module(int fd, const char *key) {
     if (!key || !*key) { send_err(fd, 400, "未知模块"); return; }
     if (strcmp(key, "hub") != 0 && !module_enabled(key)) {
@@ -1230,9 +1251,11 @@ void exec_module(int fd, const char *key) {
     char resp[128];
     snprintf(resp, sizeof resp, "{\"ok\":true,\"module\":\"%s\"}", key);
     send_json(fd, 200, resp, NULL);
+    (void)shutdown(fd, SHUT_WR);
     reap_wake_child();
     drop_page_cache_deep();
-    usleep(160000);
+    usleep(40000);
+    (void)prepare_exec_listen_fd();
 
     if (strcmp(key, "hub") == 0) {
         char *argv[] = {(char *)bin, "hub", "--addr", (char *)g_addr, "--data", (char *)g_data,
@@ -1247,8 +1270,8 @@ void exec_module(int fd, const char *key) {
                         "--idle-exec", (char *)hub_bin, "--idle-sec", idle, NULL};
         execve(bin, argv, environ);
     }
+    restore_exec_listen_fd();
     nano_log("exec %s failed: %s", bin, strerror(errno));
-    send_err(fd, 500, "exec failed");
 }
 
 void exec_return_hub(int fd) {
@@ -1261,13 +1284,36 @@ static void maybe_idle_return(void) {
     nano_log("idle %llds reached -> exec back to %s", (long long)g_idle_sec, g_idle_exec);
     char idle[32];
     snprintf(idle, sizeof idle, "%lld", (long long)g_idle_sec);
+    (void)prepare_exec_listen_fd();
     char *argv[] = {(char *)g_idle_exec, "hub", "--addr", (char *)g_addr, "--data", (char *)g_data,
                     "--idle-sec", idle, NULL};
     execve(g_idle_exec, argv, environ);
+    restore_exec_listen_fd();
     g_last_activity = time(NULL);
 }
 
+static int take_inherited_listen_fd(void) {
+    const char *env = getenv("NANO_LISTEN_FD");
+    if (!env || !*env) return -1;
+    int fd = (int)strtol(env, NULL, 10);
+    unsetenv("NANO_LISTEN_FD");
+    if (fd < 3) return -1;
+    int flags = fcntl(fd, F_GETFD);
+    if (flags < 0) return -1;
+    (void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    int acc = 0;
+    socklen_t alen = sizeof acc;
+    if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &acc, &alen) == 0 && acc == 1) {
+        nano_log("inherited listening socket fd=%d", fd);
+        return fd;
+    }
+    close(fd);
+    return -1;
+}
+
 static int listen_socket(const char *addr) {
+    int inh = take_inherited_listen_fd();
+    if (inh >= 3) return inh;
     uint16_t port = 80;
     const char *colon = strrchr(addr, ':');
     if (colon) port = (uint16_t)atoi(colon + 1);
@@ -1283,7 +1329,7 @@ static int listen_socket(const char *addr) {
             sa6.sin6_family = AF_INET6;
             sa6.sin6_addr = in6addr_any;
             sa6.sin6_port = htons(port);
-            if (bind(lfd, (struct sockaddr *)&sa6, sizeof sa6) == 0 && listen(lfd, 32) == 0) return lfd;
+            if (bind(lfd, (struct sockaddr *)&sa6, sizeof sa6) == 0 && listen(lfd, 128) == 0) return lfd;
             close(lfd);
         }
     }
@@ -1305,7 +1351,7 @@ static int listen_socket(const char *addr) {
         }
     }
     sa.sin_port = htons(port);
-    if (bind(lfd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(lfd, 32) < 0) {
+    if (bind(lfd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(lfd, 128) < 0) {
         close(lfd);
         return -1;
     }
@@ -1379,14 +1425,14 @@ int core_run_gz(int argc, char **argv, const char *role,
     snprintf(tmpdir, sizeof tmpdir, "%s/tmp", g_data);
     (void)mkdir(tmpdir, 0700);
     setenv("TMPDIR", tmpdir, 1);
+    int lfd = listen_socket(g_addr);
+    if (lfd < 0) { nano_log("listen failed: %s", strerror(errno)); return 1; }
+    g_listen_fd = lfd;
     auth_init();
     set_memory_high();
     /* Immediate deep sweep at t=0s evicts the just-exec'd Go binary + libs within milliseconds. */
     drop_page_cache_deep();
     nano_log("starting %s on %s, idle=%llds, data=%s", NANO_VERSION, g_addr, (long long)g_idle_sec, g_data);
-
-    int lfd = listen_socket(g_addr);
-    if (lfd < 0) { nano_log("listen failed: %s", strerror(errno)); return 1; }
 
     int64_t boot_ms = mono_ms();
     int64_t last_sweep_ms = boot_ms;

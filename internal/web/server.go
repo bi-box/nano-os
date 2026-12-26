@@ -13,7 +13,6 @@ import (
 	"nano/internal/core"
 	"nano/internal/store"
 	"nano/internal/tunnel"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -105,7 +104,7 @@ func NewServerWithMode(st *store.Store, addr string, adminPasswordEnv string, mo
 func (s *Server) Handler() http.Handler { return s.httpSrv.Handler }
 
 func (s *Server) ListenAndServe() error {
-	ln, err := net.Listen("tcp", s.addr)
+	ln, err := core.ListenOrInherit("tcp", s.addr)
 	if err != nil {
 		return err
 	}
@@ -138,7 +137,12 @@ func (s *Server) routes() http.Handler {
 
 	// Public health & login & UI shell.
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": core.Version})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"version": core.Version,
+			"engine":  "nano-go",
+			"mode":    s.panelMode(),
+		})
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -175,10 +179,11 @@ func (s *Server) routes() http.Handler {
 		})
 	})
 	mux.HandleFunc("POST /api/hub/return", func(w http.ResponseWriter, r *http.Request) {
-		if !core.TriggerHubReturn(250 * time.Millisecond) {
+		if !core.TriggerHubReturn(100 * time.Millisecond) {
 			writeErr(w, http.StatusConflict, "当前并非由总面板启动，无法原地回切")
 			return
 		}
+		w.Header().Set("Connection", "close")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "returning": true})
 	})
 	mux.HandleFunc("POST /api/hub/switch", s.handleHubSwitch)
@@ -245,7 +250,7 @@ func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if key == "" || key == "hub" || key == "sys" || key == "files" || key == "publish" || key == "shell" || key == "net" {
-		if !core.TriggerHubReturn(180 * time.Millisecond) {
+		if !core.TriggerHubReturn(100 * time.Millisecond) {
 			writeErr(w, http.StatusConflict, "当前并非由总面板启动，无法原地切换")
 			return
 		}
@@ -253,6 +258,7 @@ func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 		if key != "" && key != "hub" {
 			hash = "#" + key
 		}
+		w.Header().Set("Connection", "close")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": key, "redirect": "/" + hash})
 		return
 	}
@@ -331,10 +337,11 @@ func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "未知模块: "+key)
 		return
 	}
-	if !core.TriggerExec(target, args, 200*time.Millisecond) {
+	if !core.TriggerExec(target, args, 100*time.Millisecond) {
 		writeErr(w, http.StatusConflict, "已有面板切换正在进行")
 		return
 	}
+	w.Header().Set("Connection", "close")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": key})
 }
 

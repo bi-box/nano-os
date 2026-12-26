@@ -4,9 +4,12 @@ package core
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,6 +22,42 @@ var hubReturn struct {
 	idleSec    int64
 	beforeExec func()
 	triggered  bool
+	listener   net.Listener
+}
+
+// ListenOrInherit reuses an inherited listening socket passed via NANO_LISTEN_FD
+// across execve (zero port-closed window, zero 502 Bad Gateway behind reverse proxies),
+// or falls back to net.Listen on normal startup.
+func ListenOrInherit(network, addr string) (net.Listener, error) {
+	if raw := strings.TrimSpace(os.Getenv("NANO_LISTEN_FD")); raw != "" {
+		_ = os.Unsetenv("NANO_LISTEN_FD")
+		if fd, err := strconv.Atoi(raw); err == nil && fd >= 3 {
+			// Immediately restore FD_CLOEXEC so child processes never inherit the server socket.
+			_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_SETFD, syscall.FD_CLOEXEC)
+			if acc, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, 30 /* SO_ACCEPTCONN */); err == nil && acc == 1 {
+				f := os.NewFile(uintptr(fd), "nano-listen-inherit")
+				if f != nil {
+					ln, lerr := net.FileListener(f)
+					_ = f.Close()
+					if lerr == nil && ln != nil {
+						hubReturn.mu.Lock()
+						hubReturn.listener = ln
+						hubReturn.mu.Unlock()
+						fmt.Fprintf(os.Stderr, "[nano-idle] inherited listening socket fd=%d\n", fd)
+						return ln, nil
+					}
+				}
+			}
+		}
+	}
+	ln, err := net.Listen(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	hubReturn.mu.Lock()
+	hubReturn.listener = ln
+	hubReturn.mu.Unlock()
+	return ln, nil
 }
 
 // HasHubReturn reports whether this process was launched by a hub with --idle-exec.
@@ -33,6 +72,34 @@ func HubExecTarget() (string, int64) {
 	hubReturn.mu.Lock()
 	defer hubReturn.mu.Unlock()
 	return hubReturn.target, hubReturn.idleSec
+}
+
+func buildExecEnvWithListener() ([]string, *os.File) {
+	rawEnv := os.Environ()
+	env := make([]string, 0, len(rawEnv)+1)
+	for _, kv := range rawEnv {
+		if !strings.HasPrefix(kv, "NANO_LISTEN_FD=") {
+			env = append(env, kv)
+		}
+	}
+	hubReturn.mu.Lock()
+	ln := hubReturn.listener
+	hubReturn.mu.Unlock()
+	type fileListener interface {
+		File() (*os.File, error)
+	}
+	if fl, ok := ln.(fileListener); ok {
+		if f, err := fl.File(); err == nil && f != nil {
+			// Clear FD_CLOEXEC on the dup'd listener fd so it survives syscall.Exec.
+			_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_SETFD, 0)
+			if errno == 0 && f.Fd() >= 3 {
+				env = append(env, "NANO_LISTEN_FD="+strconv.FormatUint(uint64(f.Fd()), 10))
+				return env, f
+			}
+			_ = f.Close()
+		}
+	}
+	return env, nil
 }
 
 // TriggerExec replaces the current process image with bin/args after delay,
@@ -61,7 +128,11 @@ func TriggerExec(bin string, args []string, delay time.Duration) bool {
 		// Evict cold page cache before execve so old file cache never stacks into the next role.
 		DropPageCacheDeep(filepath.Dir(bin))
 		debug.FreeOSMemory()
-		if err := syscall.Exec(bin, args, os.Environ()); err != nil {
+		env, inheritFile := buildExecEnvWithListener()
+		if err := syscall.Exec(bin, args, env); err != nil {
+			if inheritFile != nil {
+				_ = inheritFile.Close()
+			}
 			fmt.Fprintf(os.Stderr, "[nano-idle] exec %s failed: %v\n", bin, err)
 			hubReturn.mu.Lock()
 			hubReturn.triggered = false

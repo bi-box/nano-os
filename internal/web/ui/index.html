@@ -903,20 +903,59 @@ el('logoutBtn').onclick = async () => {
   await api('/api/logout', {method: 'POST', body: {}}).catch(() => {});
   showLogin();
 };
+let panelSwitching = false;
+async function waitAndRedirect(url, matchFn) {
+  const deadline = Date.now() + 12000;
+  await new Promise(r => setTimeout(r, 150));
+  while (Date.now() < deadline) {
+    try {
+      const hr = await fetch('/api/health', {cache: 'no-store'});
+      if (hr.ok) {
+        const h = await hr.json().catch(() => ({}));
+        if (h && h.ok && matchFn(h)) {
+          location.href = url;
+          return true;
+        }
+      }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 200));
+  }
+  return false;
+}
 async function returnToHub() {
+  if (panelSwitching) return;
+  panelSwitching = true;
+  if (el('returnHubBtn')) el('returnHubBtn').disabled = true;
+  if (el('panelSwitcher')) el('panelSwitcher').disabled = true;
   try {
     await api('/api/hub/return', {method: 'POST', body: {}});
     toast('正在返回 NanoOS…');
-    setTimeout(() => location.href = '/', 650);
-  } catch (e) { toast(e.message, 'err'); }
+    const ok = await waitAndRedirect('/', h => !h.engine || h.engine === 'nano-c');
+    if (!ok) throw new Error('返回超时，请刷新页面');
+  } catch (e) {
+    panelSwitching = false;
+    if (el('returnHubBtn')) el('returnHubBtn').disabled = false;
+    if (el('panelSwitcher')) el('panelSwitcher').disabled = false;
+    toast(e.message, 'err');
+  }
 }
 window.returnToHub = returnToHub;
 async function switchPanel(mod) {
+  if (panelSwitching) return;
+  panelSwitching = true;
+  if (el('returnHubBtn')) el('returnHubBtn').disabled = true;
+  if (el('panelSwitcher')) el('panelSwitcher').disabled = true;
   try {
     const r = await api('/api/hub/switch', {method: 'POST', body: {module: mod}});
     toast('正在切换至 ' + mod + '…');
-    setTimeout(() => location.href = (r && r.redirect) ? r.redirect : '/', 550);
+    const targetURL = (r && r.redirect) ? r.redirect : '/';
+    const isC = mod === '' || mod === 'hub' || mod === 'sys' || mod === 'files' || mod === 'publish' || mod === 'shell' || mod === 'net';
+    const ok = await waitAndRedirect(targetURL, h => isC ? (!h.engine || h.engine === 'nano-c') : (h.engine === 'nano-go' ? h.mode === mod : true));
+    if (!ok) throw new Error('切换超时，请刷新页面');
   } catch (e) {
+    panelSwitching = false;
+    if (el('returnHubBtn')) el('returnHubBtn').disabled = false;
+    if (el('panelSwitcher')) el('panelSwitcher').disabled = false;
     if (el('panelSwitcher')) el('panelSwitcher').value = '';
     toast(e.message, 'err');
   }
