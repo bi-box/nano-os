@@ -1667,8 +1667,8 @@ run_nos_panel() {
     printf '  6. 停止面板    停止服务释放内存\n' >/dev/tty
     printf '  7. 运行日志    查看最近 40 行运行日志\n' >/dev/tty
     printf '  8. 体检优化    一键回收冷页缓存并检查 OOM/磁盘\n\n' >/dev/tty
-    printf '  提示: 输入 %s/help%s 查看全部指令（直接回车退出）\n\n' "$C_CYAN" "$C_RESET" >/dev/tty
-    read_tty "请输入序号 [0-8]："
+    printf '  提示: 可直接输入 0-8、指令（如 %supdate%s / %smem 128%s / %s/help%s），回车退出\n\n' "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET" >/dev/tty
+    read_tty "请输入序号或指令："
     c=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     case "$c" in
       0) do_update ;;
@@ -1700,8 +1700,40 @@ run_nos_panel() {
       7) do_log ;;
       8) do_doctor ;;
       /help|help|h|'?') usage ;;
-      q|Q|'') exit 0 ;;
-      *) warn "无效输入: ${c}（请输入 0-8 或 /help）" ;;
+      q|Q|quit|exit|'') exit 0 ;;
+      *)
+        _cl=$(printf '%s' "$c" | sed 's/^nos[[:space:]][[:space:]]*//; s|^/||')
+        _cn=$(printf '%s' "$_cl" | awk '{print $1}')
+        _ca=$(printf '%s' "$_cl" | awk '{$1=""; sub(/^[[:space:]]+/, ""); print}')
+        case "$_cn" in
+          update|upgrade) ( do_update ) || true ;;
+          up|start)       ( do_up ) || true ;;
+          stop|down)      ( do_stop ) || true ;;
+          restart)        ( do_restart ) || true ;;
+          info|status)    ( do_basic_info ) || true ;;
+          doctor|opt)     ( do_doctor ) || true ;;
+          log|logs)       ( do_log ) || true ;;
+          passwd|password) ( do_passwd ) || true ;;
+          port)           ( NEW_PORT="$_ca"; do_set_port ) || true ;;
+          mem|memory|limit) ( NEW_MEM_MB="$_ca"; do_set_mem ) || true ;;
+          menu|mod)
+            IN_NOS_MENU=1
+            if run_interactive_menu; then
+              case "$ACTION" in
+                install)   do_install ;;
+                remove)    do_remove_modules ;;
+                uninstall) do_uninstall; exit 0 ;;
+              esac
+            fi
+            IN_NOS_MENU=0
+            ACTION=""
+            ;;
+          uninstall)      do_uninstall; exit 0 ;;
+          help|h|'?')     usage ;;
+          nos)            ;;
+          *) warn "无效输入: ${c}（请输入 0-8、指令如 update / mem 128，或输入 /help）" ;;
+        esac
+        ;;
     esac
   done
 }
