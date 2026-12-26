@@ -143,4 +143,30 @@ func TestMuxSIDXSeekAndNormalizeFTYP(t *testing.T) {
 	if !bytes.Equal(vMarkers, []byte{2, 3, 4}) || !bytes.Equal(aMarkers, []byte{2, 3, 4}) {
 		t.Fatalf("unexpected seeked segment markers: v=%v a=%v", vMarkers, aMarkers)
 	}
+	// Verify trailing standard ISO BMFF mfra (tfra + mfro) random-access index.
+	last := top[len(top)-1]
+	if last.Type != "mfra" {
+		t.Fatalf("expected trailing mfra box, got %s", last.Type)
+	}
+	mfraKids, err := last.Children()
+	if err != nil || len(mfraKids) != 3 || mfraKids[0].Type != "tfra" || mfraKids[1].Type != "tfra" || mfraKids[2].Type != "mfro" {
+		t.Fatalf("unexpected mfra structure: err=%v kids=%d", err, len(mfraKids))
+	}
+	if got := binary.BigEndian.Uint32(mfraKids[2].Payload()[4:8]); int(got) != len(last.Raw) {
+		t.Fatalf("mfro size=%d want %d", got, len(last.Raw))
+	}
+	rawOut := out.Bytes()
+	for _, tf := range mfraKids[:2] {
+		tp := tf.Payload()
+		cnt := int(binary.BigEndian.Uint32(tp[12:16]))
+		if cnt != 3 {
+			t.Fatalf("tfra entry count=%d want 3", cnt)
+		}
+		for i := 0; i < cnt; i++ {
+			moofOff := binary.BigEndian.Uint64(tp[16+i*19+8 : 16+i*19+16])
+			if int(moofOff)+8 > len(rawOut) || string(rawOut[moofOff+4:moofOff+8]) != "moof" {
+				t.Fatalf("tfra[%d] moofOffset=%d does not point to moof", i, moofOff)
+			}
+		}
+	}
 }

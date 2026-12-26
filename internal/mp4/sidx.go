@@ -5,6 +5,67 @@ import (
 	"errors"
 )
 
+type mfraEntry struct {
+	timeTicks  uint64
+	moofOffset uint64
+}
+
+// buildMFRA constructs a standard ISO/IEC 14496-12 Movie Fragment Random Access box
+// (tfra v1 + mfro) so downloaded fMP4 files are seekable in desktop/mobile players.
+func buildMFRA(vEntries, aEntries []mfraEntry) []byte {
+	var children [][]byte
+	appendTFRA := func(trackID uint32, ents []mfraEntry) {
+		if len(ents) == 0 {
+			return
+		}
+		p := make([]byte, 16+len(ents)*19)
+		p[0] = 1 // version 1: 64-bit time and moof_offset
+		binary.BigEndian.PutUint32(p[4:8], trackID)
+		// p[8:12] = 0 -> 1-byte traf_number, trun_number, sample_number
+		binary.BigEndian.PutUint32(p[12:16], uint32(len(ents)))
+		off := 16
+		for _, e := range ents {
+			binary.BigEndian.PutUint64(p[off:off+8], e.timeTicks)
+			binary.BigEndian.PutUint64(p[off+8:off+16], e.moofOffset)
+			p[off+16] = 1
+			p[off+17] = 1
+			p[off+18] = 1
+			off += 19
+		}
+		children = append(children, wrapBox("tfra", p))
+	}
+	appendTFRA(1, vEntries)
+	appendTFRA(2, aEntries)
+	if len(children) == 0 {
+		return nil
+	}
+	// mfro is 16 bytes total (8 header + 4 ver/flags + 4 size).
+	totalSize := 8 + 16
+	for _, c := range children {
+		totalSize += len(c)
+	}
+	mfroP := make([]byte, 8)
+	binary.BigEndian.PutUint32(mfroP[4:8], uint32(totalSize))
+	children = append(children, wrapBox("mfro", mfroP))
+	return wrapBox("mfra", children...)
+}
+
+// moofOffsetInHead returns the byte offset of the first 'moof' box inside head.
+func moofOffsetInHead(head []byte) int {
+	pos := 0
+	for pos < len(head) {
+		typ, _, size, ok := boxHeader(head[pos:])
+		if !ok {
+			return 0
+		}
+		if isBoxType(typ, "moof") {
+			return pos
+		}
+		pos += size
+	}
+	return 0
+}
+
 type sidxEntry struct {
 	offset int64
 	size   int64

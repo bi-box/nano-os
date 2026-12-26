@@ -177,8 +177,11 @@ func TestLiveMuxInterleavingAndOffsets(t *testing.T) {
 	idx := 2
 	gotFrags := 0
 	for idx < len(top) {
+		if idx == len(top)-1 && top[idx].Type == "mfra" {
+			break
+		}
 		if idx+1 >= len(top) || top[idx].Type != "moof" || top[idx+1].Type != "mdat" {
-			t.Fatalf("expected moof+mdat pair at box index %d (%s, %v)", idx, top[idx].Type, top[idx+1].Type)
+			t.Fatalf("expected moof+mdat pair at box index %d (%s)", idx, top[idx].Type)
 		}
 		moof, mdat := top[idx], top[idx+1]
 		moofStart := offsets[idx]

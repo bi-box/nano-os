@@ -270,3 +270,39 @@ func TestParseHTTPByteRangeAndClosedWindow(t *testing.T) {
 		t.Fatalf("expected 416, got err=%v status=%d cr=%q", err, sp416.StatusCode, sp416.ContentRange)
 	}
 }
+
+func TestYouTubeExposes4KVP9AndAV1(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{
+			"playabilityStatus": map[string]any{"status": "OK"},
+			"videoDetails":      map[string]any{"videoId": "1u921CXaVI4", "title": "4K test", "author": "ch", "lengthSeconds": "100"},
+			"streamingData": map[string]any{
+				"adaptiveFormats": []map[string]any{
+					{"itag": 401, "url": srv.URL + "/v4k_av1", "mimeType": `video/mp4; codecs="av01.0.12M.08"`, "qualityLabel": "2160p", "height": 2160, "fps": 30, "bitrate": 8000000, "contentLength": "100000"},
+					{"itag": 313, "url": srv.URL + "/v4k_vp9", "mimeType": `video/mp4; codecs="vp09.00.50.08"`, "qualityLabel": "2160p", "height": 2160, "fps": 30, "bitrate": 9000000, "contentLength": "120000"},
+					{"itag": 137, "url": srv.URL + "/v1080_avc", "mimeType": `video/mp4; codecs="avc1.640028"`, "qualityLabel": "1080p", "height": 1080, "fps": 30, "bitrate": 3000000, "contentLength": "40000"},
+					{"itag": 140, "url": srv.URL + "/a140", "mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000, "contentLength": "10000"},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	info, err := s.Parse(context.Background(), "https://www.youtube.com/watch?v=1u921CXaVI4")
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	var muxIDs []string
+	for _, o := range info.Options {
+		if o.Kind == "mux" {
+			muxIDs = append(muxIDs, o.ID)
+		}
+	}
+	// Expect 4K VP9 first, 4K AV1 second, 1080p H.264 third.
+	if len(muxIDs) != 3 || muxIDs[0] != "mux:313" || muxIDs[1] != "mux:401" || muxIDs[2] != "mux:137" {
+		t.Fatalf("unexpected mux options order: %v", muxIDs)
+	}
+}

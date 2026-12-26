@@ -678,6 +678,7 @@ type fragment struct {
 	mdatHdr    []byte
 	payloadLen int64
 	ptsSec     float64
+	dts        uint64
 	ack        chan struct{}
 }
 
@@ -952,8 +953,15 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source,
 			tr.reportStreamErr(errors.New("mp4: invalid moof box"))
 			return
 		}
-		ptsSec, nextDTS := fragmentTimingBytes(moofRaw, tr.timescale, tr.nextDTS)
+		prevDTS := tr.nextDTS
+		ptsSec, nextDTS := fragmentTimingBytes(moofRaw, tr.timescale, prevDTS)
 		tr.nextDTS = nextDTS
+		fragDTS := uint64(ptsSec * float64(tr.timescale))
+		if fragDTS >= tr.dtsShift {
+			fragDTS -= tr.dtsShift
+		} else {
+			fragDTS = 0
+		}
 
 		head := moofRaw
 		for {
@@ -981,6 +989,7 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source,
 				frag.mdatHdr = bh.hdrBytes
 				frag.payloadLen = payloadLen
 				frag.ptsSec = ptsSec
+				frag.dts = fragDTS
 				frag.ack = tr.ackCh
 				select {
 				case tr.fragCh <- frag:
@@ -1155,12 +1164,20 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 	seq := uint32(1)
 	copyBuf := make([]byte, 32*1024)
 	var headBuf []byte
+	const maxMFRAEntries = 10000
+	var vMFRA, aMFRA []mfraEntry
 
 	writeExact := func(tr *trackStream, frag *fragment) error {
 		var err error
 		headBuf, err = patchFragmentHeadInto(headBuf[:0], frag.rawHead, tr.trackID, seq, tr.dtsShift)
 		if err != nil {
 			return err
+		}
+		moofOff := uint64(cw.n) + uint64(moofOffsetInHead(headBuf))
+		if tr.trackID == 1 && len(vMFRA) < maxMFRAEntries {
+			vMFRA = append(vMFRA, mfraEntry{timeTicks: frag.dts, moofOffset: moofOff})
+		} else if tr.trackID == 2 && len(aMFRA) < maxMFRAEntries {
+			aMFRA = append(aMFRA, mfraEntry{timeTicks: frag.dts, moofOffset: moofOff})
 		}
 		if _, err := cw.Write(headBuf); err != nil {
 			return err
@@ -1244,6 +1261,11 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 		}
 		seq++
 		if err := bw.Flush(); err != nil {
+			return cw.n, err
+		}
+	}
+	if mfra := buildMFRA(vMFRA, aMFRA); len(mfra) > 0 {
+		if _, err := cw.Write(mfra); err != nil {
 			return cw.n, err
 		}
 	}

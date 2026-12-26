@@ -403,30 +403,56 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 		})
 	}
 
-	// Collect H.264 MP4 adaptive video formats sorted by resolution/fps/bitrate desc.
-	var avcVideos []ytFormat
-	for _, f := range chosen.StreamingData.AdaptiveFormats {
-		if f.URL != "" && strings.Contains(f.MimeType, "video/mp4") && strings.Contains(f.MimeType, "avc1") {
-			avcVideos = append(avcVideos, f)
+	// Collect MP4 adaptive video formats (H.264/avc1, VP9/vp09, AV1/av01) so 1440p/2160p (4K)
+	// streams are exposed alongside universal 1080p H.264. Sorted by resolution, fps, codec
+	// compatibility (avc1 > vp09 > av01), then bitrate descending.
+	ytCodecRank := func(mime string) (string, int, bool) {
+		switch {
+		case strings.Contains(mime, "avc1"):
+			return "H.264", 3, true
+		case strings.Contains(mime, "vp09") || strings.Contains(mime, "vp9"):
+			return "VP9", 2, true
+		case strings.Contains(mime, "av01"):
+			return "AV1", 1, true
+		default:
+			return "", 0, false
 		}
 	}
-	sort.Slice(avcVideos, func(i, j int) bool {
-		if avcVideos[i].Height != avcVideos[j].Height {
-			return avcVideos[i].Height > avcVideos[j].Height
+	var mp4Videos []ytFormat
+	for _, f := range chosen.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "video/mp4") {
+			if _, _, ok := ytCodecRank(f.MimeType); ok {
+				mp4Videos = append(mp4Videos, f)
+			}
 		}
-		if avcVideos[i].FPS != avcVideos[j].FPS {
-			return avcVideos[i].FPS > avcVideos[j].FPS
+	}
+	sort.Slice(mp4Videos, func(i, j int) bool {
+		if mp4Videos[i].Height != mp4Videos[j].Height {
+			return mp4Videos[i].Height > mp4Videos[j].Height
 		}
-		return avcVideos[i].Bitrate > avcVideos[j].Bitrate
+		if mp4Videos[i].FPS != mp4Videos[j].FPS {
+			return mp4Videos[i].FPS > mp4Videos[j].FPS
+		}
+		_, ri, _ := ytCodecRank(mp4Videos[i].MimeType)
+		_, rj, _ := ytCodecRank(mp4Videos[j].MimeType)
+		if ri != rj {
+			return ri > rj
+		}
+		return mp4Videos[i].Bitrate > mp4Videos[j].Bitrate
 	})
 
-	for _, f := range avcVideos {
+	for _, f := range mp4Videos {
+		codecName, _, _ := ytCodecRank(f.MimeType)
 		ql := f.QualityLabel
 		if ql == "" {
 			ql = fmt.Sprintf("%dp", f.Height)
 		}
-		if f.FPS > 30 {
+		if f.FPS > 30 && !strings.Contains(ql, strconv.Itoa(f.FPS)) {
 			ql = fmt.Sprintf("%dp%d", f.Height, f.FPS)
+		}
+		noteMux := "边下边封装，不占服务器硬盘"
+		if codecName != "H.264" {
+			noteMux = "高画质 " + codecName + "（需播放器支持）· 边下边封装"
 		}
 		// Muxed with best AAC audio (only offer mux if we have AAC audio).
 		if bestAAC != nil {
@@ -437,18 +463,18 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 			id := fmt.Sprintf("mux:%d", f.Itag)
 			addOpt(Option{
 				ID:        id,
-				Label:     fmt.Sprintf("%s · H.264+AAC MP4 实时合并", ql),
+				Label:     fmt.Sprintf("%s · %s+AAC MP4 实时合并", ql, codecName),
 				Kind:      "mux",
 				Ext:       "mp4",
 				Quality:   f.Height*1000 + f.FPS,
-				Codec:     "H.264+AAC",
+				Codec:     codecName + "+AAC",
 				SizeBytes: size,
-				Note:      "边下边封装，不占服务器硬盘",
+				Note:      noteMux,
 			}, optionPlan{
 				videoURLs: []string{f.URL},
 				audioURLs: []string{bestAAC.URL},
 				headers:   headers,
-				filename:  sanitizeTitleExt(fmt.Sprintf("%s [%s]", info.Title, ql), "mp4"),
+				filename:  sanitizeTitleExt(fmt.Sprintf("%s [%s %s]", info.Title, ql, codecName), "mp4"),
 				ext:       "mp4",
 			})
 		}
@@ -456,17 +482,17 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 		idV := fmt.Sprintf("vonly:%d", f.Itag)
 		addOpt(Option{
 			ID:        idV,
-			Label:     fmt.Sprintf("%s · 纯视频流 (无声)", ql),
+			Label:     fmt.Sprintf("%s · 纯视频流 %s (无声)", ql, codecName),
 			Kind:      "vonly",
 			Ext:       "mp4",
 			Quality:   f.Height,
-			Codec:     "H.264",
+			Codec:     codecName,
 			SizeBytes: f.lengthBytes(),
 			Note:      "不含音轨",
 		}, optionPlan{
 			directURLs:  []string{f.URL},
 			headers:     headers,
-			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s] 纯视频", info.Title, ql), "mp4"),
+			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s %s] 纯视频", info.Title, ql, codecName), "mp4"),
 			ext:         "mp4",
 			contentType: "video/mp4",
 			sizeHint:    f.lengthBytes(),
@@ -501,15 +527,15 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 	}
 
 	if len(options) == 0 {
-		return nil, errors.New("YouTube 返回了播放状态但没有可直连的 H.264/MP4 格式")
+		return nil, errors.New("YouTube 返回了播放状态但没有可直连的 H.264/VP9/AV1 MP4 格式")
 	}
 	// Surface Google's anonymous 5 MiB quota before the user downloads and ends up with
 	// a truncated fMP4 that plays audio but loses the video track.
 	quotaOK := true
-	if s.cfg().APIBase == "" && len(avcVideos) > 0 {
-		quotaOK = s.probeYouTubeQuota(ctx, client, avcVideos[0].URL, chosenProf)
-		if quotaOK && len(avcVideos) > 1 {
-			quotaOK = s.probeYouTubeQuota(ctx, client, avcVideos[1].URL, chosenProf)
+	if s.cfg().APIBase == "" && len(mp4Videos) > 0 {
+		quotaOK = s.probeYouTubeQuota(ctx, client, mp4Videos[0].URL, chosenProf)
+		if quotaOK && len(mp4Videos) > 1 {
+			quotaOK = s.probeYouTubeQuota(ctx, client, mp4Videos[1].URL, chosenProf)
 		}
 	}
 	if !quotaOK {
