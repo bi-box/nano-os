@@ -969,11 +969,13 @@ async function loadOverview() {
   } else {
     el('mMemLabel').textContent = 'NanoOS 内存';
     el('mCgroupMem').textContent = fmtBytes(rssB);
-    const limB = (o.mem_limit_mb > 0 ? o.mem_limit_mb : 64) * 1048576;
+    const cfgMB = o.mem_limit_mb > 0 ? o.mem_limit_mb : 0;
+    const limB = (cfgMB > 0 ? cfgMB : 64) * 1048576;
     const rssPct = Math.min(100, rssB / limB * 100);
     el('mCgroupBar').style.width = Math.max(2, rssPct).toFixed(1) + '%';
     el('mCgroupBar').style.background = rssPct > 80 ? 'var(--danger)' : rssPct > 60 ? 'var(--warn)' : 'var(--accent2)';
-    el('mCgroupDetail').textContent = maxB > 0 ? ('整机 ' + fmtBytes(curB) + ' / ' + fmtBytes(maxB)) : '自身常驻 RSS';
+    const limTxt = cfgMB > 0 ? ('上限 ' + cfgMB + ' MiB') : '未设上限';
+    el('mCgroupDetail').textContent = maxB > 0 ? (limTxt + ' · 整机 ' + fmtBytes(curB) + ' / ' + fmtBytes(maxB)) : limTxt;
   }
   el('mDisk').textContent = fmtBytes(o.disk_free_bytes);
   el('mDiskDetail').textContent = '总计 ' + fmtBytes(o.disk_total_bytes);

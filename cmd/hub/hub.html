@@ -190,7 +190,7 @@ pre.term{background:#0b0c10;color:#dce6f7;border:1px solid var(--bd);border-radi
       <div class="hero" onclick="nav('sys')">
         <div class="h-main">
           <div class="val mono" id="hMem">-</div>
-          <div class="sub mono"><span><span id="hScope">容器内存</span> / <span id="hMax">-</span></span></div>
+          <div class="sub mono"><span><span id="hScope">容器内存</span> · <span id="hMax">-</span></span></div>
           <div class="h-bar"><i id="hBar" style="width:2%"></i></div>
         </div>
         <div class="h-nums">
@@ -456,25 +456,27 @@ async function poll(){
   showApp();
   const isCg=m.mem_scope==='cgroup'||(m.mem_scope!=='system'&&m.cgroup_max>0);
   const maxB=m.cgroup_max>0?m.cgroup_max:0,curB=m.cgroup_cur>0?m.cgroup_cur:0,rssB=m.self_rss>0?m.self_rss:0;
-  const limB=(m.mem_limit_mb>0?m.mem_limit_mb:64)*1048576;
+  const cfgMB=m.mem_limit_mb>0?m.mem_limit_mb:0;
+  const limB=(cfgMB>0?cfgMB:64)*1048576;
   const cpu=(m.cpu_x10/10).toFixed(1);
   if(isCg){
     const pct=maxB>0?Math.min(100,curB/maxB*100):0;
     $('tMem').textContent=fmt(curB);
     $('hScope').textContent='容器内存';
     $('sMemLabel').textContent='容器内存';
-    $('hMem').textContent=fmt(curB);$('hMax').textContent=maxB>0?fmt(maxB):'无上限';$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+    $('hMem').textContent=fmt(curB);$('hMax').textContent=maxB>0?('上限 '+fmt(maxB)):'无上限';$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
     memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
     $('sMem').textContent=fmt(curB);$('sRss').textContent='C RSS '+fmt(rssB)+' · '+pct.toFixed(1)+'%';$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
   }else{
     const pct=maxB>0?Math.min(100,curB/maxB*100):0;
     const rssPct=Math.min(100,rssB/limB*100);
+    const limTxt=cfgMB>0?('上限 '+cfgMB+' MiB'):'未设上限';
     $('tMem').textContent=fmt(rssB);
-    $('hScope').textContent=maxB>0?('NanoOS 自身 · 整机 '+fmt(curB)):'NanoOS 自身常驻';
+    $('hScope').textContent=limTxt;
     $('sMemLabel').textContent='NanoOS 内存';
-    $('hMem').textContent=fmt(rssB);$('hMax').textContent=maxB>0?fmt(maxB):'无上限';$('hBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
+    $('hMem').textContent=fmt(rssB);$('hMax').textContent=maxB>0?('整机 '+fmt(curB)+' / '+fmt(maxB)):'自身常驻 RSS';$('hBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
     memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
-    $('sMem').textContent=fmt(rssB);$('sRss').textContent=maxB>0?('整机 '+fmt(curB)+' / '+fmt(maxB)):'自身常驻 RSS';$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+    $('sMem').textContent=fmt(rssB);$('sRss').textContent=maxB>0?(limTxt+' · 整机 '+fmt(curB)+' / '+fmt(maxB)):limTxt;$('sBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
   }
   $('hCpu').textContent=cpu+'%';$('hDisk').textContent=fmt(m.disk_free);$('hUp').textContent=Math.floor(m.sys_uptime/3600)+'h';
   $('hSite').classList.toggle('hidden',!st.site_ready);
@@ -490,7 +492,7 @@ async function poll(){
   const stackBase=isCg?(maxB||segSum||1):(segSum||1);
   $('mStack').innerHTML=segs.map(([k,v,c])=>`<i style="width:${(v>0?Math.max(1.5,Math.min(100,v/stackBase*100)):0).toFixed(2)}%;background:${c}"></i>`).join('');
   $('mPills').innerHTML=segs.map(([k,v,c])=>`<span class="pill mono"><i style="background:${c}"></i>${k} <b>${fmt(v)}</b></span>`).join('');
-  $('mDetail').innerHTML=`<div class="kv-row"><span>${isCg?'cgroup 硬顶':'系统总内存'}</span><b class="mono">${maxB>0?fmt(maxB):'无上限'}</b></div>
+  $('mDetail').innerHTML=`<div class="kv-row"><span>${isCg?'cgroup 硬顶':'配置上限 / 系统总内存'}</span><b class="mono">${isCg?(maxB>0?fmt(maxB):'无上限'):((m.mem_limit_mb>0?m.mem_limit_mb+' MiB':'未设')+' / '+(maxB>0?fmt(maxB):'-'))}</b></div>
     <div class="kv-row"><span>常驻核心 RSS</span><b class="mono">${fmt(rssB)}</b></div>
     <div class="kv-row"><span>内核 OOM / Kill</span><b class="mono">${m.ev_oom||0} / ${m.ev_oom_kill||0}</b></div>
     <div class="kv-row"><span>24×7 短链</span><b class="mono">${st.shortlink_count||0} 条</b></div>`;

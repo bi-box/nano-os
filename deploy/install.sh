@@ -1154,6 +1154,11 @@ do_install() {
   elif [ "$MEM_CUR_MB" -lt "$MEM_X_MIN" ] 2>/dev/null; then
     apply_mem_limit_mb "$MEM_Y_DEF"
     info "检测到当前上限 ${MEM_CUR_MB} MiB 低于模块安全下限 ${MEM_X_MIN} MiB，已自动调整为 ${MEM_Y_DEF} MiB"
+  elif [ "$INIT_SYS" = "systemd" ] || [ "$INIT_SYS" = "systemd-offline" ]; then
+    if ! grep -q "^MemoryMax=${MEM_CUR_MB}M$" /etc/systemd/system/nano.service.d/mem.conf 2>/dev/null; then
+      apply_mem_limit_mb "$MEM_CUR_MB"
+      info "已同步 systemd 内存上限 drop-in: MemoryMax=${MEM_CUR_MB}M"
+    fi
   fi
   sync
   _cg_rec=$(resolve_nano_cgroup_dir || true)
@@ -1513,7 +1518,12 @@ do_set_mem() {
   fi
   apply_mem_limit_mb "$m"
   if [ "$INIT_SYS" = "systemd" ]; then
-    ok "内存上限已实时生效: MemoryMax=${m}M / MemoryHigh=$((m * 78 / 100))M（systemd 热更新）"
+    _eff_max=$(systemctl show -p MemoryMax --value nano 2>/dev/null || echo "")
+    if [ -n "$_eff_max" ] && [ "$_eff_max" != "infinity" ] && [ "$_eff_max" != "[not set]" ]; then
+      ok "内存上限已实时生效: MemoryMax=${m}M / MemoryHigh=$((m * 78 / 100))M（内核生效: ${_eff_max} B）"
+    else
+      warn "已写入 drop-in (${m}M)，但 systemd 当前未报告有限 MemoryMax（${_eff_max:-unknown}）；请尝试 nos restart 或确认宿主机启用了 cgroup v2 memory 控制器"
+    fi
   else
     ok "内存上限已写入配置: ${m} MiB（重启面板生效）"
   fi
