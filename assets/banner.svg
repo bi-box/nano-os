@@ -1,126 +1,89 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280" fill="none">
   <defs>
-    <radialGradient id="b-g1" cx="18%" cy="10%" r="58%">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="b-g2" cx="84%" cy="18%" r="52%">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="b-g3" cx="55%" cy="100%" r="48%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="b-logo" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="50%" stop-color="#06b6d4"/>
-      <stop offset="100%" stop-color="#6366f1"/>
-    </linearGradient>
-    <linearGradient id="b-line" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0"/>
-      <stop offset="30%" stop-color="#10b981" stop-opacity="0.7"/>
-      <stop offset="70%" stop-color="#818cf8" stop-opacity="0.7"/>
-      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="b-area" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.35"/>
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="b-leftBlade" x1="34" y1="28" x2="50" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6ee7b7"/>
-      <stop offset="48%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#047857"/>
-    </linearGradient>
-    <linearGradient id="b-rightBlade" x1="78" y1="28" x2="94" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#60a5fa"/>
-      <stop offset="52%" stop-color="#6366f1"/>
-      <stop offset="100%" stop-color="#4338ca"/>
-    </linearGradient>
-    <linearGradient id="b-diagRibbon" x1="36" y1="30" x2="92" y2="98" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="50%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#818cf8"/>
-    </linearGradient>
-    <linearGradient id="b-rim" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.28"/>
-    </linearGradient>
-    <pattern id="b-grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    <pattern id="b-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.9" fill="#ffffff" fill-opacity="0.045"/>
     </pattern>
+    <linearGradient id="b-fade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#27272a" stop-opacity="0"/>
+      <stop offset="20%" stop-color="#3f3f46" stop-opacity="1"/>
+      <stop offset="80%" stop-color="#3f3f46" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#27272a" stop-opacity="0"/>
+    </linearGradient>
     <clipPath id="b-clip">
-      <rect width="960" height="280" rx="22"/>
+      <rect width="960" height="280" rx="20"/>
     </clipPath>
   </defs>
 
   <g clip-path="url(#b-clip)">
-    <rect width="960" height="280" fill="#07080c"/>
-    <rect width="960" height="280" fill="url(#b-grid)"/>
-    <rect width="960" height="280" fill="url(#b-g1)"/>
-    <rect width="960" height="280" fill="url(#b-g2)"/>
-    <rect width="960" height="280" fill="url(#b-g3)"/>
-    <rect x="0.75" y="0.75" width="958.5" height="278.5" rx="21.25" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+    <!-- Pure Obsidian Industrial Canvas -->
+    <rect width="960" height="280" fill="#09090b"/>
+    <rect width="960" height="280" fill="url(#b-dots)"/>
+    <rect x="0.75" y="0.75" width="958.5" height="278.5" rx="19.25" stroke="#27272a" stroke-width="1.5"/>
 
-    <!-- Top-right subtle status pill -->
-    <g transform="translate(722, 30)">
-      <rect width="196" height="28" rx="14" fill="#10b981" fill-opacity="0.1" stroke="#10b981" stroke-opacity="0.32"/>
-      <circle cx="16" cy="14" r="3.5" fill="#34d399"/>
-      <circle cx="16" cy="14" r="6.5" fill="#34d399" fill-opacity="0.22"/>
-      <text x="30" y="18" fill="#a7f3d0" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5" font-weight="600">64 MiB Verified · 0 OOM</text>
+    <!-- Subtle oversized watermark graphene lattice on right background -->
+    <g transform="translate(765, 92)" opacity="0.22">
+      <circle cx="0" cy="0" r="108" stroke="#52525b" stroke-width="1" stroke-dasharray="3 7"/>
+      <polygon points="0,-84 72.7,-42 72.7,42 0,84 -72.7,42 -72.7,-42" stroke="#a1a1aa" stroke-width="1.2"/>
+      <line x1="0" y1="-84" x2="0" y2="84" stroke="#52525b" stroke-width="0.9"/>
+      <line x1="-72.7" y1="-42" x2="72.7" y2="42" stroke="#52525b" stroke-width="0.9"/>
+      <line x1="72.7" y1="-42" x2="-72.7" y2="42" stroke="#52525b" stroke-width="0.9"/>
+      <circle cx="0" cy="0" r="14" stroke="#d4d4d8" stroke-width="1.1"/>
+      <circle cx="0" cy="0" r="4" fill="#f4f4f5"/>
     </g>
 
-    <!-- Left: Dual-Core Prism N Logo + Wordmark + Tagline -->
-    <g transform="translate(46, 48) scale(0.5)">
-      <rect x="2" y="2" width="124" height="124" rx="30" fill="#0d111a"/>
-      <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#b-g1)"/>
-      <rect x="2.75" y="2.75" width="122.5" height="122.5" rx="29.25" stroke="url(#b-rim)" stroke-width="2.6"/>
-      <rect x="31" y="29" width="17" height="70" rx="8.5" fill="url(#b-leftBlade)"/>
-      <rect x="80" y="29" width="17" height="70" rx="8.5" fill="url(#b-rightBlade)"/>
-      <path d="M32.5 34.5 C34.5 30.2 40.2 28.4 45.2 31.2 L94.8 89.2 C97.4 92.8 95.8 97.6 91.5 98.8 C87.5 99.8 83.4 98.2 80.8 94.8 L33.4 39.2 C31.6 37.2 31.6 36.2 32.5 34.5 Z" fill="url(#b-diagRibbon)"/>
-      <path d="M40.5 33.5 L87.5 91.5" stroke="#ffffff" stroke-opacity="0.48" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- Left: Monochrome Graphene Logo -->
+    <g transform="translate(46, 52) scale(0.5)">
+      <rect x="2" y="2" width="124" height="124" rx="28" fill="#0f0f12" stroke="#3f3f46" stroke-width="2.4"/>
+      <circle cx="64" cy="64" r="46" stroke="#52525b" stroke-width="1.6" stroke-dasharray="3 6"/>
+      <g stroke="#71717a" stroke-width="2">
+        <line x1="64" y1="28" x2="64" y2="100"/>
+        <line x1="32.8" y1="46" x2="95.2" y2="82"/>
+        <line x1="95.2" y1="46" x2="32.8" y2="82"/>
+      </g>
+      <polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#f4f4f5" stroke-width="4.2" stroke-linejoin="round"/>
+      <g fill="#09090b" stroke="#f4f4f5" stroke-width="3.6">
+        <circle cx="64" cy="28" r="7"/>
+        <circle cx="95.2" cy="46" r="7"/>
+        <circle cx="95.2" cy="82" r="7"/>
+        <circle cx="64" cy="100" r="7"/>
+        <circle cx="32.8" cy="82" r="7"/>
+        <circle cx="32.8" cy="46" r="7"/>
+      </g>
+      <circle cx="64" cy="64" r="14" fill="#09090b" stroke="#a1a1aa" stroke-width="2.4"/>
+      <circle cx="64" cy="64" r="6" fill="#f4f4f5"/>
     </g>
 
-    <text x="128" y="82" fill="#f8fafc" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif" font-size="44" font-weight="800" letter-spacing="-1.6">NanoOS</text>
-    <rect x="308" y="55" width="64" height="24" rx="12" fill="#ffffff" fill-opacity="0.06" stroke="#ffffff" stroke-opacity="0.16"/>
-    <text x="340" y="71" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12" font-weight="600">v0.4.2</text>
+    <!-- Brand Wordmark -->
+    <text x="128" y="84" fill="#f4f4f5" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,sans-serif" font-size="42" font-weight="750" letter-spacing="-1.6">NanoOS</text>
+    <rect x="298" y="59" width="64" height="22" rx="11" fill="#18181b" stroke="#3f3f46"/>
+    <text x="330" y="73.5" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5" font-weight="500">v0.4.2</text>
 
-    <text x="128" y="114" fill="#94a3b8" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="16" font-weight="450">为 64 MiB 极限内存机器打造的双核个人云工作台 · 纳米工程</text>
+    <text x="128" y="114" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12.5" letter-spacing="0.4">10⁻⁹ m · 64 MiB VERIFIED · ZERO DEPENDENCIES</text>
+    <text x="128" y="138" fill="#a1a1aa" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif" font-size="15">为极限内存机器打造的双核个人云工作台 · 纳米工程</text>
 
-    <!-- Right subtle sparkline panel -->
-    <g transform="translate(650, 76)">
-      <rect width="268" height="74" rx="14" fill="#0f1219" fill-opacity="0.82" stroke="#ffffff" stroke-opacity="0.08"/>
-      <text x="14" y="20" fill="#64748b" font-family="ui-monospace,Consolas,monospace" font-size="10.5">MEMORY.CURRENT (IDLE)</text>
-      <text x="254" y="20" text-anchor="end" fill="#34d399" font-family="ui-monospace,Consolas,monospace" font-size="11" font-weight="700">0.90 MiB</text>
-      <path d="M14,56 L42,52 L70,54 L98,46 L126,49 L154,40 L182,45 L210,36 L238,40 L254,37 L254,62 L14,62 Z" fill="url(#b-area)"/>
-      <path d="M14,56 L42,52 L70,54 L98,46 L126,49 L154,40 L182,45 L210,36 L238,40 L254,37" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="254" cy="37" r="3.2" fill="#34d399"/>
-    </g>
+    <!-- Precision Divider -->
+    <rect x="46" y="172" width="868" height="1" fill="url(#b-fade)"/>
 
-    <!-- Divider glow line -->
-    <rect x="46" y="170" width="868" height="1" fill="url(#b-line)"/>
-
-    <!-- 4 Glass Metric Cards -->
-    <g transform="translate(46, 188)">
-      <rect width="202" height="66" rx="14" fill="#10131a" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-      <text x="16" y="28" fill="#f8fafc" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="20" font-weight="700">110 KiB</text>
-      <text x="16" y="49" fill="#7c8799" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">常驻静态 musl C 微核</text>
+    <!-- 4 Crisp Monochrome Metric Cells -->
+    <g transform="translate(46, 190)">
+      <rect width="202" height="64" rx="12" fill="#0f0f12" stroke="#27272a"/>
+      <text x="18" y="28" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="19" font-weight="700">110 KiB</text>
+      <text x="18" y="48" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">常驻静态 musl C 微核</text>
     </g>
-    <g transform="translate(268, 188)">
-      <rect width="202" height="66" rx="14" fill="#10131a" fill-opacity="0.78" stroke="#10b981" stroke-opacity="0.22"/>
-      <text x="16" y="28" fill="#34d399" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="20" font-weight="700">0.90 MiB</text>
-      <text x="16" y="49" fill="#7c8799" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">待机整机 cgroup 内存</text>
+    <g transform="translate(268, 190)">
+      <rect width="202" height="64" rx="12" fill="#0f0f12" stroke="#27272a"/>
+      <text x="18" y="28" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="19" font-weight="700">0.90 MiB</text>
+      <text x="18" y="48" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">待机整机容器内存</text>
     </g>
-    <g transform="translate(490, 188)">
-      <rect width="202" height="66" rx="14" fill="#10131a" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-      <text x="16" y="28" fill="#f8fafc" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="20" font-weight="700">8.09 MiB</text>
-      <text x="16" y="49" fill="#7c8799" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">按需 Go 引擎稳态内存</text>
+    <g transform="translate(490, 190)">
+      <rect width="202" height="64" rx="12" fill="#0f0f12" stroke="#27272a"/>
+      <text x="18" y="28" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="19" font-weight="700">8.09 MiB</text>
+      <text x="18" y="48" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">按需 Go 引擎稳态</text>
     </g>
-    <g transform="translate(712, 188)">
-      <rect width="202" height="66" rx="14" fill="#10131a" fill-opacity="0.78" stroke="#818cf8" stroke-opacity="0.22"/>
-      <text x="16" y="28" fill="#a5b4fc" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="20" font-weight="700">0 Deps</text>
-      <text x="16" y="49" fill="#7c8799" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">无 Docker / Python / Node</text>
+    <g transform="translate(712, 190)">
+      <rect width="202" height="64" rx="12" fill="#0f0f12" stroke="#27272a"/>
+      <text x="18" y="28" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="19" font-weight="700">0 OOM</text>
+      <text x="18" y="48" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">Debian / Ubuntu / Alpine</text>
     </g>
   </g>
 </svg>

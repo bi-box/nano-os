@@ -50,10 +50,9 @@
     <line x1="0" y1="90" x2="960" y2="90" stroke="#ffffff" stroke-opacity="0.07"/>
     <g transform="translate(88, 50)">
       <g transform="scale(0.203)">
-        <rect x="2" y="2" width="124" height="124" rx="30" fill="#10141f" stroke="#ffffff" stroke-opacity="0.22" stroke-width="5"/>
-        <rect x="31" y="29" width="17" height="70" rx="8.5" fill="#10b981"/>
-        <rect x="80" y="29" width="17" height="70" rx="8.5" fill="#6366f1"/>
-        <path d="M32.5 34.5 C34.5 30.2 40.2 28.4 45.2 31.2 L94.8 89.2 C97.4 92.8 95.8 97.6 91.5 98.8 C87.5 99.8 83.4 98.2 80.8 94.8 L33.4 39.2 C31.6 37.2 31.6 36.2 32.5 34.5 Z" fill="url(#u-logo)"/>
+        <rect x="2" y="2" width="124" height="124" rx="28" fill="#09090b" stroke="#3f3f46" stroke-width="5"/>
+        <polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/>
+        <circle cx="64" cy="64" r="10" fill="#f4f4f5"/>
       </g>
       <text x="36" y="18" fill="#f5f5f7" font-family="-apple-system,Inter,sans-serif" font-size="14" font-weight="650">NanoOS</text>
     </g>
