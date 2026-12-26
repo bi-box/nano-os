@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NANO_VERSION "0.4.5"
+#define NANO_VERSION "0.4.6"
 #define MAX_HEAD 8192
 #define MAX_BODY 524288 /* 512 KiB max buffered JSON/text body; large uploads stream directly */
 
@@ -38,7 +38,10 @@ extern const char *g_role;
 void nano_log(const char *fmt, ...);
 int read_file(const char *path, char *buf, size_t cap);
 int64_t read_long_file(const char *path);
+int resolve_cgroup_v2_dir(char out[512]);
+int resolve_cgroup_v2_mem_limit(char out[512], int64_t *cur_out, int64_t *max_out);
 void read_mem_overview(int64_t *cur_out, int64_t *max_out, int *is_cgroup_out);
+int64_t read_mem_limit_mb(void);
 int64_t self_rss_bytes(void);
 void fadvise_path(const char *path);
 void drop_binary_page_cache(void);

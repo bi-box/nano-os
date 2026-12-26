@@ -153,7 +153,7 @@ func cmdServe(args []string) {
 	}
 	core.DisableBinaryReadahead()
 	core.ReclaimCgroupPageCache(true)
-	core.TuneRuntime(2 << 20)
+	core.TuneRuntime(core.RecommendedGoSoftMemBytes(core.ParseMemLimitMB(os.Getenv("NANO_MEM_LIMIT_MB"))))
 	absData, err := filepath.Abs(*dataDir)
 	if err != nil {
 		fatal("data dir: %v", err)

@@ -205,7 +205,7 @@ pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; 
     <section id="page-overview" class="page">
       <div class="topbar"><h1>概览</h1><div class="row"><span class="muted" id="srvTimeText"></span><button class="sm" id="refreshOverviewBtn">刷新</button></div></div>
       <div class="grid4">
-        <div class="metric"><div class="k">容器内存</div><div class="v" id="mCgroupMem">-</div><div class="s"><span id="mCgroupDetail">-</span> · RSS <span id="mDaemonRSS">-</span></div><div class="bar"><i id="mCgroupBar"></i></div></div>
+        <div class="metric"><div class="k" id="mMemLabel">内存</div><div class="v" id="mCgroupMem">-</div><div class="s" id="mCgroupDetail">-</div><div class="bar"><i id="mCgroupBar"></i></div></div>
         <div class="metric"><div class="k">可用磁盘</div><div class="v" id="mDisk">-</div><div class="s" id="mDiskDetail">-</div><div class="bar"><i id="mDiskBar"></i></div></div>
         <div class="metric"><div class="k">定时任务</div><div class="v" id="mTasks">-</div><div class="s" id="mEnvSub">-</div></div>
         <div class="metric"><div class="k">运行队列</div><div class="v" id="mJobs">-</div><div class="s" id="mJobsDetail">-</div></div>
@@ -955,12 +955,26 @@ document.querySelectorAll('.nav-item[data-page]').forEach(b => b.onclick = () =>
 
 async function loadOverview() {
   const o = await api('/api/overview');
-  el('mCgroupMem').textContent = fmtBytes(o.cgroup_mem_current);
-  const memPct = o.cgroup_mem_max ? Math.min(100, o.cgroup_mem_current / o.cgroup_mem_max * 100) : 0;
-  el('mCgroupBar').style.width = memPct.toFixed(1) + '%';
-  el('mCgroupBar').style.background = memPct > 80 ? 'var(--danger)' : memPct > 60 ? 'var(--warn)' : 'var(--accent2)';
-  el('mCgroupDetail').textContent = memPct.toFixed(1) + '% / ' + fmtBytes(o.cgroup_mem_max);
-  el('mDaemonRSS').textContent = fmtBytes(o.daemon_rss_bytes);
+  const maxB = o.cgroup_mem_max > 0 ? o.cgroup_mem_max : 0;
+  const curB = o.cgroup_mem_current > 0 ? o.cgroup_mem_current : 0;
+  const rssB = o.daemon_rss_bytes > 0 ? o.daemon_rss_bytes : 0;
+  const isCg = o.mem_scope === 'cgroup' || (o.mem_scope !== 'system' && maxB > 0);
+  if (isCg) {
+    el('mMemLabel').textContent = '容器内存';
+    el('mCgroupMem').textContent = fmtBytes(curB);
+    const memPct = maxB > 0 ? Math.min(100, curB / maxB * 100) : 0;
+    el('mCgroupBar').style.width = memPct.toFixed(1) + '%';
+    el('mCgroupBar').style.background = memPct > 80 ? 'var(--danger)' : memPct > 60 ? 'var(--warn)' : 'var(--accent2)';
+    el('mCgroupDetail').textContent = (maxB > 0 ? memPct.toFixed(1) + '% / ' + fmtBytes(maxB) : '无上限') + ' · RSS ' + fmtBytes(rssB);
+  } else {
+    el('mMemLabel').textContent = 'NanoOS 内存';
+    el('mCgroupMem').textContent = fmtBytes(rssB);
+    const limB = (o.mem_limit_mb > 0 ? o.mem_limit_mb : 64) * 1048576;
+    const rssPct = Math.min(100, rssB / limB * 100);
+    el('mCgroupBar').style.width = Math.max(2, rssPct).toFixed(1) + '%';
+    el('mCgroupBar').style.background = rssPct > 80 ? 'var(--danger)' : rssPct > 60 ? 'var(--warn)' : 'var(--accent2)';
+    el('mCgroupDetail').textContent = maxB > 0 ? ('整机 ' + fmtBytes(curB) + ' / ' + fmtBytes(maxB)) : '自身常驻 RSS';
+  }
   el('mDisk').textContent = fmtBytes(o.disk_free_bytes);
   el('mDiskDetail').textContent = '总计 ' + fmtBytes(o.disk_total_bytes);
   if (el('mDiskBar') && o.disk_total_bytes) {

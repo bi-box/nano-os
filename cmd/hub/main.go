@@ -248,7 +248,11 @@ func (h *hub) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *hub) handleState(w http.ResponseWriter, r *http.Request) {
-	cgCur, cgMax := runner.CgroupMemStats()
+	mo := core.ReadMemOverview()
+	rss := mo.SelfRSS
+	if rss == 0 {
+		rss = selfRSSBytes()
+	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	h.writeJSON(w, http.StatusOK, map[string]any{
@@ -257,10 +261,12 @@ func (h *hub) handleState(w http.ResponseWriter, r *http.Request) {
 		"modules":          modules,
 		"active":           "",
 		"idle_sec":         h.idleSec,
-		"hub_rss_bytes":    selfRSSBytes(),
+		"mem_scope":        mo.Scope,
+		"mem_limit_mb":     core.ParseMemLimitMB(os.Getenv("NANO_MEM_LIMIT_MB")),
+		"hub_rss_bytes":    rss,
 		"heap_alloc_bytes": ms.HeapAlloc,
-		"cgroup_current":   cgCur,
-		"cgroup_max":       cgMax,
+		"cgroup_current":   mo.Current,
+		"cgroup_max":       mo.Max,
 	})
 }
 

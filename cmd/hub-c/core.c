@@ -122,49 +122,139 @@ static int64_t parse_meminfo_bytes(const char *buf, const char *key) {
     return 0;
 }
 
+static int path_exists(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0;
+}
+
+static int parse_self_cgroup_v2_rel(char out[512]) {
+    char cgbuf[1024];
+    out[0] = '/';
+    out[1] = '\0';
+    if (read_file("/proc/self/cgroup", cgbuf, sizeof cgbuf) <= 0) return 0;
+    const char *line = cgbuf;
+    while (*line) {
+        if (strncmp(line, "0::", 3) == 0) {
+            const char *p = line + 3;
+            const char *nl = strpbrk(p, "\r\n");
+            size_t len = nl ? (size_t)(nl - p) : strlen(p);
+            if (len > 0 && p[0] == '/' && len < 511) {
+                memcpy(out, p, len);
+                out[len] = '\0';
+                while (len > 1 && out[len - 1] == '/') out[--len] = '\0';
+                return 1;
+            }
+            return 0;
+        }
+        const char *nl = strchr(line, '\n');
+        if (!nl) break;
+        line = nl + 1;
+    }
+    return 0;
+}
+
+/* Resolve the process's own cgroup v2 directory (systemd slice or container root). */
+int resolve_cgroup_v2_dir(char out[512]) {
+    char rel[512], cand[640], check[680];
+    if (parse_self_cgroup_v2_rel(rel)) {
+        if (strcmp(rel, "/") == 0) snprintf(cand, sizeof cand, "/sys/fs/cgroup");
+        else snprintf(cand, sizeof cand, "/sys/fs/cgroup%s", rel);
+        snprintf(check, sizeof check, "%s/memory.stat", cand);
+        if (path_exists(check) && strlen(cand) < 512) {
+            strcpy(out, cand);
+            return 1;
+        }
+    }
+    if (path_exists("/sys/fs/cgroup/memory.stat")) {
+        strcpy(out, "/sys/fs/cgroup");
+        return 1;
+    }
+    out[0] = '\0';
+    return 0;
+}
+
+/* Walk from /proc/self/cgroup (0::/...) up to "/" and pick the tightest finite memory.max. */
+int resolve_cgroup_v2_mem_limit(char out[512], int64_t *cur_out, int64_t *max_out) {
+    char rel[512];
+    (void)parse_self_cgroup_v2_rel(rel);
+    char best_dir[512] = "";
+    int64_t best_cur = 0, best_max = 0, best_free = (1LL << 62);
+    int found = 0;
+
+    char p[512];
+    snprintf(p, sizeof p, "%s", rel);
+    for (int depth = 0; depth < 32; depth++) {
+        char dir[640], fpath[680];
+        if (strcmp(p, "/") == 0) snprintf(dir, sizeof dir, "/sys/fs/cgroup");
+        else snprintf(dir, sizeof dir, "/sys/fs/cgroup%s", p);
+        snprintf(fpath, sizeof fpath, "%s/memory.max", dir);
+        int64_t mv = read_long_file(fpath);
+        if (mv > 0 && mv < (1LL << 46)) {
+            snprintf(fpath, sizeof fpath, "%s/memory.current", dir);
+            char cbuf[64];
+            if (read_file(fpath, cbuf, sizeof cbuf) > 0) {
+                int64_t cv = strtoll(cbuf, NULL, 10);
+                if (cv >= 0) {
+                    int64_t free_b = mv - cv;
+                    if (!found || free_b < best_free) {
+                        best_free = free_b;
+                        best_cur = cv;
+                        best_max = mv;
+                        snprintf(best_dir, sizeof best_dir, "%s", dir);
+                        found = 1;
+                    }
+                }
+            }
+        }
+        if (strcmp(p, "/") == 0 || p[0] == '\0') break;
+        char *slash = strrchr(p, '/');
+        if (!slash || slash == p) strcpy(p, "/");
+        else *slash = '\0';
+    }
+    if (found) {
+        if (out) snprintf(out, 512, "%s", best_dir);
+        if (cur_out) *cur_out = best_cur;
+        if (max_out) *max_out = best_max;
+        return 1;
+    }
+    return 0;
+}
+
+int64_t read_mem_limit_mb(void) {
+    const char *lim_env = getenv("NANO_MEM_LIMIT_MB");
+    if (!lim_env || !*lim_env) return 0;
+    int64_t mb = strtoll(lim_env, NULL, 10);
+    return mb > 0 ? mb : 0;
+}
+
 /* Read effective memory usage & limit:
- *   1) cgroup v2 root (/sys/fs/cgroup/memory.{current,max}) for constrained containers
- *   2) cgroup v2 self path (/proc/self/cgroup -> 0::/...) when capped
- *   3) cgroup v1 (/sys/fs/cgroup/memory/memory.{usage,limit}_in_bytes) when capped
+ *   1) cgroup v2 self -> ancestor walk for tightest finite memory.max
+ *   2) cgroup v2 root fallback (when /proc/self/cgroup is missing)
+ *   3) cgroup v1 (/sys/fs/cgroup/memory/memory.{usage,limit}_in_bytes) when finite
  *   4) /proc/meminfo (MemTotal - MemAvailable) fallback for standard Debian/Ubuntu VMs
  */
 void read_mem_overview(int64_t *cur_out, int64_t *max_out, int *is_cgroup_out) {
-    int64_t cur = read_long_file("/sys/fs/cgroup/memory.current");
-    int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
+    int64_t cur = 0, max = 0;
     int is_cg = 0;
 
-    if (max > 0 && max < (1LL << 46) && cur > 0) {
+    if (resolve_cgroup_v2_mem_limit(NULL, &cur, &max)) {
         is_cg = 1;
     } else {
-        /* Try cgroup v2 self path (systemd slices, nested containers) */
-        char cgbuf[512];
-        if (read_file("/proc/self/cgroup", cgbuf, sizeof cgbuf) > 0) {
-            char *p = strstr(cgbuf, "0::");
-            if (p) {
-                p += 3;
-                char *nl = strpbrk(p, "\r\n");
-                if (nl) *nl = '\0';
-                if (p[0] == '/' && p[1] != '\0') {
-                    char path[640];
-                    snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.current", p);
-                    int64_t c2 = read_long_file(path);
-                    snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.max", p);
-                    int64_t m2 = read_long_file(path);
-                    if (m2 > 0 && m2 < (1LL << 46) && c2 > 0) {
-                        cur = c2;
-                        max = m2;
-                        is_cg = 1;
-                    }
-                }
+        int64_t rm = read_long_file("/sys/fs/cgroup/memory.max");
+        if (rm > 0 && rm < (1LL << 46)) {
+            char cbuf[64];
+            if (read_file("/sys/fs/cgroup/memory.current", cbuf, sizeof cbuf) > 0) {
+                cur = strtoll(cbuf, NULL, 10);
+                max = rm;
+                is_cg = 1;
             }
         }
     }
 
     if (!is_cg) {
-        /* Try cgroup v1 */
         int64_t c1 = read_long_file("/sys/fs/cgroup/memory/memory.usage_in_bytes");
         int64_t m1 = read_long_file("/sys/fs/cgroup/memory/memory.limit_in_bytes");
-        if (m1 > 0 && m1 < (1LL << 46) && c1 > 0) {
+        if (m1 > 0 && m1 < (1LL << 46) && c1 >= 0) {
             cur = c1;
             max = m1;
             is_cg = 1;
@@ -173,6 +263,8 @@ void read_mem_overview(int64_t *cur_out, int64_t *max_out, int *is_cgroup_out) {
 
     if (!is_cg) {
         /* Fallback to host /proc/meminfo so standard Debian/Ubuntu VMs never show 0 B */
+        cur = 0;
+        max = 0;
         char mi[4096];
         if (read_file("/proc/meminfo", mi, sizeof mi) > 0) {
             int64_t total = parse_meminfo_bytes(mi, "MemTotal");
@@ -206,21 +298,26 @@ int64_t wake_runs_count(void) { return g_wake_runs; }
 static void set_memory_high(void) {
     const char *ov = getenv("NANO_MEM_HIGH_MB");
     if (ov && (strcmp(ov, "0") == 0 || strcasecmp(ov, "off") == 0)) return;
-    int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
-    const char *lim_env = getenv("NANO_MEM_LIMIT_MB");
-    if ((max <= 0 || max > (1LL << 40)) && lim_env && *lim_env) {
-        int64_t mb = strtoll(lim_env, NULL, 10);
-        if (mb >= 8) max = mb * 1024 * 1024;
-    }
-    if (max <= 0 || max > (1LL << 40)) return;
+    char cgdir[512];
+    int64_t cur = 0, max = 0;
+    if (!resolve_cgroup_v2_mem_limit(cgdir, &cur, &max)) return;
+    if (max <= 0 || max > (512LL << 20)) return;
     int64_t high = max * 78 / 100;
     if (ov && *ov) {
         int64_t mb = strtoll(ov, NULL, 10);
-        if (mb >= 8) high = mb * 1024 * 1024;
+        if (mb >= 8 && (mb * 1024 * 1024) < (max * 80 / 100)) {
+            high = mb * 1024 * 1024;
+        }
     }
-    char b[48];
+    char hpath[640], cur_h[64], b[48];
+    snprintf(hpath, sizeof hpath, "%s/memory.high", cgdir);
     snprintf(b, sizeof b, "%lld", (long long)high);
-    int fd = open("/sys/fs/cgroup/memory.high", O_WRONLY | O_CLOEXEC);
+    if (read_file(hpath, cur_h, sizeof cur_h) > 0) {
+        char *nl = strpbrk(cur_h, "\r\n");
+        if (nl) *nl = '\0';
+        if (strcmp(cur_h, b) == 0) return;
+    }
+    int fd = open(hpath, O_WRONLY | O_CLOEXEC);
     if (fd >= 0) { (void)write(fd, b, strlen(b)); close(fd); }
 }
 
@@ -275,15 +372,18 @@ static int64_t read_stat_key(const char *buf, const char *key) {
 
 /* Proactively reclaim cold cgroup file cache + orphan overlayfs inodes via Linux 5.19+ memory.reclaim (<5ms). */
 static int reclaim_cgroup_cache(int aggressive) {
-    char statb[4096];
-    if (read_file("/sys/fs/cgroup/memory.stat", statb, sizeof statb) <= 0) return 0;
+    char cgdir[512], path[640], statb[4096];
+    if (!resolve_cgroup_v2_dir(cgdir)) return 0;
+    snprintf(path, sizeof path, "%s/memory.stat", cgdir);
+    if (read_file(path, statb, sizeof statb) <= 0) return 0;
     int64_t file_b = read_stat_key(statb, "file");
     int64_t mapped_b = read_stat_key(statb, "file_mapped");
     int64_t slab_r = read_stat_key(statb, "slab_reclaimable");
     int64_t unmapped = file_b > mapped_b ? (file_b - mapped_b) : 0;
     int64_t want = aggressive ? (file_b + slab_r / 2) : unmapped;
     if (want < (aggressive ? 262144LL : 1572864LL)) return 1;
-    int fd = open("/sys/fs/cgroup/memory.reclaim", O_WRONLY | O_CLOEXEC);
+    snprintf(path, sizeof path, "%s/memory.reclaim", cgdir);
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     char num[32];
     int n = snprintf(num, sizeof num, "%lld", (long long)want);
@@ -295,6 +395,9 @@ static int reclaim_cgroup_cache(int aggressive) {
 static void drop_page_cache_deep(void) {
     drop_binary_page_cache();
     if (reclaim_cgroup_cache(1)) return;
+    int is_cg = 0;
+    read_mem_overview(NULL, NULL, &is_cg);
+    if (!is_cg) return;
     static const char *const sysdirs[] = {"/lib", "/usr/lib", "/bin", "/usr/bin", "/usr/sbin", "/etc", "/var/log"};
     for (size_t i = 0; i < sizeof sysdirs / sizeof sysdirs[0]; i++) {
         drop_dir_page_cache(sysdirs[i]);

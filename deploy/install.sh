@@ -606,16 +606,112 @@ set_env_kv() {
   umask 022
 }
 
+set_env_kv_quoted() {
+  key="$1"
+  val="$2"
+  esc=$(printf '%s' "$val" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  set_env_kv "$key" "\"${esc}\""
+}
+
+load_env_file_safe() {
+  [ -f /etc/nano.env ] || return 0
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case "$_line" in
+      ''|'#'*) continue ;;
+      *=*)
+        _k=$(printf '%s' "$_line" | cut -d= -f1)
+        _v=$(printf '%s' "$_line" | cut -d= -f2-)
+        case "$_v" in
+          \"*\")
+            _v=${_v#\"}
+            _v=${_v%\"}
+            _v=$(printf '%s' "$_v" | sed 's/\\"/"/g; s/\\\\/\\/g')
+            ;;
+          \'*\')
+            _v=${_v#\'}
+            _v=${_v%\'}
+            ;;
+        esac
+        case "$_k" in
+          [A-Za-z_][A-Za-z0-9_]*) export "$_k=$_v" ;;
+        esac
+        ;;
+    esac
+  done < /etc/nano.env
+}
+
+resolve_nano_cgroup_dir() {
+  if [ "$INIT_SYS" = "systemd" ] && command -v systemctl >/dev/null 2>&1; then
+    _cg=$(systemctl show -p ControlGroup --value nano 2>/dev/null || true)
+    if [ -n "$_cg" ] && [ -d "/sys/fs/cgroup${_cg}" ] && [ -r "/sys/fs/cgroup${_cg}/memory.current" ]; then
+      printf '/sys/fs/cgroup%s' "$_cg"
+      return 0
+    fi
+  fi
+  if [ -r /proc/self/cgroup ]; then
+    _cg=$(awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup 2>/dev/null || true)
+    if [ -n "$_cg" ] && [ -d "/sys/fs/cgroup${_cg}" ] && [ -r "/sys/fs/cgroup${_cg}/memory.current" ]; then
+      if [ "$_cg" = "/" ]; then
+        printf '/sys/fs/cgroup'
+      else
+        printf '/sys/fs/cgroup%s' "$_cg"
+      fi
+      return 0
+    fi
+  fi
+  if [ -r /sys/fs/cgroup/memory.current ]; then
+    printf '/sys/fs/cgroup'
+    return 0
+  fi
+  return 1
+}
+
+read_mem_summary_str() {
+  _cdir=""
+  _cdir=$(resolve_nano_cgroup_dir || true)
+  if [ -n "$_cdir" ] && [ -r "${_cdir}/memory.current" ] && [ -r "${_cdir}/memory.max" ]; then
+    _cb=$(cat "${_cdir}/memory.current" 2>/dev/null || echo 0)
+    _mb=$(cat "${_cdir}/memory.max" 2>/dev/null || echo max)
+    if [ "$_mb" != "max" ] && [ "$_mb" -gt 0 ] 2>/dev/null && [ "$_mb" -lt 70368744177664 ] 2>/dev/null; then
+      _cm=$(awk "BEGIN{printf \"%.2f\", ${_cb}/1048576}")
+      _mm=$(awk "BEGIN{printf \"%.0f\", ${_mb}/1048576}")
+      printf '%s / %s MiB' "$_cm" "$_mm"
+      return 0
+    fi
+    if [ "$_cdir" != "/sys/fs/cgroup" ]; then
+      _cm=$(awk "BEGIN{printf \"%.2f\", ${_cb}/1048576}")
+      printf '服务 %s MiB' "$_cm"
+      return 0
+    fi
+  fi
+  if [ -r /proc/meminfo ]; then
+    _tot=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    _avl=$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    if [ "$_tot" -gt 0 ] 2>/dev/null; then
+      awk "BEGIN{printf \"整机 %.0f / %.0f MiB\", (${_tot}-${_avl})/1024, ${_tot}/1024}"
+      return 0
+    fi
+  fi
+  printf ''
+}
+
 write_env_file() {
   mods="$1"
-  if [ -f /etc/nano.env ] && [ "$PORT_EXPLICIT" -eq 0 ] && [ -z "$NANO_PASSWORD" ]; then
-    cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
-    if [ -n "$cur_listen" ]; then
-      NANO_LISTEN="$cur_listen"
-      NANO_PORT=$(printf '%s' "$NANO_LISTEN" | sed 's/.*://')
+  if [ -f /etc/nano.env ]; then
+    if [ "$PORT_EXPLICIT" -eq 1 ]; then
+      set_env_kv "NANO_LISTEN" "$NANO_LISTEN"
+    else
+      cur_listen=$(grep '^NANO_LISTEN=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+      if [ -n "$cur_listen" ]; then
+        NANO_LISTEN="$cur_listen"
+        NANO_PORT=$(printf '%s' "$NANO_LISTEN" | sed 's/.*://')
+      fi
     fi
+    set_env_kv "NANO_DATA_DIR" "$NANO_DATA"
+    set_env_kv "NANO_BIN_DIR" "$NANO_DIR"
     set_env_kv "NANO_MODULES" "$mods"
-    info "更新模块配置 /etc/nano.env（监听 ${NANO_LISTEN} · 模块 ${mods}）"
+    set_env_kv "TMPDIR" "${NANO_DATA}/tmp"
+    info "更新配置 /etc/nano.env（监听 ${NANO_LISTEN} · 模块 ${mods}）"
     return 0
   fi
 
@@ -655,13 +751,37 @@ respawn_delay="2s"
 
 output_log="/var/log/nano.log"
 error_log="/var/log/nano.log"
+EOF
+  cat >> /etc/init.d/nano <<'EOF'
 
 start_pre() {
 	if [ -f /etc/nano.env ]; then
-		set -a
-		. /etc/nano.env
-		set +a
+		while IFS= read -r _line || [ -n "$_line" ]; do
+			case "$_line" in
+				''|'#'*) continue ;;
+				*=*)
+					_k=$(printf '%s' "$_line" | cut -d= -f1)
+					_v=$(printf '%s' "$_line" | cut -d= -f2-)
+					case "$_v" in
+						\"*\")
+							_v=${_v#\"}
+							_v=${_v%\"}
+							_v=$(printf '%s' "$_v" | sed 's/\\"/"/g; s/\\\\/\\/g')
+							;;
+						\'*\')
+							_v=${_v#\'}
+							_v=${_v%\'}
+							;;
+					esac
+					case "$_k" in
+						[A-Za-z_][A-Za-z0-9_]*) export "$_k=$_v" ;;
+					esac
+					;;
+			esac
+		done < /etc/nano.env
 	fi
+EOF
+  cat >> /etc/init.d/nano <<EOF
 	local d="\${NANO_DATA_DIR:-${NANO_DATA}}"
 	checkpath -m 0700 -o root:root -d "\$d"
 	checkpath -m 0700 -o root:root -d "\$d/tmp"
@@ -685,6 +805,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=${NANO_DIR}
 EnvironmentFile=-/etc/nano.env
+MemoryAccounting=yes
 ExecStartPre=/bin/mkdir -p ${NANO_DATA}/tmp
 ExecStart=${NANO_DIR}/nano hub
 Restart=always
@@ -706,7 +827,7 @@ EOF
 start_service() {
   pw_injected=0
   if [ -n "$NANO_PASSWORD" ] && [ ! -f "${NANO_DATA}/auth.json" ]; then
-    set_env_kv "NANO_ADMIN_PASSWORD" "$NANO_PASSWORD"
+    set_env_kv_quoted "NANO_ADMIN_PASSWORD" "$NANO_PASSWORD"
     pw_injected=1
   fi
   case "$INIT_SYS" in
@@ -714,12 +835,7 @@ start_service() {
     openrc)  rc-service nano restart ;;
     direct|systemd-offline|openrc-offline)
       stop_service
-      if [ -f /etc/nano.env ]; then
-        set -a
-        # shellcheck disable=SC1091
-        . /etc/nano.env
-        set +a
-      fi
+      load_env_file_safe
       touch /var/log/nano.log
       setsid "${NANO_DIR}/nano" hub </dev/null >>/var/log/nano.log 2>&1 &
       echo "$!" > /run/nano.pid
@@ -727,7 +843,7 @@ start_service() {
   esac
   if [ "$pw_injected" -eq 1 ]; then
     w=0
-    while [ "$w" -lt 10 ] && [ ! -f "${NANO_DATA}/auth.json" ]; do
+    while [ "$w" -lt 20 ] && [ ! -f "${NANO_DATA}/auth.json" ]; do
       sleep 0.5 2>/dev/null || sleep 1
       w=$((w + 1))
     done
@@ -783,16 +899,9 @@ do_status() {
   else
     warn "健康检查未响应 (127.0.0.1:${NANO_PORT})"
   fi
-  if [ -r /sys/fs/cgroup/memory.current ] && [ -r /sys/fs/cgroup/memory.max ]; then
-    cur_b=$(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)
-    max_b=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
-    cur_mb=$(awk "BEGIN{printf \"%.2f\", ${cur_b}/1048576}")
-    if [ "$max_b" = "max" ]; then
-      info "cgroup 内存: ${cur_mb} MiB / 无限制"
-    else
-      max_mb=$(awk "BEGIN{printf \"%.0f\", ${max_b}/1048576}")
-      info "cgroup 内存: ${cur_mb} MiB / ${max_mb} MiB"
-    fi
+  mem_sum=$(read_mem_summary_str || true)
+  if [ -n "$mem_sum" ]; then
+    info "内存占用: ${mem_sum}"
   fi
 }
 
@@ -804,7 +913,8 @@ do_uninstall() {
   case "$INIT_SYS" in
     systemd|systemd-offline)
       [ "$INIT_SYS" = "systemd" ] && systemctl disable nano >/dev/null 2>&1 || true
-      rm -f /etc/systemd/system/nano.service
+      rm -f /etc/systemd/system/nano.service /etc/systemd/system/nano.service.d/mem.conf
+      rmdir /etc/systemd/system/nano.service.d 2>/dev/null || true
       [ "$INIT_SYS" = "systemd" ] && systemctl daemon-reload >/dev/null 2>&1 || true
       ;;
     openrc|openrc-offline)
@@ -1041,10 +1151,14 @@ do_install() {
   if [ -z "$MEM_CUR_MB" ]; then
     apply_mem_limit_mb "$MEM_Y_DEF"
     info "已自动应用默认内存上限: ${MEM_Y_DEF} MiB (可随时用 nos mem 调整，最低 ${MEM_X_MIN} MiB)"
+  elif [ "$MEM_CUR_MB" -lt "$MEM_X_MIN" ] 2>/dev/null; then
+    apply_mem_limit_mb "$MEM_Y_DEF"
+    info "检测到当前上限 ${MEM_CUR_MB} MiB 低于模块安全下限 ${MEM_X_MIN} MiB，已自动调整为 ${MEM_Y_DEF} MiB"
   fi
   sync
-  if [ -w /sys/fs/cgroup/memory.reclaim ]; then
-    printf '16777216' > /sys/fs/cgroup/memory.reclaim 2>/dev/null || true
+  _cg_rec=$(resolve_nano_cgroup_dir || true)
+  if [ -n "$_cg_rec" ] && [ -w "${_cg_rec}/memory.reclaim" ]; then
+    printf '16777216' > "${_cg_rec}/memory.reclaim" 2>/dev/null || true
   fi
 
   nano_sz=$(ls -lh "${NANO_DIR}/nano" | awk '{print $5}')
@@ -1236,6 +1350,7 @@ do_passwd() {
     pw=$(printf '%s' "$REPLY" | tr -d '\r')
     [ -n "$pw" ] || { info "已取消"; return 0; }
   fi
+  [ "${#pw}" -ge 6 ] || die "密码长度不能少于 6 位"
   rm -f "${NANO_DATA}/auth.json"
   NANO_PASSWORD="$pw"
   info "正在重置管理员密码并重启面板..."
@@ -1308,7 +1423,10 @@ calc_mem_bounds() {
   fi
 
   MEM_HOST_MB=0
+  MEM_MAX_MB=0
   cg_max_b=0
+  # Read host/container outer ceiling (root cgroup v2 or /proc/meminfo), NEVER nano.service's
+  # own MemoryMax drop-in — otherwise lowering the limit once would lock MEM_MAX_MB forever.
   if [ -r /sys/fs/cgroup/memory.max ]; then
     raw_cm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo "")
     case "$raw_cm" in
@@ -1360,7 +1478,9 @@ MemoryMax=${target_mb}M
 EOF
     if [ "$INIT_SYS" = "systemd" ]; then
       systemctl daemon-reload >/dev/null 2>&1 || true
-      systemctl set-property nano "MemoryHigh=${high_mb}M" "MemoryMax=${target_mb}M" >/dev/null 2>&1 || true
+      if systemctl is-active --quiet nano 2>/dev/null; then
+        systemctl set-property --runtime nano "MemoryHigh=${high_mb}M" "MemoryMax=${target_mb}M" >/dev/null 2>&1 || true
+      fi
     fi
   fi
 }
@@ -1494,24 +1614,18 @@ do_edit_info_menu() {
 do_doctor() {
   detect_system
   printf '\n%s================ 体检与一键优化 ================%s\n' "$C_CYAN" "$C_RESET"
-  if [ -w /sys/fs/cgroup/memory.reclaim ]; then
-    printf '33554432' > /sys/fs/cgroup/memory.reclaim 2>/dev/null || true
-    ok "已触发 cgroup v2 memory.reclaim 回收冷页缓存"
+  _cg=$(resolve_nano_cgroup_dir || true)
+  if [ -n "$_cg" ] && [ -w "${_cg}/memory.reclaim" ]; then
+    printf '33554432' > "${_cg}/memory.reclaim" 2>/dev/null || true
+    ok "已触发 cgroup v2 memory.reclaim 回收冷页缓存 (${_cg})"
   fi
-  if [ -r /sys/fs/cgroup/memory.current ] && [ -r /sys/fs/cgroup/memory.max ]; then
-    cb=$(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)
-    mb=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
-    cm=$(awk "BEGIN{printf \"%.2f\", ${cb}/1048576}")
-    if [ "$mb" = "max" ]; then
-      printf '  容器内存 : %s MiB / 无限制\n' "$cm"
-    else
-      mm=$(awk "BEGIN{printf \"%.0f\", ${mb}/1048576}")
-      printf '  容器内存 : %s MiB / %s MiB\n' "$cm" "$mm"
-    fi
+  _ms=$(read_mem_summary_str || true)
+  if [ -n "$_ms" ]; then
+    printf '  内存状态 : %s\n' "$_ms"
   fi
-  if [ -r /sys/fs/cgroup/memory.events ]; then
-    ev_oom=$(awk '/^oom / {print $2}' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0)
-    ev_kill=$(awk '/^oom_kill / {print $2}' /sys/fs/cgroup/memory.events 2>/dev/null || echo 0)
+  if [ -n "$_cg" ] && [ -r "${_cg}/memory.events" ]; then
+    ev_oom=$(awk '/^oom / {print $2}' "${_cg}/memory.events" 2>/dev/null || echo 0)
+    ev_kill=$(awk '/^oom_kill / {print $2}' "${_cg}/memory.events" 2>/dev/null || echo 0)
     printf '  OOM 计数 : oom=%s · oom_kill=%s\n' "$ev_oom" "$ev_kill"
   fi
   if [ -d "$NANO_DIR" ]; then
@@ -1537,12 +1651,9 @@ run_nos_panel() {
       run_st="${C_GREEN}运行中${C_RESET}"
     fi
     mem_str=""
-    if [ -r /sys/fs/cgroup/memory.current ] && [ -r /sys/fs/cgroup/memory.max ]; then
-      cb=$(cat /sys/fs/cgroup/memory.current 2>/dev/null || echo 0)
-      mb=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
-      cm=$(awk "BEGIN{printf \"%.2f\", ${cb}/1048576}")
-      if [ "$mb" = "max" ]; then mem_str=" · ${cm} MiB"
-      else mm=$(awk "BEGIN{printf \"%.0f\", ${mb}/1048576}"); mem_str=" · ${cm}/${mm} MiB"; fi
+    _ms=$(read_mem_summary_str || true)
+    if [ -n "$_ms" ]; then
+      mem_str=" · ${_ms}"
     fi
     printf '\n%s==================================================%s\n' "$C_CYAN" "$C_RESET" >/dev/tty
     printf '%s  NanoOS 控制台%s (%s%s · %s)\n' "$C_BOLD" "$C_RESET" "$run_st" "$mem_str" "$OS_ID" >/dev/tty
@@ -1551,7 +1662,7 @@ run_nos_panel() {
     printf '  1. 下载        进入模块下载 / 安装菜单 (0-11)\n' >/dev/tty
     printf '  2. 卸载        进入功能移除 / 面板卸载菜单\n' >/dev/tty
     printf '  3. 基础信息    查看 IP、域名、端口、密码与模块\n' >/dev/tty
-    printf '  4. 修改信息    修改端口、密码、域名与闲置时间\n' >/dev/tty
+    printf '  4. 修改信息    端口、密码、域名、闲置与内存上限\n' >/dev/tty
     printf '  5. 启动/重启   拉起或重启 NanoOS 面板服务\n' >/dev/tty
     printf '  6. 停止面板    停止服务释放内存\n' >/dev/tty
     printf '  7. 运行日志    查看最近 40 行运行日志\n' >/dev/tty

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -25,12 +24,16 @@ type botBackend struct {
 }
 
 func (b *botBackend) StatusText() string {
-	var memB, memMax uint64
-	if v, err := os.ReadFile("/sys/fs/cgroup/memory.current"); err == nil {
-		fmt.Sscanf(strings.TrimSpace(string(v)), "%d", &memB)
-	}
-	if v, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil && string(v) != "max\n" {
-		fmt.Sscanf(strings.TrimSpace(string(v)), "%d", &memMax)
+	mo := core.ReadMemOverview()
+	memLabel := "容器内存"
+	memLine := fmt.Sprintf("%s / %s", core.FormatBytes(uint64(mo.Current)), core.FormatBytes(uint64(mo.Max)))
+	if mo.Scope != "cgroup" {
+		memLabel = "NanoOS 内存"
+		if mo.Max > 0 {
+			memLine = fmt.Sprintf("RSS %s（整机 %s / %s）", core.FormatBytes(uint64(mo.SelfRSS)), core.FormatBytes(uint64(mo.Current)), core.FormatBytes(uint64(mo.Max)))
+		} else {
+			memLine = fmt.Sprintf("RSS %s", core.FormatBytes(uint64(mo.SelfRSS)))
+		}
 	}
 	freeDisk, _ := core.DiskFree(b.s.store.Dir())
 	var tasks, runningRuns int
@@ -46,8 +49,8 @@ func (b *botBackend) StatusText() string {
 			}
 		}
 	})
-	text := fmt.Sprintf("NanoEngine 运行状态\n- 面板在线：已运行 %d 分钟\n- cgroup 内存：%s / %s\n- 磁盘剩余：%s\n- 正在运行的进程任务：%d / 已配置任务 %d\n- 队列等待：%d，活跃句柄：%d",
-		core.UptimeSec()/60, core.FormatBytes(memB), core.FormatBytes(memMax), core.FormatBytes(freeDisk),
+	text := fmt.Sprintf("NanoEngine 运行状态\n- 面板在线：已运行 %d 分钟\n- %s：%s\n- 磁盘剩余：%s\n- 正在运行的进程任务：%d / 已配置任务 %d\n- 队列等待：%d，活跃句柄：%d",
+		core.UptimeSec()/60, memLabel, memLine, core.FormatBytes(freeDisk),
 		runningRuns, tasks, b.s.queueCount(), b.s.activeCount())
 	if len(activeNames) > 0 {
 		text += "\n正在执行：" + strings.Join(activeNames, ", ")

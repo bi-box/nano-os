@@ -40,12 +40,16 @@ func DisableBinaryReadahead() {
 	_ = f.Close()
 }
 
-// ReclaimCgroupPageCache uses Linux 5.19+ cgroup v2 /sys/fs/cgroup/memory.reclaim
-// to proactively evict ONLY cold/unmapped file page cache (including overlayfs orphan
-// inodes that POSIX_FADV_DONTNEED can never reach) in <5ms, without touching memory.high
+// ReclaimCgroupPageCache uses Linux 5.19+ cgroup v2 memory.reclaim on the process's
+// resolved cgroup directory (supporting both root container cgroups and systemd slices)
+// to proactively evict ONLY cold/unmapped file page cache without touching memory.high
 // or thrashing active code mappings. Returns true if memory.reclaim is supported.
 func ReclaimCgroupPageCache(aggressive bool) bool {
-	f, err := os.Open("/sys/fs/cgroup/memory.stat")
+	cgDir, ok := ResolveCgroupV2Dir()
+	if !ok {
+		return false
+	}
+	f, err := os.Open(cgDir + "/memory.stat")
 	if err != nil {
 		return false
 	}
@@ -99,7 +103,7 @@ func ReclaimCgroupPageCache(aggressive bool) bool {
 	if want > capB {
 		want = capB
 	}
-	rf, err := os.OpenFile("/sys/fs/cgroup/memory.reclaim", os.O_WRONLY, 0)
+	rf, err := os.OpenFile(cgDir+"/memory.reclaim", os.O_WRONLY, 0)
 	if err != nil {
 		return false
 	}
@@ -122,10 +126,14 @@ func DropPageCacheFast(binDir string) {
 	dropDirFiles(filepath.Join(dataDir, "logs"))
 }
 
-// DropPageCacheDeep reclaims cold cgroup page cache via native memory.reclaim (falling back to fadvise).
+// DropPageCacheDeep reclaims cold cgroup page cache via native memory.reclaim (falling back to
+// fadvise only inside finite small-memory cgroups so unlimited VMs avoid pointless dir walks).
 func DropPageCacheDeep(binDir string) {
 	DropPageCacheFast(binDir)
 	if ReclaimCgroupPageCache(true) {
+		return
+	}
+	if ReadMemOverview().Scope != "cgroup" {
 		return
 	}
 	for _, d := range []string{"/lib", "/usr/lib", "/bin", "/usr/bin", "/usr/sbin", "/etc", "/var/log"} {

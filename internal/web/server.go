@@ -11,7 +11,6 @@ import (
 	"io"
 	"nano/internal/auth"
 	"nano/internal/core"
-	"nano/internal/runner"
 	"nano/internal/store"
 	"nano/internal/tunnel"
 	"net"
@@ -517,15 +516,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 // --- Overview & metrics ---
 
-func readSmallIntFile(path string) int64 {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
-	v, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	return v
-}
-
 func selfRSSBytes() int64 {
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
@@ -570,12 +560,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	core.ReclaimCgroupPageCache(false)
-	cgCurrent, cgMax := runner.CgroupMemStats()
-	if cgCurrent == 0 {
-		cgCurrent = readSmallIntFile("/sys/fs/cgroup/memory.current")
-	}
-	if cgMax == 0 {
-		cgMax = readSmallIntFile("/sys/fs/cgroup/memory.max")
+	mo := core.ReadMemOverview()
+	rss := mo.SelfRSS
+	if rss == 0 {
+		rss = selfRSSBytes()
 	}
 	diskFree, _ := core.DiskFree(s.store.Dir())
 	diskTotal, _ := core.DiskTotal(s.store.Dir())
@@ -595,12 +583,15 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"sub_count":          subCount,
 		"active_jobs":        s.activeCount(),
 		"queue_len":          s.queueCount(),
-		"daemon_rss_bytes":   selfRSSBytes(),
+		"mem_scope":          mo.Scope,
+		"mem_limit_mb":       core.ParseMemLimitMB(os.Getenv("NANO_MEM_LIMIT_MB")),
+		"daemon_rss_bytes":   rss,
 		"heap_alloc_bytes":   ms.HeapAlloc,
 		"heap_sys_bytes":     ms.HeapSys,
 		"goroutines":         runtime.NumGoroutine(),
-		"cgroup_mem_current": cgCurrent,
-		"cgroup_mem_max":     cgMax,
+		"cgroup_mem_current": mo.Current,
+		"cgroup_mem_max":     mo.Max,
+		"cgroup_mem_high":    mo.High,
 		"disk_free_bytes":    diskFree,
 		"disk_total_bytes":   diskTotal,
 		"load_avg":           readLoadAvg(),

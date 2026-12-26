@@ -83,13 +83,20 @@ static void read_net_totals(uint64_t *rx, uint64_t *tx) {
 }
 
 static void handle_metrics(int fd) {
-    int64_t cur = 0, max = 0;
+    int64_t cur = 0, max = 0, high = 0;
     int is_cg = 0;
     read_mem_overview(&cur, &max, &is_cg);
-    int64_t high = read_long_file("/sys/fs/cgroup/memory.high");
-    char mstat[4096] = "", mev[512] = "", load[128] = "", up[64] = "";
-    (void)read_file("/sys/fs/cgroup/memory.stat", mstat, sizeof mstat);
-    (void)read_file("/sys/fs/cgroup/memory.events", mev, sizeof mev);
+    char cgdir[512] = "", fpath[640], mstat[4096] = "", mev[512] = "", load[128] = "", up[64] = "";
+    int has_cg = resolve_cgroup_v2_mem_limit(cgdir, NULL, NULL);
+    if (!has_cg) has_cg = resolve_cgroup_v2_dir(cgdir);
+    if (has_cg) {
+        snprintf(fpath, sizeof fpath, "%s/memory.high", cgdir);
+        high = read_long_file(fpath);
+        snprintf(fpath, sizeof fpath, "%s/memory.stat", cgdir);
+        (void)read_file(fpath, mstat, sizeof mstat);
+        snprintf(fpath, sizeof fpath, "%s/memory.events", cgdir);
+        (void)read_file(fpath, mev, sizeof mev);
+    }
     (void)read_file("/proc/loadavg", load, sizeof load);
     (void)read_file("/proc/uptime", up, sizeof up);
     char *nl = strpbrk(load, "\r\n"); if (nl) *nl = '\0';
@@ -108,13 +115,13 @@ static void handle_metrics(int fd) {
     json_escape(load, load_esc, sizeof load_esc);
     char out[2048];
     snprintf(out, sizeof out,
-        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"mem_scope\":\"%s\",\"self_rss\":%lld,\"cpu_x10\":%d,"
+        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"mem_scope\":\"%s\",\"mem_limit_mb\":%lld,\"self_rss\":%lld,\"cpu_x10\":%d,"
         "\"cgroup_cur\":%lld,\"cgroup_max\":%lld,\"cgroup_high\":%lld,"
         "\"anon\":%lld,\"file\":%lld,\"dirty\":%lld,\"shmem\":%lld,\"slab\":%lld,"
         "\"ev_high\":%lld,\"ev_max\":%lld,\"ev_oom\":%lld,\"ev_oom_kill\":%lld,"
         "\"disk_total\":%llu,\"disk_free\":%llu,\"net_rx\":%llu,\"net_tx\":%llu,"
         "\"load\":\"%s\",\"sys_uptime\":%lld,\"panel_uptime\":%lld,\"self_pid\":%d}",
-        is_cg ? "cgroup" : "system",
+        is_cg ? "cgroup" : "system", (long long)read_mem_limit_mb(),
         (long long)self_rss_bytes(), read_cpu_pct_x10(),
         (long long)cur, (long long)max, (long long)high,
         (long long)parse_kv_line(mstat, "anon"),
