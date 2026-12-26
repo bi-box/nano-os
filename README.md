@@ -280,6 +280,7 @@ go run scripts/deploy.go --ssh root@your-server --port 80
 | `nos stop` | 停止面板服务 |
 | `nos restart` | 重启面板服务 |
 | `nos port 8080` | 修改监听端口并自动重启生效 |
+| `nos mem 128` | 自定义内存上限（纯 C 最低 `8M`，含 Go 最低 `32M`；systemd 实时生效） |
 | `nos passwd` | 重置管理员密码 |
 | `nos log` | 查看最近 40 行 `/var/log/nano.log` |
 | `nos doctor` | 一键 `memory.reclaim` 回收冷页缓存并检查 OOM 与磁盘 |

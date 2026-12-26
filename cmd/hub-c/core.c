@@ -207,11 +207,16 @@ static void set_memory_high(void) {
     const char *ov = getenv("NANO_MEM_HIGH_MB");
     if (ov && (strcmp(ov, "0") == 0 || strcasecmp(ov, "off") == 0)) return;
     int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
+    const char *lim_env = getenv("NANO_MEM_LIMIT_MB");
+    if ((max <= 0 || max > (1LL << 40)) && lim_env && *lim_env) {
+        int64_t mb = strtoll(lim_env, NULL, 10);
+        if (mb >= 8) max = mb * 1024 * 1024;
+    }
     if (max <= 0 || max > (1LL << 40)) return;
     int64_t high = max * 78 / 100;
     if (ov && *ov) {
         int64_t mb = strtoll(ov, NULL, 10);
-        if (mb >= 16) high = mb * 1024 * 1024;
+        if (mb >= 8) high = mb * 1024 * 1024;
     }
     char b[48];
     snprintf(b, sizeof b, "%lld", (long long)high);

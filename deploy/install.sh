@@ -73,6 +73,7 @@ NanoOS 一键安装与快捷控制台 (Debian / Ubuntu / Alpine)
   nos restart         重启面板
   nos info            查看基础信息（IP / 域名 / 端口 / 密码状态 / 模块）
   nos port [端口]     修改监听端口并自动重启
+  nos mem [MB]        自定义内存上限（如 nos mem 128；systemd 下实时生效）
   nos passwd          重置管理员密码
   nos menu            进入 0-11 模块下载 / 安装 / 删除菜单
   nos log             查看最近 40 行运行日志
@@ -102,6 +103,7 @@ EOF
 }
 
 NEW_PORT=""
+NEW_MEM_MB=""
 
 # ---- Parse CLI subcommands & flags ----
 while [ $# -gt 0 ]; do
@@ -115,6 +117,16 @@ while [ $# -gt 0 ]; do
     menu|mod)       FORCE_MENU=1; shift ;;
     update|upgrade) ACTION="update"; shift ;;
     passwd|password) ACTION="passwd"; shift ;;
+    mem|memory|limit)
+      ACTION="set_mem"
+      if [ $# -ge 2 ]; then
+        case "$2" in
+          -*) ;;
+          *) NEW_MEM_MB="$2"; shift ;;
+        esac
+      fi
+      shift
+      ;;
     port)
       ACTION="set_port"
       if [ $# -ge 2 ]; then
@@ -1025,6 +1037,11 @@ do_install() {
   fi
   rm -f "${NANO_DIR}"/nano-c-* "${NANO_DIR}"/nano-mod-* "${NANO_DIR}/.nano-hub.prev"
   install_manager_cmd
+  calc_mem_bounds
+  if [ -z "$MEM_CUR_MB" ]; then
+    apply_mem_limit_mb "$MEM_Y_DEF"
+    info "已自动应用默认内存上限: ${MEM_Y_DEF} MiB (可随时用 nos mem 调整，最低 ${MEM_X_MIN} MiB)"
+  fi
   sync
   if [ -w /sys/fs/cgroup/memory.reclaim ]; then
     printf '16777216' > /sys/fs/cgroup/memory.reclaim 2>/dev/null || true
@@ -1279,6 +1296,109 @@ do_update() {
   AUTO_YES=0
 }
 
+# ---- Memory limit helpers (dynamic x_min / y_default / host_max) ----
+calc_mem_bounds() {
+  # Sets MEM_X_MIN, MEM_Y_DEF, MEM_MAX_MB, MEM_HOST_MB, MEM_CUR_MB
+  mods=$(read_installed_modules)
+  [ -n "$mods" ] || mods="all"
+  if csv_needs_go "$mods"; then
+    MEM_X_MIN=32
+  else
+    MEM_X_MIN=8
+  fi
+
+  MEM_HOST_MB=0
+  cg_max_b=0
+  if [ -r /sys/fs/cgroup/memory.max ]; then
+    raw_cm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo "")
+    case "$raw_cm" in
+      ''|max) ;;
+      *) cg_max_b="$raw_cm" ;;
+    esac
+  fi
+  if [ "$cg_max_b" -gt 0 ] 2>/dev/null && [ "$cg_max_b" -lt 70368744177664 ] 2>/dev/null; then
+    MEM_HOST_MB=$((cg_max_b / 1048576))
+    MEM_MAX_MB="$MEM_HOST_MB"
+  elif [ -r /proc/meminfo ]; then
+    mt_kb=$(awk '/^MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+    MEM_HOST_MB=$((mt_kb / 1024))
+    MEM_MAX_MB=$((MEM_HOST_MB * 90 / 100))
+  fi
+  [ "$MEM_MAX_MB" -ge "$MEM_X_MIN" ] || MEM_MAX_MB="$MEM_X_MIN"
+
+  if ! csv_needs_go "$mods"; then
+    MEM_Y_DEF=16
+  elif [ "$MEM_HOST_MB" -gt 0 ] && [ "$MEM_HOST_MB" -le 128 ]; then
+    MEM_Y_DEF=$((MEM_HOST_MB * 78 / 100))
+  elif [ "$MEM_HOST_MB" -le 1024 ]; then
+    MEM_Y_DEF=64
+  else
+    MEM_Y_DEF=128
+  fi
+  [ "$MEM_Y_DEF" -ge "$MEM_X_MIN" ] || MEM_Y_DEF="$MEM_X_MIN"
+  [ "$MEM_Y_DEF" -le "$MEM_MAX_MB" ] || MEM_Y_DEF="$MEM_MAX_MB"
+
+  MEM_CUR_MB=""
+  if [ -f /etc/nano.env ]; then
+    MEM_CUR_MB=$(grep '^NANO_MEM_LIMIT_MB=' /etc/nano.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d "\"'" || true)
+  fi
+}
+
+apply_mem_limit_mb() {
+  target_mb="$1"
+  high_mb=$((target_mb * 78 / 100))
+  [ "$high_mb" -ge 8 ] || high_mb=8
+  set_env_kv "NANO_MEM_LIMIT_MB" "$target_mb"
+  set_env_kv "NANO_MEM_HIGH_MB" "$high_mb"
+  if [ "$INIT_SYS" = "systemd" ] || [ "$INIT_SYS" = "systemd-offline" ]; then
+    mkdir -p /etc/systemd/system/nano.service.d
+    cat > /etc/systemd/system/nano.service.d/mem.conf <<EOF
+[Service]
+MemoryAccounting=yes
+MemoryHigh=${high_mb}M
+MemoryMax=${target_mb}M
+EOF
+    if [ "$INIT_SYS" = "systemd" ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      systemctl set-property nano "MemoryHigh=${high_mb}M" "MemoryMax=${target_mb}M" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+do_set_mem() {
+  require_root
+  detect_system
+  [ -x "${NANO_DIR}/nano" ] || die "尚未安装 NanoOS"
+  calc_mem_bounds
+  cur_show="${MEM_CUR_MB:-${MEM_Y_DEF}(默认)}"
+  m="$NEW_MEM_MB"
+  if [ -z "$m" ]; then
+    has_tty || die "请指定内存上限(MiB)，例如: nos mem ${MEM_Y_DEF}"
+    printf '\n%s--- 自定义 NanoOS 内存上限 ---%s\n' "$C_BOLD" "$C_RESET" >/dev/tty
+    printf '  当前上限 : %s MiB\n' "$cur_show" >/dev/tty
+    printf '  推荐默认 : %s MiB (开机自适应)\n' "$MEM_Y_DEF" >/dev/tty
+    printf '  允许范围 : %s ~ %s MiB (纯C最低 8M / 含Go最低 32M)\n\n' "$MEM_X_MIN" "$MEM_MAX_MB" >/dev/tty
+    read_tty "请输入新的内存上限(MiB，留空取消)："
+    m=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[mM][bB]*$//')
+    [ -n "$m" ] || { info "已取消"; return 0; }
+  fi
+  case "$m" in
+    ''|*[!0-9]*) die "无效数值: ${m}" ;;
+  esac
+  if [ "$m" -lt "$MEM_X_MIN" ]; then
+    die "不能低于安全下限 ${MEM_X_MIN} MiB（纯C模式最低 8 MiB，含Go模式最低 32 MiB）"
+  fi
+  if [ "$m" -gt "$MEM_MAX_MB" ]; then
+    die "超过可用上限 ${MEM_MAX_MB} MiB（宿主机总计 ${MEM_HOST_MB} MiB）"
+  fi
+  apply_mem_limit_mb "$m"
+  if [ "$INIT_SYS" = "systemd" ]; then
+    ok "内存上限已实时生效: MemoryMax=${m}M / MemoryHigh=$((m * 78 / 100))M（systemd 热更新）"
+  else
+    ok "内存上限已写入配置: ${m} MiB（重启面板生效）"
+  fi
+}
+
 do_basic_info() {
   detect_system
   load_configured_port
@@ -1311,6 +1431,8 @@ do_basic_info() {
     printf '  登录密码 : 首次启动自动生成（详见 nos log）\n'
   fi
   printf '  已装模块 : %s (%s)\n' "$(csv_human "$cur_m")" "$cur_m"
+  calc_mem_bounds
+  printf '  内存上限 : %s MiB (可调范围 %s ~ %s MiB，推荐默认 %s MiB)\n' "${MEM_CUR_MB:-${MEM_Y_DEF}(默认)}" "$MEM_X_MIN" "$MEM_MAX_MB" "$MEM_Y_DEF"
   printf '  闲置回落 : %s 秒\n' "$cur_idle"
   printf '  安装目录 : %s   数据目录 : %s\n' "$NANO_DIR" "$NANO_DATA"
   printf '%s=================================================%s\n' "$C_CYAN" "$C_RESET"
@@ -1330,8 +1452,10 @@ do_edit_info_menu() {
     printf '  2. 重置管理员密码\n' >/dev/tty
     printf '  3. 修改绑定域名     (当前: %s)\n' "${cur_dom:-未设置}" >/dev/tty
     printf '  4. 修改闲置回落秒数 (当前: %ss)\n' "$cur_idle" >/dev/tty
+    calc_mem_bounds
+    printf '  5. 自定义内存上限   (当前: %s MiB · 范围 %s~%s)\n' "${MEM_CUR_MB:-${MEM_Y_DEF}(默认)}" "$MEM_X_MIN" "$MEM_MAX_MB" >/dev/tty
     printf '  0. 返回主菜单\n\n' >/dev/tty
-    read_tty "请选择要修改的项 [0-4]："
+    read_tty "请选择要修改的项 [0-5]："
     ec=$(printf '%s' "$REPLY" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     case "$ec" in
       1) NEW_PORT=""; do_set_port ;;
@@ -1360,6 +1484,7 @@ do_edit_info_menu() {
             ;;
         esac
         ;;
+      5) NEW_MEM_MB=""; do_set_mem ;;
       0|'') return 0 ;;
       *) warn "无效序号: ${ec}" ;;
     esac
@@ -1483,6 +1608,7 @@ case "$ACTION" in
   doctor)    do_doctor; exit 0 ;;
   log)       do_log; exit 0 ;;
   set_port)  do_set_port; exit 0 ;;
+  set_mem)   do_set_mem; exit 0 ;;
   passwd)    do_passwd; exit 0 ;;
   update)    do_update; exit 0 ;;
 esac

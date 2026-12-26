@@ -455,18 +455,28 @@ async function poll(){
   applyEnabledMods(st.enabled_modules);
   showApp();
   const isCg=m.mem_scope!=='system';
-  const maxB=m.cgroup_max||67108864,pct=maxB>0?Math.min(100,m.cgroup_cur/maxB*100):0,cpu=(m.cpu_x10/10).toFixed(1);
-  $('tMem').textContent=fmt(m.cgroup_cur);
-  $('hScope').textContent=isCg?'容器内存':'系统内存';
-  $('hMem').textContent=fmt(m.cgroup_cur);$('hMax').textContent=fmt(maxB);$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+  const maxB=m.cgroup_max||67108864,cpu=(m.cpu_x10/10).toFixed(1);
+  if(isCg){
+    const pct=maxB>0?Math.min(100,m.cgroup_cur/maxB*100):0;
+    $('tMem').textContent=fmt(m.cgroup_cur);
+    $('hScope').textContent='容器内存';
+    $('hMem').textContent=fmt(m.cgroup_cur);$('hMax').textContent=fmt(maxB);$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+    memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
+    $('sMem').textContent=fmt(m.cgroup_cur);$('sRss').textContent='C RSS '+fmt(m.self_rss)+' · '+pct.toFixed(1)+'%';$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+  }else{
+    const pct=maxB>0?Math.min(100,m.cgroup_cur/maxB*100):0;
+    $('tMem').textContent=fmt(m.self_rss);
+    $('hScope').textContent='NanoOS 自身 · 整机 '+fmt(m.cgroup_cur);
+    $('hMem').textContent=fmt(m.self_rss);$('hMax').textContent=fmt(maxB);$('hBar').style.width=Math.max(2,Math.min(100,m.self_rss/(64*1048576)*100)).toFixed(1)+'%';
+    memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
+    $('sMem').textContent=fmt(m.self_rss);$('sRss').textContent='整机 '+fmt(m.cgroup_cur)+' / '+fmt(maxB);$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+  }
   $('hCpu').textContent=cpu+'%';$('hDisk').textContent=fmt(m.disk_free);$('hUp').textContent=Math.floor(m.sys_uptime/3600)+'h';
   $('hSite').classList.toggle('hidden',!st.site_ready);
-  memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
 
   const now=Date.now();let rate='';
   if(prevNet&&now>prevT){const dt=(now-prevT)/1000;rate=`↓${fmt(Math.max(0,m.net_rx-prevNet.rx)/dt)}/s ↑${fmt(Math.max(0,m.net_tx-prevNet.tx)/dt)}/s`}
   prevNet={rx:m.net_rx,tx:m.net_tx};prevT=now;
-  $('sMem').textContent=fmt(m.cgroup_cur);$('sRss').textContent='C RSS '+fmt(m.self_rss)+' · '+pct.toFixed(1)+'%';$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
   $('sCpu').textContent=cpu+'%';$('sLoad').textContent='load '+m.load;
   $('sDisk').textContent=fmt(m.disk_free);$('sNet').textContent=rate||`↓${fmt(m.net_rx)} ↑${fmt(m.net_tx)}`;
 
