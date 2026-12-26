@@ -106,6 +106,92 @@ int64_t read_long_file(const char *path) {
     return strtoll(b, NULL, 10);
 }
 
+static int64_t parse_meminfo_bytes(const char *buf, const char *key) {
+    size_t klen = strlen(key);
+    const char *p = buf;
+    while (*p) {
+        if (strncmp(p, key, klen) == 0 && p[klen] == ':') {
+            p += klen + 1;
+            while (*p == ' ' || *p == '\t') p++;
+            return strtoll(p, NULL, 10) * 1024LL;
+        }
+        p = strchr(p, '\n');
+        if (!p) break;
+        p++;
+    }
+    return 0;
+}
+
+/* Read effective memory usage & limit:
+ *   1) cgroup v2 root (/sys/fs/cgroup/memory.{current,max}) for constrained containers
+ *   2) cgroup v2 self path (/proc/self/cgroup -> 0::/...) when capped
+ *   3) cgroup v1 (/sys/fs/cgroup/memory/memory.{usage,limit}_in_bytes) when capped
+ *   4) /proc/meminfo (MemTotal - MemAvailable) fallback for standard Debian/Ubuntu VMs
+ */
+void read_mem_overview(int64_t *cur_out, int64_t *max_out, int *is_cgroup_out) {
+    int64_t cur = read_long_file("/sys/fs/cgroup/memory.current");
+    int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
+    int is_cg = 0;
+
+    if (max > 0 && max < (1LL << 46) && cur > 0) {
+        is_cg = 1;
+    } else {
+        /* Try cgroup v2 self path (systemd slices, nested containers) */
+        char cgbuf[512];
+        if (read_file("/proc/self/cgroup", cgbuf, sizeof cgbuf) > 0) {
+            char *p = strstr(cgbuf, "0::");
+            if (p) {
+                p += 3;
+                char *nl = strpbrk(p, "\r\n");
+                if (nl) *nl = '\0';
+                if (p[0] == '/' && p[1] != '\0') {
+                    char path[640];
+                    snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.current", p);
+                    int64_t c2 = read_long_file(path);
+                    snprintf(path, sizeof path, "/sys/fs/cgroup%s/memory.max", p);
+                    int64_t m2 = read_long_file(path);
+                    if (m2 > 0 && m2 < (1LL << 46) && c2 > 0) {
+                        cur = c2;
+                        max = m2;
+                        is_cg = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if (!is_cg) {
+        /* Try cgroup v1 */
+        int64_t c1 = read_long_file("/sys/fs/cgroup/memory/memory.usage_in_bytes");
+        int64_t m1 = read_long_file("/sys/fs/cgroup/memory/memory.limit_in_bytes");
+        if (m1 > 0 && m1 < (1LL << 46) && c1 > 0) {
+            cur = c1;
+            max = m1;
+            is_cg = 1;
+        }
+    }
+
+    if (!is_cg) {
+        /* Fallback to host /proc/meminfo so standard Debian/Ubuntu VMs never show 0 B */
+        char mi[4096];
+        if (read_file("/proc/meminfo", mi, sizeof mi) > 0) {
+            int64_t total = parse_meminfo_bytes(mi, "MemTotal");
+            int64_t avail = parse_meminfo_bytes(mi, "MemAvailable");
+            if (avail <= 0) {
+                avail = parse_meminfo_bytes(mi, "MemFree") + parse_meminfo_bytes(mi, "Buffers") + parse_meminfo_bytes(mi, "Cached");
+            }
+            if (total > 0) {
+                max = total;
+                cur = (avail >= 0 && avail <= total) ? (total - avail) : 0;
+            }
+        }
+    }
+
+    if (cur_out) *cur_out = cur;
+    if (max_out) *max_out = max;
+    if (is_cgroup_out) *is_cgroup_out = is_cg;
+}
+
 int64_t self_rss_bytes(void) {
     char b[2048];
     if (read_file("/proc/self/status", b, sizeof b) < 0) return 0;

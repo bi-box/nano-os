@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NanoOS</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='none'%3E%3Crect x='2' y='2' width='124' height='124' rx='28' fill='%2309090b' stroke='%2327272a' stroke-width='2'/%3E%3Cpolygon points='64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46' stroke='%23f4f4f5' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='64' cy='64' r='9' fill='%23f4f4f5'/%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#09090c;--dot:rgba(255,255,255,.032);
@@ -41,8 +42,8 @@ a{color:inherit;text-decoration:none}
 /* Login */
 #loginWrap{position:fixed;inset:0;display:grid;place-items:center;padding:24px;z-index:80}
 #login{width:100%;max-width:340px;background:var(--surf);border:1px solid var(--bd);border-radius:22px;padding:34px 28px;box-shadow:var(--hi),var(--sh);backdrop-filter:blur(24px);text-align:center;animation:up .32s cubic-bezier(.22,1,.36,1)}
-.mark{width:34px;height:34px;border-radius:10px;display:inline-grid;place-items:center;background:linear-gradient(145deg,var(--em),var(--ind));color:#fff;box-shadow:0 8px 20px -8px rgba(16,185,129,.55);flex-shrink:0}
-.mark svg{width:17px;height:17px}
+.mark{width:34px;height:34px;border-radius:10px;display:inline-grid;place-items:center;background:#09090b;color:#f4f4f5;border:1px solid #3f3f46;box-shadow:0 6px 18px -8px rgba(0,0,0,.6);flex-shrink:0}
+.mark svg{width:22px;height:22px}
 #login h1{margin:14px 0 4px;font-size:20px;font-weight:700;letter-spacing:-.4px}
 #login p{margin:0 0 22px;color:var(--mu);font-size:13px}
 #login input{width:100%;padding:11px 14px;margin-bottom:12px;background:var(--surf2);color:var(--tx);border:1px solid var(--bd);border-radius:12px;font:inherit;outline:none;text-align:center}
@@ -53,7 +54,7 @@ a{color:inherit;text-decoration:none}
 .top{position:sticky;top:0;z-index:30;backdrop-filter:blur(20px);background:color-mix(in srgb,var(--bg) 76%,transparent);border-bottom:1px solid var(--bd)}
 .top-in{max-width:940px;margin:0 auto;height:58px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand{display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:650;font-size:15px;letter-spacing:-.25px}
-.brand .mark{width:28px;height:28px;border-radius:8px}.brand .mark svg{width:15px;height:15px}
+.brand .mark{width:28px;height:28px;border-radius:8px}.brand .mark svg{width:18px;height:18px}
 .crumb{color:var(--mu);font-weight:450;font-size:14px}
 .top-r{display:flex;align-items:center;gap:8px}
 .stat-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:var(--surf2);border:1px solid var(--bd);font-size:12px;color:var(--mu);cursor:pointer;transition:border-color .15s,color .15s}
@@ -162,7 +163,7 @@ pre.term{background:#0b0c10;color:#dce6f7;border:1px solid var(--bd);border-radi
 </style></head><body>
 
 <div id="loginWrap"><form id="login" onsubmit="return false">
-  <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg></div>
+  <div class="mark" style="width:48px;height:48px;border-radius:14px"><svg viewBox="0 0 128 128" style="width:32px;height:32px" fill="none"><circle cx="64" cy="64" r="46" stroke="#52525b" stroke-width="2" stroke-dasharray="4 8"/><g stroke="#52525b" stroke-width="2.2"><line x1="64" y1="28" x2="64" y2="100"/><line x1="32.8" y1="46" x2="95.2" y2="82"/><line x1="95.2" y1="46" x2="32.8" y2="82"/></g><polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#f4f4f5" stroke-width="5" stroke-linejoin="round"/><g fill="#09090b" stroke="#f4f4f5" stroke-width="4"><circle cx="64" cy="28" r="7.5"/><circle cx="95.2" cy="46" r="7.5"/><circle cx="95.2" cy="82" r="7.5"/><circle cx="64" cy="100" r="7.5"/><circle cx="32.8" cy="82" r="7.5"/><circle cx="32.8" cy="46" r="7.5"/></g><circle cx="64" cy="64" r="14" fill="#09090b" stroke="#a1a1aa" stroke-width="2.5"/><circle cx="64" cy="64" r="6" fill="#f4f4f5"/></svg></div>
   <h1>NanoOS</h1><p>输入密码解锁控制台</p>
   <input id="pw" type="password" placeholder="管理员密码" autocomplete="current-password" autofocus>
   <button id="lbtn" class="pri" style="width:100%;padding:10.5px;border-radius:12px">解锁</button>
@@ -172,7 +173,7 @@ pre.term{background:#0b0c10;color:#dce6f7;border:1px solid var(--bd);border-radi
 <div id="app" class="hidden">
   <header class="top"><div class="top-in">
     <div class="brand" onclick="nav('home')">
-      <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3.3 7 12 12 20.7 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg></div>
+      <div class="mark"><svg viewBox="0 0 128 128" fill="none"><polygon points="64,26 97,45 97,83 64,102 31,83 31,45" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/><g stroke="#71717a" stroke-width="3"><line x1="64" y1="26" x2="64" y2="102"/><line x1="31" y1="45" x2="97" y2="83"/><line x1="97" y1="45" x2="31" y2="83"/></g><circle cx="64" cy="64" r="11" fill="#f4f4f5"/></svg></div>
       <span>NanoOS</span><span class="crumb" id="crumb"></span>
     </div>
     <div class="top-r">
@@ -189,7 +190,7 @@ pre.term{background:#0b0c10;color:#dce6f7;border:1px solid var(--bd);border-radi
       <div class="hero" onclick="nav('sys')">
         <div class="h-main">
           <div class="val mono" id="hMem">-</div>
-          <div class="sub mono"><span>容器内存 / <span id="hMax">64 MiB</span></span></div>
+          <div class="sub mono"><span><span id="hScope">容器内存</span> / <span id="hMax">-</span></span></div>
           <div class="h-bar"><i id="hBar" style="width:2%"></i></div>
         </div>
         <div class="h-nums">
@@ -453,8 +454,10 @@ async function poll(){
   const [st,m]=await Promise.all([api('/api/hub/state'),api('/api/sys/metrics')]);
   applyEnabledMods(st.enabled_modules);
   showApp();
-  const maxB=m.cgroup_max||67108864,pct=Math.min(100,m.cgroup_cur/maxB*100),cpu=(m.cpu_x10/10).toFixed(1);
+  const isCg=m.mem_scope!=='system';
+  const maxB=m.cgroup_max||67108864,pct=maxB>0?Math.min(100,m.cgroup_cur/maxB*100):0,cpu=(m.cpu_x10/10).toFixed(1);
   $('tMem').textContent=fmt(m.cgroup_cur);
+  $('hScope').textContent=isCg?'容器内存':'系统内存';
   $('hMem').textContent=fmt(m.cgroup_cur);$('hMax').textContent=fmt(maxB);$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
   $('hCpu').textContent=cpu+'%';$('hDisk').textContent=fmt(m.disk_free);$('hUp').textContent=Math.floor(m.sys_uptime/3600)+'h';
   $('hSite').classList.toggle('hidden',!st.site_ready);

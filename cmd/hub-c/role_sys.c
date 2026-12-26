@@ -83,8 +83,9 @@ static void read_net_totals(uint64_t *rx, uint64_t *tx) {
 }
 
 static void handle_metrics(int fd) {
-    int64_t cur = read_long_file("/sys/fs/cgroup/memory.current");
-    int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
+    int64_t cur = 0, max = 0;
+    int is_cg = 0;
+    read_mem_overview(&cur, &max, &is_cg);
     int64_t high = read_long_file("/sys/fs/cgroup/memory.high");
     char mstat[4096] = "", mev[512] = "", load[128] = "", up[64] = "";
     (void)read_file("/sys/fs/cgroup/memory.stat", mstat, sizeof mstat);
@@ -107,12 +108,13 @@ static void handle_metrics(int fd) {
     json_escape(load, load_esc, sizeof load_esc);
     char out[2048];
     snprintf(out, sizeof out,
-        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"self_rss\":%lld,\"cpu_x10\":%d,"
+        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"mem_scope\":\"%s\",\"self_rss\":%lld,\"cpu_x10\":%d,"
         "\"cgroup_cur\":%lld,\"cgroup_max\":%lld,\"cgroup_high\":%lld,"
         "\"anon\":%lld,\"file\":%lld,\"dirty\":%lld,\"shmem\":%lld,\"slab\":%lld,"
         "\"ev_high\":%lld,\"ev_max\":%lld,\"ev_oom\":%lld,\"ev_oom_kill\":%lld,"
         "\"disk_total\":%llu,\"disk_free\":%llu,\"net_rx\":%llu,\"net_tx\":%llu,"
         "\"load\":\"%s\",\"sys_uptime\":%lld,\"panel_uptime\":%lld,\"self_pid\":%d}",
+        is_cg ? "cgroup" : "system",
         (long long)self_rss_bytes(), read_cpu_pct_x10(),
         (long long)cur, (long long)max, (long long)high,
         (long long)parse_kv_line(mstat, "anon"),

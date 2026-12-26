@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NanoEngine · 纳米工程</title>
+<title>NanoOS · 纳米工程</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='none'%3E%3Crect x='2' y='2' width='124' height='124' rx='28' fill='%2309090b' stroke='%2327272a' stroke-width='2'/%3E%3Cpolygon points='64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46' stroke='%23f4f4f5' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='64' cy='64' r='9' fill='%23f4f4f5'/%3E%3C/svg%3E">
 <style>
 :root {
   --bg: #0a0a0d; --bg2: #121217;
@@ -55,7 +56,8 @@ code { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Consolas, mo
 .layout { display: flex; min-height: 100vh; }
 .sidebar { width: 210px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 18px 12px 14px; background: var(--panel); border-right: 1px solid var(--border); backdrop-filter: blur(18px); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 6px 18px; font-weight: 680; font-size: 15px; letter-spacing: -.25px; }
-.brand-logo { width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: 14px; background: linear-gradient(145deg, var(--accent), #818cf8); color: #fff; box-shadow: 0 6px 18px -6px rgba(16,185,129,.5); }
+.brand-logo { width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; background: #09090b; color: #f4f4f5; border: 1px solid #3f3f46; box-shadow: var(--sh); }
+.brand-logo svg { width: 20px; height: 20px; }
 .brand-text { line-height: 1.2; min-width: 0; }
 .brand-text > span { color: var(--muted); font-weight: 500; }
 .brand small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px; font-family: ui-monospace, Consolas, monospace; }
@@ -150,7 +152,7 @@ pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; 
 
 <div id="loginView" class="login-wrap hidden">
   <form class="login-card" id="loginForm" style="text-align:center">
-    <div class="brand-logo" style="margin:0 auto 12px">N</div>
+    <div class="brand-logo" style="width:44px;height:44px;border-radius:12px;margin:0 auto 12px"><svg viewBox="0 0 128 128" style="width:28px;height:28px" fill="none"><polygon points="64,26 97,45 97,83 64,102 31,83 31,45" stroke="#f4f4f5" stroke-width="6.5" stroke-linejoin="round"/><g stroke="#71717a" stroke-width="2.6"><line x1="64" y1="26" x2="64" y2="102"/><line x1="31" y1="45" x2="97" y2="83"/><line x1="97" y1="45" x2="31" y2="83"/></g><circle cx="64" cy="64" r="11" fill="#f4f4f5"/></svg></div>
     <h2 style="margin:0 0 4px;font-size:19px">NanoOS</h2>
     <p class="muted" style="margin:0 0 18px">输入密码解锁控制台</p>
     <input type="password" id="loginPw" placeholder="管理员密码" autocomplete="current-password" required autofocus style="text-align:center">
@@ -161,7 +163,7 @@ pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; 
 
 <div id="appView" class="layout hidden">
   <aside class="sidebar">
-    <div class="brand"><div class="brand-logo">N</div><div class="brand-text">NanoOS<small>v<span id="verText">0.4</span></small></div></div>
+    <div class="brand"><div class="brand-logo"><svg viewBox="0 0 128 128" fill="none"><polygon points="64,26 97,45 97,83 64,102 31,83 31,45" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/><g stroke="#71717a" stroke-width="3"><line x1="64" y1="26" x2="64" y2="102"/><line x1="31" y1="45" x2="97" y2="83"/><line x1="97" y1="45" x2="31" y2="83"/></g><circle cx="64" cy="64" r="11" fill="#f4f4f5"/></svg></div><div class="brand-text">NanoOS<small>v<span id="verText">0.4</span></small></div></div>
     <button class="nav-item active" data-page="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>概览</button>
     <button class="nav-item" data-page="tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 1.9"/></svg>定时任务</button>
     <button class="nav-item" data-page="runs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>运行日志</button>

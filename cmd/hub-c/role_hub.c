@@ -20,13 +20,14 @@ static int guarded_files_upload(const char *method, const char *path) {
 
 static int all_c_handler(int fd, const req_t *r) {
     if (strcmp(r->method, "GET") == 0 && strcmp(r->path, "/api/hub/state") == 0) {
-        int64_t cur = read_long_file("/sys/fs/cgroup/memory.current");
-        int64_t max = read_long_file("/sys/fs/cgroup/memory.max");
+        int64_t cur = 0, max = 0;
+        int is_cg = 0;
+        read_mem_overview(&cur, &max, &is_cg);
         char em_esc[256];
         json_escape(enabled_modules_str(), em_esc, sizeof em_esc);
         char b[3072];
         snprintf(b, sizeof b,
-            "{\"version\":\"" NANO_VERSION "\",\"engine\":\"nano-os-c\",\"enabled_modules\":\"%s\",\"uptime_sec\":%lld,\"active\":\"\","
+            "{\"version\":\"" NANO_VERSION "\",\"engine\":\"nano-os-c\",\"enabled_modules\":\"%s\",\"mem_scope\":\"%s\",\"uptime_sec\":%lld,\"active\":\"\","
             "\"idle_sec\":%lld,\"hub_rss_bytes\":%lld,\"cgroup_current\":%lld,"
             "\"cgroup_max\":%lld,\"next_wake_unix\":%lld,\"wake_runs\":%lld,"
             "\"shortlink_count\":%d,\"site_ready\":%s,\"modules\":["
@@ -41,7 +42,7 @@ static int all_c_handler(int fd, const req_t *r) {
             "{\"key\":\"ops\",\"tier\":\"go\",\"name\":\"运维网络\",\"desc\":\"Uptime / DDNS / TCP 路由与端口矩阵 / 测速 / S3 备份 / 隧道\"},"
             "{\"key\":\"studio\",\"tier\":\"go\",\"name\":\"内容与插件\",\"desc\":\"流式 RSS / YCbCr 图片工坊 / Webhook / CLI 插件 / TG Bot\"},"
             "{\"key\":\"full\",\"tier\":\"go\",\"name\":\"全功能工作台\",\"desc\":\"单进程全 20+ 模块同屏一站式运行\"}]}",
-            em_esc,
+            em_esc, is_cg ? "cgroup" : "system",
             (long long)hub_uptime_sec(), (long long)g_idle_sec, (long long)self_rss_bytes(),
             (long long)cur, (long long)max, (long long)read_next_wake(), (long long)wake_runs_count(),
             count_shortlinks(), site_is_ready() ? "true" : "false");
