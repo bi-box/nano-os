@@ -84,13 +84,17 @@ type StreamPlan struct {
 	AcceptRanges  string
 	IsMux         bool
 
-	body  io.ReadCloser
-	muxFn func(ctx context.Context, w io.Writer) (int64, error)
+	body   io.Reader
+	closer io.Closer
+	muxFn  func(ctx context.Context, w io.Writer) (int64, error)
 }
 
 func (p *StreamPlan) Close() {
-	if p.body != nil {
-		_ = p.body.Close()
+	if p.closer != nil {
+		_ = p.closer.Close()
+		p.closer = nil
+	} else if c, ok := p.body.(io.Closer); ok {
+		_ = c.Close()
 	}
 }
 
@@ -100,6 +104,9 @@ func (p *StreamPlan) Stream(ctx context.Context, w io.Writer) (int64, error) {
 		return p.muxFn(ctx, w)
 	}
 	defer p.Close()
+	if p.body == nil {
+		return 0, nil
+	}
 	buf := make([]byte, 32*1024)
 	cw := &countingWriter{w: w}
 	_, err := io.CopyBuffer(cw, p.body, buf)
@@ -414,9 +421,64 @@ func (s *Service) parseGenericHTTP(ctx context.Context, rawURL string) (*MediaIn
 	return info, nil
 }
 
+// parseHTTPByteRange parses a single HTTP byte-range header ("bytes=start-", "bytes=start-end",
+// or "bytes=-suffix") against total bytes.
+func parseHTTPByteRange(hdr string, total int64) (start, end int64, ok, unsatisfiable bool) {
+	hdr = strings.TrimSpace(hdr)
+	if hdr == "" || total <= 0 {
+		return 0, 0, false, false
+	}
+	if !strings.HasPrefix(hdr, "bytes=") {
+		return 0, 0, false, false
+	}
+	spec := strings.TrimSpace(strings.TrimPrefix(hdr, "bytes="))
+	if strings.Contains(spec, ",") {
+		spec = strings.TrimSpace(strings.SplitN(spec, ",", 2)[0])
+	}
+	parts := strings.SplitN(spec, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, false, false
+	}
+	sStr, eStr := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	if sStr == "" {
+		// Suffix range: bytes=-N
+		suf, err := strconv.ParseInt(eStr, 10, 64)
+		if err != nil || suf <= 0 {
+			return 0, 0, false, true
+		}
+		if suf >= total {
+			return 0, total - 1, true, false
+		}
+		return total - suf, total - 1, true, false
+	}
+	st, err := strconv.ParseInt(sStr, 10, 64)
+	if err != nil || st < 0 {
+		return 0, 0, false, true
+	}
+	if st >= total {
+		return 0, 0, false, true
+	}
+	if eStr == "" {
+		return st, total - 1, true, false
+	}
+	en, err := strconv.ParseInt(eStr, 10, 64)
+	if err != nil || en < st {
+		return 0, 0, false, true
+	}
+	if en >= total {
+		en = total - 1
+	}
+	return st, en, true, false
+}
+
 // OpenStream prepares a stream for the given option ID. For single-stream options it opens
 // the upstream connection immediately (passing through clientRange for seeking).
 func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange string) (*StreamPlan, error) {
+	return s.OpenStreamAt(ctx, input, optID, clientRange, 0)
+}
+
+// OpenStreamAt prepares a stream starting at optional startSec (used for live DASH mux seeking via sidx).
+func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange string, startSec float64) (*StreamPlan, error) {
 	rawURL := ExtractURL(input)
 	site, id := ClassifyURL(rawURL)
 	info := s.cacheGet(site, id, rawURL)
@@ -430,6 +492,9 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 	plan, ok := info.plans[optID]
 	if !ok {
 		return nil, fmt.Errorf("option %q not found for this video (re-parse URL)", optID)
+	}
+	if startSec < 0 {
+		startSec = 0
 	}
 
 	switch planContentKind(info, optID) {
@@ -446,6 +511,7 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 			ContentType:   "video/mp4",
 			StatusCode:    http.StatusOK,
 			ContentLength: -1,
+			AcceptRanges:  "none",
 			IsMux:         true,
 		}
 		sp.muxFn = func(mctx context.Context, w io.Writer) (int64, error) {
@@ -456,6 +522,7 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 					Client:     client,
 					Video:      mp4.Source{URL: vu, Header: plan.headers},
 					DurationMs: durMs,
+					StartSec:   startSec,
 				}
 				if len(aURLs) > 0 {
 					mo.Audio = &mp4.Source{URL: aURLs[0], Header: plan.headers}
@@ -489,6 +556,7 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 			ContentType:   "video/mp2t",
 			StatusCode:    http.StatusOK,
 			ContentLength: -1,
+			AcceptRanges:  "none",
 			IsMux:         true,
 		}
 		sp.muxFn = func(mctx context.Context, w io.Writer) (int64, error) {
@@ -504,35 +572,79 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 		}
 		// Bilibili DASH single streams (.m4s) reject plain GET/open-ended ranges, and YouTube
 		// ANDROID 20.x googlevideo URLs answer 403 to any Range > 1 MiB, open-ended Range, or
-		// plain GET. Use the 1 MiB closed-range reader for both, honoring client Range start offsets.
+		// plain GET. Use the 1 MiB closed-range reader for both, honoring full HTTP Range semantics
+		// (start-, start-end, -suffix, 416).
 		kind := planContentKind(info, optID)
 		if info.Site == "youtube" || (info.Site == "bilibili" && (kind == "aonly" || kind == "vonly")) {
-			var startOffset int64
+			hintTotal := plan.sizeHint
+			var reqStart, reqEnd int64
+			hasRange, badRange := false, false
 			if clientRange != "" {
-				if spec := strings.TrimPrefix(clientRange, "bytes="); spec != clientRange {
-					if n, err := strconv.ParseInt(strings.SplitN(spec, "-", 2)[0], 10, 64); err == nil && n >= 0 {
-						startOffset = n
+				if hintTotal > 0 {
+					reqStart, reqEnd, hasRange, badRange = parseHTTPByteRange(clientRange, hintTotal)
+					if badRange {
+						return &StreamPlan{
+							Filename:      plan.filename,
+							ContentType:   plan.contentType,
+							StatusCode:    http.StatusRequestedRangeNotSatisfiable,
+							ContentLength: 0,
+							ContentRange:  fmt.Sprintf("bytes */%d", hintTotal),
+							AcceptRanges:  "bytes",
+						}, nil
+					}
+				} else if spec := strings.TrimPrefix(strings.TrimSpace(clientRange), "bytes="); spec != strings.TrimSpace(clientRange) {
+					if n, err := strconv.ParseInt(strings.TrimSpace(strings.SplitN(spec, "-", 2)[0]), 10, 64); err == nil && n >= 0 {
+						reqStart = n
+						reqEnd = -1
+						hasRange = true
 					}
 				}
 			}
 			var lastErr error
 			for _, u := range urls {
-				rr, total, err := mp4.OpenRangeReaderFrom(ctx, client, u, plan.headers, 0, startOffset)
+				rr, total, err := mp4.OpenRangeReaderFrom(ctx, client, u, plan.headers, 0, reqStart)
 				if err != nil {
 					lastErr = err
 					continue
 				}
+				if clientRange != "" && hintTotal <= 0 && total > 0 {
+					var okR bool
+					reqStart, reqEnd, okR, badRange = parseHTTPByteRange(clientRange, total)
+					if badRange {
+						_ = rr.Close()
+						return &StreamPlan{
+							Filename:      plan.filename,
+							ContentType:   plan.contentType,
+							StatusCode:    http.StatusRequestedRangeNotSatisfiable,
+							ContentLength: 0,
+							ContentRange:  fmt.Sprintf("bytes */%d", total),
+							AcceptRanges:  "bytes",
+						}, nil
+					}
+					if okR && reqStart != 0 {
+						_ = rr.Close()
+						rr, total, err = mp4.OpenRangeReaderFrom(ctx, client, u, plan.headers, 0, reqStart)
+						if err != nil {
+							lastErr = err
+							continue
+						}
+					}
+					hasRange = okR
+				}
 				st := http.StatusOK
 				cr := ""
 				clen := total
-				if clientRange != "" {
-					st = http.StatusPartialContent
-					clen = total - startOffset
-					if clen < 0 {
-						clen = 0
+				var body io.Reader = rr
+				if hasRange && total > 0 {
+					end := reqEnd
+					if end < 0 || end >= total {
+						end = total - 1
 					}
-					if total > startOffset {
-						cr = fmt.Sprintf("bytes %d-%d/%d", startOffset, total-1, total)
+					st = http.StatusPartialContent
+					clen = end - reqStart + 1
+					cr = fmt.Sprintf("bytes %d-%d/%d", reqStart, end, total)
+					if clen < total-reqStart {
+						body = io.LimitReader(rr, clen)
 					}
 				}
 				return &StreamPlan{
@@ -542,7 +654,8 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 					ContentLength: clen,
 					ContentRange:  cr,
 					AcceptRanges:  "bytes",
-					body:          rr,
+					body:          body,
+					closer:        rr,
 				}, nil
 			}
 			return nil, fmt.Errorf("all source URLs failed: %w", lastErr)

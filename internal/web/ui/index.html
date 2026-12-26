@@ -1169,7 +1169,11 @@ async function saveTask(id) {
 window.saveTask = saveTask;
 
 function openModal(html) { el('modalContent').innerHTML = html; el('modalBg').classList.remove('hidden'); }
-function closeModal() { el('modalBg').classList.add('hidden'); el('modalContent').innerHTML = ''; }
+function closeModal() {
+  el('modalContent').querySelectorAll('video,audio').forEach(m => { try { m.pause(); m.removeAttribute('src'); m.load(); } catch (_) {} });
+  el('modalBg').classList.add('hidden');
+  el('modalContent').innerHTML = '';
+}
 window.closeModal = closeModal;
 
 // Runs & live log streaming
@@ -1447,7 +1451,7 @@ async function parseDL() {
           <td class="muted">${esc(o.note || '')}</td>
           <td><div class="row" style="gap:5px">
             <a class="btn sm primary" href="/api/dl/stream?url=${encodeURIComponent(info.page_url || url)}&id=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">⬇ 直接下载</a>
-            <button class="sm" onclick="previewDL('${esc(o.id)}')">预览</button>
+            <button class="sm" onclick="previewDL('${esc(o.id)}','${esc(o.kind || '')}')">预览</button>
             <button class="sm" onclick="saveDL('${esc(o.id)}')">存盘</button>
             <button class="sm" onclick="pushDL('${esc(o.id)}','webdav')">☁️ WebDAV</button>
             <button class="sm" onclick="pushDL('${esc(o.id)}','s3')">☁️ S3</button>
@@ -1462,10 +1466,36 @@ async function parseDL() {
 }
 window.parseDL = parseDL;
 
-function previewDL(optId) {
+function fmtSec(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h > 0 ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(sec).padStart(2, '0');
+}
+function previewDL(optId, kind) {
   const pageUrl = (lastDLInfo && lastDLInfo.page_url) || el('dlUrl').value;
-  const src = `/api/dl/stream?inline=1&url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(optId)}`;
-  openModal(`<h3 style="margin-top:0">实时流预览</h3><p class="muted">流由小鸡实时合并/转发，暂停或关闭窗口即自动停止上游拉流。</p><video controls autoplay style="width:100%;max-height:65vh;background:#000;border-radius:10px" src="${src}"></video>`);
+  const dur = (lastDLInfo && lastDLInfo.duration_sec) || 0;
+  const baseSrc = `/api/dl/stream?inline=1&url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(optId)}`;
+  const isMux = kind === 'mux' || optId.startsWith('mux:');
+  const seekBar = (isMux && dur > 0) ? `
+    <div style="margin-top:10px;display:flex;align-items:center;gap:10px">
+      <span class="muted mono" id="pvSeekCur" style="min-width:46px">00:00</span>
+      <input type="range" id="pvSeek" min="0" max="${Math.max(1, dur - 1)}" value="0" step="1" style="flex:1">
+      <span class="muted mono" style="min-width:46px;text-align:right">${fmtSec(dur)}</span>
+    </div>
+    <p class="muted" style="margin:6px 0 0;font-size:12px">实时合并流无原生总字节长度；拖动上方滑块可按 DASH 关键帧秒跳（0 占盘）。</p>` : '';
+  openModal(`<h3 style="margin-top:0">实时流预览</h3><p class="muted">流由小鸡实时合并/转发，暂停或关闭窗口即自动停止上游拉流。</p><video id="pvVideo" controls autoplay style="width:100%;max-height:65vh;background:#000;border-radius:10px" src="${baseSrc}"></video>${seekBar}`);
+  if (isMux && dur > 0) {
+    const sk = el('pvSeek'), lbl = el('pvSeekCur'), vid = el('pvVideo');
+    if (sk && lbl && vid) {
+      sk.oninput = () => { lbl.textContent = fmtSec(Number(sk.value)); };
+      sk.onchange = () => {
+        const t = Number(sk.value) || 0;
+        lbl.textContent = fmtSec(t);
+        vid.src = t > 0 ? `${baseSrc}&t=${t}` : baseSrc;
+        vid.play().catch(() => {});
+      };
+    }
+  }
 }
 window.previewDL = previewDL;
 async function saveDL(optId) {

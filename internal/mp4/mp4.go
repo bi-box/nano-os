@@ -217,11 +217,9 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 	parts = append(parts, others...)
 	moovOut := wrapBox("moov", parts...)
 
-	if len(vFTYP) == 0 {
-		vFTYP = buildDefaultFTYP()
-	}
-	out := make([]byte, 0, len(vFTYP)+len(moovOut))
-	out = append(out, vFTYP...)
+	outFTYP := normalizeFTYP(vFTYP)
+	out := make([]byte, 0, len(outFTYP)+len(moovOut))
+	out = append(out, outFTYP...)
 	out = append(out, moovOut...)
 	return out, nil
 }
@@ -401,7 +399,7 @@ func boxHeader(b []byte) (typ [4]byte, hdr, size int, ok bool) {
 	return typ, hdr, int(sz), true
 }
 
-func patchFragmentHeadInto(dst, head []byte, trackID uint32, seq uint32) ([]byte, error) {
+func patchFragmentHeadInto(dst, head []byte, trackID uint32, seq uint32, dtsShift uint64) ([]byte, error) {
 	pos := 0
 	patched := false
 	for pos < len(head) {
@@ -413,7 +411,7 @@ func patchFragmentHeadInto(dst, head []byte, trackID uint32, seq uint32) ([]byte
 		pos += size
 		if isBoxType(typ, "moof") {
 			var err error
-			dst, err = patchMoofInto(dst, raw, trackID, seq)
+			dst, err = patchMoofInto(dst, raw, trackID, seq, dtsShift)
 			if err != nil {
 				return dst, err
 			}
@@ -429,7 +427,7 @@ func patchFragmentHeadInto(dst, head []byte, trackID uint32, seq uint32) ([]byte
 }
 
 // patchMoofInto appends moof with mfhd.sequence_number=seq and normalized traf children to dst.
-func patchMoofInto(dst, raw []byte, trackID uint32, seq uint32) ([]byte, error) {
+func patchMoofInto(dst, raw []byte, trackID uint32, seq uint32, dtsShift uint64) ([]byte, error) {
 	_, hdr, size, ok := boxHeader(raw)
 	if !ok {
 		return dst, errors.New("mp4: invalid moof")
@@ -455,7 +453,7 @@ func patchMoofInto(dst, raw []byte, trackID uint32, seq uint32) ([]byte, error) 
 			binary.BigEndian.PutUint32(dst[off+chdr+4:off+chdr+8], seq)
 		case isBoxType(typ, "traf"):
 			var err error
-			dst, err = patchTrafInto(dst, child, trackID)
+			dst, err = patchTrafInto(dst, child, trackID, dtsShift)
 			if err != nil {
 				return dst, err
 			}
@@ -468,8 +466,8 @@ func patchMoofInto(dst, raw []byte, trackID uint32, seq uint32) ([]byte, error) 
 }
 
 // patchTrafInto appends traf with tfhd.track_ID=trackID and base-data-offset normalized to
-// default-base-is-moof, adjusting trun.data_offset when the 4-byte base offset is dropped.
-func patchTrafInto(dst, raw []byte, trackID uint32) ([]byte, error) {
+// default-base-is-moof, adjusting trun.data_offset when the 8-byte base_data_offset is dropped.
+func patchTrafInto(dst, raw []byte, trackID uint32, dtsShift uint64) ([]byte, error) {
 	_, hdr, size, ok := boxHeader(raw)
 	if !ok {
 		return dst, errors.New("mp4: invalid traf")
@@ -489,10 +487,10 @@ func patchTrafInto(dst, raw []byte, trackID uint32) ([]byte, error) {
 			}
 			flags := uint32(p[1])<<16 | uint32(p[2])<<8 | uint32(p[3])
 			if flags&0x000001 != 0 {
-				if len(p) < 12 {
+				if len(p) < 16 {
 					return dst, errors.New("mp4: short tfhd with base-data-offset")
 				}
-				delta = -4
+				delta = -8
 			}
 			break
 		}
@@ -518,7 +516,7 @@ func patchTrafInto(dst, raw []byte, trackID uint32) ([]byte, error) {
 			dst = append(dst, 0, 0, 0, 0, 't', 'f', 'h', 'd')
 			dst = append(dst, p[:8]...)
 			if flags&0x000001 != 0 {
-				dst = append(dst, p[12:]...)
+				dst = append(dst, p[16:]...)
 			} else {
 				dst = append(dst, p[8:]...)
 			}
@@ -542,6 +540,9 @@ func patchTrafInto(dst, raw []byte, trackID uint32) ([]byte, error) {
 		default:
 			dst = append(dst, child...)
 		}
+	}
+	if dtsShift > 0 {
+		rebaseTFDTInto(dst[start+8:], dtsShift)
 	}
 	binary.BigEndian.PutUint32(dst[start:start+4], uint32(len(dst)-start))
 	return dst, nil
@@ -587,7 +588,7 @@ func fragmentTimingBytes(moofRaw []byte, timescale uint32, fallbackDTS uint64) (
 					flags := uint32(tp[1])<<16 | uint32(tp[2])<<8 | uint32(tp[3])
 					off := 8
 					if flags&0x000001 != 0 {
-						off += 4
+						off += 8
 					}
 					if flags&0x000002 != 0 {
 						off += 4
@@ -669,6 +670,7 @@ type MuxOptions struct {
 	Video      Source
 	Audio      *Source // nil = video-only stream (rewritten cleanly)
 	DurationMs int64
+	StartSec   float64 // optional seek target using upstream DASH sidx box
 }
 
 type fragment struct {
@@ -680,9 +682,10 @@ type fragment struct {
 }
 
 type initMsg struct {
-	ftyp []byte
-	moov []byte
-	err  error
+	ftyp      []byte
+	moov      []byte
+	actualPTS float64
+	err       error
 }
 
 // logicalStream counts exact bytes consumed logically (wrapping a shared bufio.Reader).
@@ -702,6 +705,7 @@ type trackStream struct {
 	trackID   uint32
 	timescale uint32
 	nextDTS   uint64
+	dtsShift  uint64
 	ls        *logicalStream
 	initCh    chan initMsg
 	fragCh    chan *fragment
@@ -717,7 +721,7 @@ type trackStream struct {
 	ackCh   chan struct{}
 }
 
-func startTrack(parentCtx context.Context, client *http.Client, src Source, trackID uint32) *trackStream {
+func startTrack(parentCtx context.Context, client *http.Client, src Source, trackID uint32, seekSec float64) *trackStream {
 	ctx, cancel := context.WithCancel(parentCtx)
 	tr := &trackStream{
 		trackID: trackID,
@@ -727,7 +731,7 @@ func startTrack(parentCtx context.Context, client *http.Client, src Source, trac
 		ackCh:   make(chan struct{}, 1),
 	}
 	tr.frag.ack = tr.ackCh
-	go tr.run(ctx, client, src)
+	go tr.run(ctx, client, src, seekSec)
 	return tr
 }
 
@@ -769,7 +773,7 @@ func readBoxHead(ts *logicalStream, totalBytes int64, hdrBuf []byte) (boxHead, e
 	return boxHead{typ: typ, hdrBytes: hdr, payloadLn: sz - uint64(len(hdr)), knownLen: true}, nil
 }
 
-func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source) {
+func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source, seekSec float64) {
 	defer close(tr.fragCh)
 	defer tr.cancel()
 
@@ -778,7 +782,11 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 		tr.initCh <- initMsg{err: err}
 		return
 	}
-	defer rr.Close()
+	defer func() {
+		if rr != nil {
+			_ = rr.Close()
+		}
+	}()
 
 	ts := &logicalStream{r: bufio.NewReaderSize(rr, 64*1024)}
 	tr.ls = ts
@@ -845,7 +853,54 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source)
 		tsScale = 1000
 	}
 	tr.timescale = tsScale
-	tr.initCh <- initMsg{ftyp: ftypRaw, moov: moovRaw}
+
+	var actualPTS float64
+	if seekSec > 0 {
+		// Look ahead for a Segment Index ('sidx') box right after moov (skipping styp/free/skip).
+		for {
+			bh, err := readBoxHead(ts, totalBytes, tr.hdrBuf[:])
+			if err != nil || !bh.knownLen {
+				break
+			}
+			if isBoxType(bh.typ, "sidx") && bh.payloadLn <= 1<<20 {
+				body := make([]byte, bh.payloadLn)
+				if _, rerr := io.ReadFull(ts, body); rerr == nil {
+					if tbl, perr := parseSIDX(body, ts.off); perr == nil {
+						if seg, ok := tbl.lookup(seekSec); ok && seg.offset > 0 {
+							rr2, total2, oerr := OpenRangeReaderFrom(ctx, client, src.URL, src.Header, 0, seg.offset)
+							if oerr == nil {
+								_ = rr.Close()
+								rr = rr2
+								totalBytes = total2
+								ts = &logicalStream{r: bufio.NewReaderSize(rr, 64*1024), off: seg.offset}
+								tr.ls = ts
+								tr.nextDTS = seg.dts
+								tr.dtsShift = seg.dts
+								actualPTS = seg.ptsSec
+							}
+						}
+					}
+				}
+				break
+			}
+			if isBoxType(bh.typ, "moof") || isBoxType(bh.typ, "mdat") {
+				// No sidx before media data: fall back to streaming from byte 0.
+				rr2, total2, oerr := OpenRangeReader(ctx, client, src.URL, src.Header, 0)
+				if oerr == nil {
+					_ = rr.Close()
+					rr = rr2
+					totalBytes = total2
+					ts = &logicalStream{r: bufio.NewReaderSize(rr, 64*1024)}
+					tr.ls = ts
+				}
+				break
+			}
+			if bh.payloadLn > 1<<20 || tr.discardN(ts, int64(bh.payloadLn)) != nil {
+				break
+			}
+		}
+	}
+	tr.initCh <- initMsg{ftyp: ftypRaw, moov: moovRaw, actualPTS: actualPTS}
 
 	// Phase 2: stream [moof (+small boxes)] + mdat fragments one at a time with ack handshake.
 	for {
@@ -1040,11 +1095,11 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	vTr := startTrack(ctx, client, opt.Video, 1)
+	vTr := startTrack(ctx, client, opt.Video, 1, opt.StartSec)
 	defer vTr.cancel()
 	var aTr *trackStream
-	if opt.Audio != nil && opt.Audio.URL != "" {
-		aTr = startTrack(ctx, client, *opt.Audio, 2)
+	if opt.Audio != nil && opt.Audio.URL != "" && opt.StartSec <= 0 {
+		aTr = startTrack(ctx, client, *opt.Audio, 2, 0)
 		defer aTr.cancel()
 	}
 
@@ -1053,7 +1108,15 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 		return 0, fmt.Errorf("video init: %w", err)
 	}
 	var aMoov []byte
-	if aTr != nil {
+	if opt.Audio != nil && opt.Audio.URL != "" {
+		if aTr == nil {
+			aSeek := opt.StartSec
+			if vInit.actualPTS > 0 {
+				aSeek = vInit.actualPTS
+			}
+			aTr = startTrack(ctx, client, *opt.Audio, 2, aSeek)
+			defer aTr.cancel()
+		}
 		aInit, err := aTr.nextInit(ctx)
 		if err != nil {
 			return 0, fmt.Errorf("audio init: %w", err)
@@ -1061,7 +1124,16 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 		aMoov = aInit.moov
 	}
 
-	mergedInit, err := BuildInitSegment(vInit.ftyp, vInit.moov, aMoov, opt.DurationMs)
+	effDurMs := opt.DurationMs
+	if effDurMs > 0 && vInit.actualPTS > 0 {
+		rem := effDurMs - int64(vInit.actualPTS*1000)
+		if rem > 0 {
+			effDurMs = rem
+		} else {
+			effDurMs = 0
+		}
+	}
+	mergedInit, err := BuildInitSegment(vInit.ftyp, vInit.moov, aMoov, effDurMs)
 	if err != nil {
 		return 0, err
 	}
@@ -1086,7 +1158,7 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 
 	writeExact := func(tr *trackStream, frag *fragment) error {
 		var err error
-		headBuf, err = patchFragmentHeadInto(headBuf[:0], frag.rawHead, tr.trackID, seq)
+		headBuf, err = patchFragmentHeadInto(headBuf[:0], frag.rawHead, tr.trackID, seq, tr.dtsShift)
 		if err != nil {
 			return err
 		}

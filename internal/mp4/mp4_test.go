@@ -46,9 +46,11 @@ func buildTestMoov(timescale uint32) []byte {
 func buildTestMoof(seq uint32, trackID uint32, tfdtTicks uint64, durUnits uint32, absBaseOffset uint64) []byte {
 	mfhd := wrapBox("mfhd", verFlags(0, 0), u32(seq))
 
-	// tfhd: base-data-offset-present (0x1) | default-sample-duration-present (0x8)
+	// tfhd: base-data-offset-present (0x1, 8-byte uint64 per ISO/IEC 14496-12) | default-sample-duration-present (0x8)
 	tfhdP := append(verFlags(0, 0x9), u32(trackID)...)
-	tfhdP = append(tfhdP, u32(uint32(absBaseOffset))...)
+	bdo := make([]byte, 8)
+	binary.BigEndian.PutUint64(bdo, absBaseOffset)
+	tfhdP = append(tfhdP, bdo...)
 	tfhdP = append(tfhdP, u32(durUnits)...)
 	tfhd := wrapBox("tfhd", tfhdP)
 

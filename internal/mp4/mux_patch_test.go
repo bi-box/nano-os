@@ -163,7 +163,7 @@ func TestPatchFragmentHeadIntoZeroAllocAndValid(t *testing.T) {
 	var dst []byte
 	allocs := testing.AllocsPerRun(100, func() {
 		var err error
-		dst, err = patchFragmentHeadInto(dst[:0], head, 2, 42)
+		dst, err = patchFragmentHeadInto(dst[:0], head, 2, 42, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,9 +171,9 @@ func TestPatchFragmentHeadIntoZeroAllocAndValid(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("patchFragmentHeadInto allocated %v times/op, want 0", allocs)
 	}
-	// Base-data-offset flag removal shrinks tfhd by 4 bytes.
-	if len(dst) != len(head)-4 {
-		t.Fatalf("patched head length %d, want %d", len(dst), len(head)-4)
+	// Base-data-offset flag removal shrinks tfhd by 8 bytes (uint64 per ISO/IEC 14496-12).
+	if len(dst) != len(head)-8 {
+		t.Fatalf("patched head length %d, want %d", len(dst), len(head)-8)
 	}
 	top, err := ParseBoxes(dst)
 	if err != nil || len(top) != 2 || top[0].Type != "moof" || top[1].Type != "free" {
@@ -189,8 +189,8 @@ func TestPatchFragmentHeadIntoZeroAllocAndValid(t *testing.T) {
 		t.Fatalf("trackID=%d want 2", got)
 	}
 	trun, _, _ := findChild(traf, "trun")
-	if got := int32(binary.BigEndian.Uint32(trun.Payload()[8:12])); got != int32(len(moof)+8-4) {
-		t.Fatalf("trun data_offset=%d want %d", got, len(moof)+8-4)
+	if got := int32(binary.BigEndian.Uint32(trun.Payload()[8:12])); got != int32(len(moof)+8-8) {
+		t.Fatalf("trun data_offset=%d want %d", got, len(moof)+8-8)
 	}
 }
 

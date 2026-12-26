@@ -211,3 +211,62 @@ func TestSaveToFileStallWatchdogRecovers(t *testing.T) {
 		t.Fatalf("expected stall watchdog log entry, got: %s", logs.String())
 	}
 }
+
+func TestParseHTTPByteRangeAndClosedWindow(t *testing.T) {
+	st, en, ok, bad := parseHTTPByteRange("bytes=10-29", 100)
+	if !ok || bad || st != 10 || en != 29 {
+		t.Fatalf("closed range got (%d,%d,%v,%v)", st, en, ok, bad)
+	}
+	st, en, ok, bad = parseHTTPByteRange("bytes=-20", 100)
+	if !ok || bad || st != 80 || en != 99 {
+		t.Fatalf("suffix range got (%d,%d,%v,%v)", st, en, ok, bad)
+	}
+	st, en, ok, bad = parseHTTPByteRange("bytes=150-", 100)
+	if ok || !bad {
+		t.Fatalf("out-of-range should be unsatisfiable: (%d,%d,%v,%v)", st, en, ok, bad)
+	}
+	// Verify YouTube closed-range response honours end offset instead of returning full tail.
+	full := bytes.Repeat([]byte("0123456789"), 20) // 200 B
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtubei/v1/player":
+			resp := map[string]any{
+				"playabilityStatus": map[string]any{"status": "OK"},
+				"videoDetails":      map[string]any{"videoId": "dQw4w9WgXcQ", "title": "rng", "author": "u", "lengthSeconds": "10"},
+				"streamingData": map[string]any{
+					"formats": []map[string]any{
+						{"itag": 18, "url": srv.URL + "/p.mp4", "mimeType": `video/mp4; codecs="avc1.42001E"`, "qualityLabel": "360p", "height": 360, "contentLength": strconv.Itoa(len(full))},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/p.mp4":
+			rangeHandler(full)(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	sp, err := s.OpenStream(context.Background(), "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "prog:18", "bytes=10-29")
+	if err != nil {
+		t.Fatalf("OpenStream closed range: %v", err)
+	}
+	if sp.StatusCode != 206 || sp.ContentLength != 20 || sp.ContentRange != "bytes 10-29/200" {
+		sp.Close()
+		t.Fatalf("bad closed range plan: status=%d len=%d cr=%q", sp.StatusCode, sp.ContentLength, sp.ContentRange)
+	}
+	var got bytes.Buffer
+	if _, err := sp.Stream(context.Background(), &got); err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	if !bytes.Equal(got.Bytes(), full[10:30]) {
+		t.Fatalf("got %q want %q", got.Bytes(), full[10:30])
+	}
+	sp416, err := s.OpenStream(context.Background(), "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "prog:18", "bytes=500-")
+	if err != nil || sp416.StatusCode != 416 || sp416.ContentRange != "bytes */200" {
+		t.Fatalf("expected 416, got err=%v status=%d cr=%q", err, sp416.StatusCode, sp416.ContentRange)
+	}
+}

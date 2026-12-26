@@ -93,9 +93,15 @@ func (s *Server) handleDLStream(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "缺少 url 参数")
 		return
 	}
-	// Open upstream with client Range passthrough for single streams.
+	// Open upstream with client Range passthrough for single streams and optional ?t= seek for mux.
 	ctx := r.Context()
-	sp, err := s.downloader().OpenStream(ctx, raw, optID, r.Header.Get("Range"))
+	var startSec float64
+	if tRaw := strings.TrimSpace(r.URL.Query().Get("t")); tRaw != "" {
+		if v, err := strconv.ParseFloat(tRaw, 64); err == nil && v >= 0 && v < 86400 {
+			startSec = v
+		}
+	}
+	sp, err := s.downloader().OpenStreamAt(ctx, raw, optID, r.Header.Get("Range"), startSec)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -121,6 +127,9 @@ func (s *Server) handleDLStream(w http.ResponseWriter, r *http.Request) {
 	// Strip referrer policy inheritance for cross-origin player behaviors.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(sp.StatusCode)
+	if r.Method == http.MethodHead || sp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		return
+	}
 
 	fw := dl.NewFlushingWriter(w)
 	defer fw.Flush()
