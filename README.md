@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-94a3b8?style=for-the-badge&labelColor=0f172a" alt="License" /></a>
 </p>
 
-<h3>把 64 MiB 内存小鸡，跑成完整个人云工作台</h3>
+<h3>追求极限</h3>
 
 <p>
   <strong>110 KiB 常驻静态 C 微核</strong> + <strong>9.96 MiB 零依赖按需 Go 引擎</strong>。<br />
