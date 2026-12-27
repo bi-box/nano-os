@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && (amd64 || arm64)
 
 package core
 
@@ -16,6 +16,9 @@ import (
 
 // FadviseDontNeed hints the kernel to drop clean page-cache pages for path.
 func FadviseDontNeed(path string) {
+	if IsAndroid() {
+		return
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -28,6 +31,9 @@ func FadviseDontNeed(path string) {
 // Without this, Linux's default 128 KiB sequential readahead pulls 8–12 MiB of unused
 // Go .text/.rodata pages into the 64 MiB cgroup page cache on first page faults.
 func DisableBinaryReadahead() {
+	if IsAndroid() {
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
 		return

@@ -87,10 +87,7 @@ func Start(opts Options) (*Handle, error) {
 	} else if runtime.GOOS == "windows" {
 		targetArgs = []string{"cmd.exe", "/C", opts.Command}
 	} else {
-		sh, err := exec.LookPath("sh")
-		if err != nil {
-			sh = "/bin/sh"
-		}
+		sh := findUnixShell()
 		targetArgs = []string{sh, "-c", opts.Command}
 	}
 
@@ -332,4 +329,21 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 		l.counter.Add(int64(wn))
 	}
 	return n, nil
+}
+
+func findUnixShell() string {
+	if sh, err := exec.LookPath("sh"); err == nil && sh != "" {
+		return sh
+	}
+	candidates := []string{}
+	if pref := strings.TrimSpace(os.Getenv("PREFIX")); pref != "" {
+		candidates = append(candidates, pref+"/bin/sh")
+	}
+	candidates = append(candidates, "/bin/sh", "/system/bin/sh", "/data/data/com.termux/files/usr/bin/sh")
+	for _, p := range candidates {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return "/bin/sh"
 }

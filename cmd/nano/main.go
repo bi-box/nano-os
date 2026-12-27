@@ -36,6 +36,7 @@ import (
 )
 
 func main() {
+	core.InitAndroidDNS()
 	args := os.Args[1:]
 	// Multicall convenience: symlink binary as `nanod` or `nanodl` if desired.
 	cmd := "help"
@@ -138,7 +139,7 @@ func printHelp() {
 }
 
 func defaultListenAddr() string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || core.IsAndroid() {
 		return ":8745"
 	}
 	return ":80"
@@ -695,6 +696,9 @@ func cmdAPI(args []string) {
 		}
 		if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
 			envCandidates = append(envCandidates, filepath.Join(localApp, "NanoOS", "nano.env"))
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			envCandidates = append(envCandidates, filepath.Join(home, "nano", "nano.env"))
 		}
 		for _, p := range envCandidates {
 			if pw = readPasswordFromEnvFile(p); pw != "" {

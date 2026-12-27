@@ -14,6 +14,15 @@
 
 set -eu
 
+# Auto-delegate to Android / Termux installer when invoked inside Termux.
+if [ -n "${TERMUX_VERSION:-}" ] || [ -d "/data/data/com.termux/files/usr" ]; then
+  if command -v curl >/dev/null 2>&1; then
+    exec sh -c "$(curl -fsSL "https://raw.githubusercontent.com/${NANO_REPO:-bi-box/nano-os}/main/deploy/install-android.sh")" -- "$@"
+  elif command -v wget >/dev/null 2>&1; then
+    exec sh -c "$(wget -qO- "https://raw.githubusercontent.com/${NANO_REPO:-bi-box/nano-os}/main/deploy/install-android.sh")" -- "$@"
+  fi
+fi
+
 # ---- Defaults ----
 NANO_REPO="${NANO_REPO:-bi-box/nano-os}"
 NANO_VERSION="${NANO_VERSION:-latest}"

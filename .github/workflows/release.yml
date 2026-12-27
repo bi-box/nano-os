@@ -22,11 +22,19 @@ jobs:
           curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C /tmp
           echo "/tmp/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
           /tmp/zig-linux-x86_64-0.13.0/zig version
-      - name: Test & build dual-arch 2-binary NanoOS release bundles
+      - name: Test & build Linux + Windows + Android release bundles
         run: |
           go run scripts/build.go --test --release
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="0.4.16"; fi
+          bash scripts/build_apk.sh build/dist/NanoOS-android-arm64.apk "$VER"
+          (cd build/dist && sha256sum NanoOS-android-arm64.apk >> SHA256SUMS)
           ls -lh build/dist/
           cat build/dist/SHA256SUMS
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -37,6 +45,10 @@ jobs:
             build/dist/nano-linux-arm64.tar.gz
             build/dist/nano-windows-amd64.zip
             build/dist/nano-windows-arm64.zip
+            build/dist/nano-android-arm64.tar.gz
+            build/dist/nano-android-arm.tar.gz
+            build/dist/NanoOS-android-arm64.apk
             build/dist/install.sh
             build/dist/install.ps1
+            build/dist/install-android.sh
             build/dist/SHA256SUMS

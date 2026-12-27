@@ -11,7 +11,7 @@ import (
 
 const (
 	Name     = "NanoEngine"
-	Version  = "0.4.15"
+	Version  = "0.4.16"
 	Codename = "NanoOS"
 )
 

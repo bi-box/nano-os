@@ -8,7 +8,7 @@
   <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=for-the-badge&color=10b981&labelColor=0f172a&label=RELEASE" alt="Release" /></a>
   <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=for-the-badge&labelColor=0f172a&label=BUILD" alt="CI" /></a>
   <img src="https://img.shields.io/badge/ARCH-amd64%20%7C%20arm64-38bdf8?style=for-the-badge&labelColor=0f172a" alt="Arch" />
-  <img src="https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu%20%7C%20Alpine%20%7C%20Windows-818cf8?style=for-the-badge&labelColor=0f172a" alt="OS" />
+  <img src="https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu%20%7C%20Alpine%20%7C%20Windows%20%7C%20Android-818cf8?style=for-the-badge&labelColor=0f172a" alt="OS" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-94a3b8?style=for-the-badge&labelColor=0f172a" alt="License" /></a>
 </p>
 
@@ -94,6 +94,18 @@ irm https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.ps1 | i
 - 默认安装到 `%LOCALAPPDATA%\NanoOS`，监听端口 `8745`（`http://127.0.0.1:8745`），自动注册用户登录隐藏自启并加入 `PATH`；
 - 装完后在任意 PowerShell / CMD 窗口输入 **`nos`** 即可开关、改端口、查密码、看日志、一键升级或卸载；
 - 也可直接到 [GitHub Releases](https://github.com/bi-box/nano-os/releases/latest) 下载 `nano-windows-amd64.zip`（或 `arm64`），解压后双击 `start-nano.bat` 即开即用。
+
+### Android 部署（原生 APK 直接安装 / Termux 命令行，均无需 Root）
+
+- **方式 1：原生 APK（推荐，零命令行）**
+  到 [GitHub Releases](https://github.com/bi-box/nano-os/releases/latest) 下载 **`NanoOS-android-arm64.apk`**（约 4.5 MiB）直接安装打开：
+  - 内置前台保活服务 + 全屏 WebView 面板 + 顶部「密码 / 局域网 / 浏览器 / 退出」快捷栏；
+  - 点下载自动调用安卓系统 `DownloadManager` 存入手机 `Download/` 目录（支持中文文件名，B站 / YouTube / 抖音 / INS / X 免 Cookie 下载）。
+- **方式 2：Termux 一键部署（支持 arm64 / armv7 / x86_64）**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install-android.sh | sh
+  ```
+  默认监听 `:8745`，内置安卓无 `/etc/resolv.conf` 自动 DNS 解析回退、`termux-wake-lock` 保活、Termux:Boot 自启与完整 `nos` 快捷命令。
 
 脚本会自动识别系统发行版、CPU 架构与 Init 系统，**所有下载与解压均在真实磁盘完成（绝不写 `/tmp` tmpfs）**，并自动完成压缩包与双二进制三重 SHA-256 校验。运行后会弹出交互式序号菜单：
 

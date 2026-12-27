@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"nano/internal/core"
 )
 
 // memGuard is a userspace `memory.high` controller for containers where the kernel refuses
@@ -44,6 +46,9 @@ func SetGuardSuspended(v bool) { guardSuspended.Store(v) }
 // on every job registration. Env NANO_MEM_HIGH_MB: "0" disables; positive integer sets
 // explicit MiB (capped below 80% of memory.max).
 func EnsureKernelMemHigh() {
+	if core.IsAndroid() {
+		return
+	}
 	if v := strings.TrimSpace(os.Getenv("NANO_MEM_HIGH_MB")); v == "0" || strings.EqualFold(v, "off") {
 		return
 	}
@@ -81,6 +86,9 @@ func EnsureKernelMemHigh() {
 }
 
 func registerHandle(h *Handle) {
+	if core.IsAndroid() {
+		return
+	}
 	EnsureKernelMemHigh()
 	guardRegMu.Lock()
 	guardHandles[h] = struct{}{}

@@ -13,9 +13,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+
+	"nano/internal/core"
 )
 
-func useSelfSandbox() bool { return true }
+func useSelfSandbox() bool { return !core.IsAndroid() }
 
 func applyProcAttr(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{

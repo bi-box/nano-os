@@ -184,6 +184,50 @@ func buildRelease() {
 		fmt.Printf("release -> %-34s %5.2f MiB  sha256=%s\n", zipPath, float64(fi.Size())/1048576, sum[:16])
 	}
 
+	// 4. Build Android Termux/CLI bundles (arm64 + armv7) + install-android.sh.
+	andRaw, err := os.ReadFile(filepath.Join("deploy", "install-android.sh"))
+	if err != nil {
+		fatal(err)
+	}
+	andLF := bytes.ReplaceAll(andRaw, []byte("\r\n"), []byte("\n"))
+	andDst := filepath.Join(distDir, "install-android.sh")
+	if err := os.WriteFile(andDst, andLF, 0o755); err != nil {
+		fatal(err)
+	}
+	fmt.Fprintf(&distSums, "%s  install-android.sh\n", sha256Bytes(andLF))
+
+	for _, arch := range []string{"arm64", "arm"} {
+		var binBytes []byte
+		if arch == "arm64" {
+			// Reuse already-built linux/arm64 static binary (includes Android DNS fallback + seccomp guards).
+			binBytes, err = os.ReadFile(filepath.Join("build", "nano-full-linux-arm64"))
+			if err != nil {
+				fatal(err)
+			}
+		} else {
+			armOut := filepath.Join("build", "nano-android-arm")
+			buildOne(armOut, "linux", "arm", "", "./cmd/nano")
+			binBytes, err = os.ReadFile(armOut)
+			if err != nil {
+				fatal(err)
+			}
+		}
+		innerSums := fmt.Sprintf("%s  nano\n", sha256Bytes(binBytes))
+		tgzName := fmt.Sprintf("nano-android-%s.tar.gz", arch)
+		tgzPath := filepath.Join(distDir, tgzName)
+		if err := writeReleaseTarGz(tgzPath, []tarItem{
+			{name: "nano", data: binBytes, mode: 0o755},
+			{name: "install-android.sh", data: andLF, mode: 0o755},
+			{name: "SHA256SUMS", data: []byte(innerSums), mode: 0o644},
+		}); err != nil {
+			fatal(err)
+		}
+		fi, _ := os.Stat(tgzPath)
+		sum := sha256File(tgzPath)
+		fmt.Fprintf(&distSums, "%s  %s\n", sum, tgzName)
+		fmt.Printf("release -> %-34s %5.2f MiB  sha256=%s\n", tgzPath, float64(fi.Size())/1048576, sum[:16])
+	}
+
 	if err := os.WriteFile(filepath.Join(distDir, "SHA256SUMS"), []byte(distSums.String()), 0o644); err != nil {
 		fatal(err)
 	}

@@ -30,10 +30,14 @@ jobs:
           for t in panel_tasks panel_media panel_vault panel_ops panel_studio panel_tools; do
             go test -race -count=1 -tags $t ./internal/web
           done
-      - name: build static CGO-free binaries (Linux + Windows)
+      - name: build static CGO-free binaries (Linux + Windows + Android)
         run: |
           go run scripts/build.go --modular
           GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=linux GOARCH=arm go vet ./...
           go run scripts/build.go --os windows --arch amd64
           go run scripts/build.go --os windows --arch arm64
-          ls -lh build/nano-*
+          go run scripts/build.go --os linux --arch arm64
+          go run scripts/build.go --os linux --arch arm
+          bash scripts/build_apk.sh build/NanoOS-android-arm64.apk 0.4.16
+          ls -lh build/nano-* build/NanoOS-*.apk
