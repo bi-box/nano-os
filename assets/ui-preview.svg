@@ -1,159 +1,122 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510" fill="none">
   <defs>
-    <radialGradient id="u-g1" cx="50%" cy="0%" r="60%">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="u-g2" cx="85%" cy="10%" r="45%">
-      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.11"/>
-      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="u-logo" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#6366f1"/>
+    <clipPath id="u-clip"><rect width="960" height="510" rx="16"/></clipPath>
+    <linearGradient id="u-spark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f4f4f5" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f4f4f5" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="u-bar" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-    <linearGradient id="u-sg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-    </linearGradient>
-    <pattern id="u-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="0.9" fill="#ffffff" fill-opacity="0.035"/>
-    </pattern>
-    <clipPath id="u-clip">
-      <rect width="960" height="540" rx="18"/>
-    </clipPath>
   </defs>
 
   <g clip-path="url(#u-clip)">
-    <!-- Window Background -->
-    <rect width="960" height="540" fill="#09090d"/>
-    <rect width="960" height="540" fill="url(#u-dots)"/>
-    <rect width="960" height="540" fill="url(#u-g1)"/>
-    <rect width="960" height="540" fill="url(#u-g2)"/>
-    <rect x="0.75" y="0.75" width="958.5" height="538.5" rx="17.25" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+    <!-- Pure Obsidian Canvas (zero rainbow glow) -->
+    <rect width="960" height="510" fill="#09090b"/>
+    <rect x="0.75" y="0.75" width="958.5" height="508.5" rx="15.25" stroke="#27272a" stroke-width="1.5"/>
 
-    <!-- macOS Browser Chrome -->
-    <rect width="960" height="36" fill="#0d0e14"/>
-    <line x1="0" y1="36" x2="960" y2="36" stroke="#ffffff" stroke-opacity="0.07"/>
-    <circle cx="20" cy="18" r="5" fill="#fb7185" fill-opacity="0.85"/>
-    <circle cx="38" cy="18" r="5" fill="#fbbf24" fill-opacity="0.85"/>
-    <circle cx="56" cy="18" r="5" fill="#34d399" fill-opacity="0.85"/>
-    <rect x="340" y="8" width="280" height="20" rx="6" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.08"/>
-    <text x="480" y="21.5" text-anchor="middle" fill="#64748b" font-family="ui-monospace,Consolas,monospace" font-size="10.5">http://nano-os.local:80</text>
+    <!-- Minimal Window Chrome -->
+    <rect width="960" height="36" fill="#0c0c0f"/>
+    <line x1="0" y1="36" x2="960" y2="36" stroke="#1f1f23"/>
+    <circle cx="20" cy="18" r="4.5" fill="#3f3f46"/>
+    <circle cx="36" cy="18" r="4.5" fill="#3f3f46"/>
+    <circle cx="52" cy="18" r="4.5" fill="#3f3f46"/>
+    <text x="480" y="21.5" text-anchor="middle" fill="#52525b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10.5">nano-os.local</text>
 
     <!-- App Topbar -->
-    <rect y="36" width="960" height="54" fill="#0b0c12" fill-opacity="0.75"/>
-    <line x1="0" y1="90" x2="960" y2="90" stroke="#ffffff" stroke-opacity="0.07"/>
+    <line x1="0" y1="88" x2="960" y2="88" stroke="#18181b"/>
     <g transform="translate(88, 50)">
-      <g transform="scale(0.203)">
+      <g transform="scale(0.195)">
         <rect x="2" y="2" width="124" height="124" rx="28" fill="#09090b" stroke="#3f3f46" stroke-width="5"/>
         <polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/>
         <circle cx="64" cy="64" r="10" fill="#f4f4f5"/>
       </g>
-      <text x="36" y="18" fill="#f5f5f7" font-family="-apple-system,Inter,sans-serif" font-size="14" font-weight="650">NanoOS</text>
+      <text x="34" y="17" fill="#f4f4f5" font-family="-apple-system,Inter,sans-serif" font-size="14" font-weight="650">NanoOS</text>
     </g>
-    <g transform="translate(652, 49)">
-      <rect width="92" height="28" rx="14" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.09"/>
-      <circle cx="14" cy="14" r="3" fill="#10b981"/>
-      <text x="24" y="18" fill="#cbd5e1" font-family="ui-monospace,Consolas,monospace" font-size="11.5">0.90 MiB</text>
-      <rect x="102" y="0" width="44" height="28" rx="8" fill="#ffffff" fill-opacity="0.045" stroke="#ffffff" stroke-opacity="0.09"/>
-      <text x="124" y="18" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,Consolas,monospace" font-size="11">⌘K</text>
-      <rect x="156" y="0" width="28" height="28" rx="8" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.07"/>
-      <circle cx="170" cy="14" r="4.5" stroke="#94a3b8" stroke-width="1.5"/>
-      <rect x="192" y="0" width="28" height="28" rx="8" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.07"/>
-      <path d="M203 10 L203 18 M206 14 L212 14 M210 11 L213 14 L210 17" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/>
+    <g transform="translate(684, 48)">
+      <rect width="84" height="26" rx="13" fill="#111114" stroke="#27272a"/>
+      <circle cx="13" cy="13" r="2.5" fill="#e4e4e7"/>
+      <text x="23" y="17" fill="#d4d4d8" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10.5">&lt; 1 MiB</text>
+      <rect x="94" y="0" width="40" height="26" rx="7" fill="#111114" stroke="#27272a"/>
+      <text x="114" y="17" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10.5">⌘K</text>
+      <rect x="144" y="0" width="26" height="26" rx="7" fill="#111114" stroke="#27272a"/>
+      <circle cx="157" cy="13" r="4" stroke="#a1a1aa" stroke-width="1.3"/>
+      <rect x="178" y="0" width="26" height="26" rx="7" fill="#111114" stroke="#27272a"/>
+      <path d="M188 9.5 L188 16.5 M191 13 L196 13 M194 10.5 L196.5 13 L194 15.5" stroke="#a1a1aa" stroke-width="1.3" stroke-linecap="round"/>
     </g>
 
-    <!-- Calm Hero Status Strip -->
-    <g transform="translate(88, 120)">
-      <rect width="784" height="106" rx="20" fill="#14151c" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.09"/>
-      <text x="28" y="48" fill="#f8fafc" font-family="ui-monospace,Consolas,monospace" font-size="31" font-weight="750" letter-spacing="-1">0.90 MiB</text>
-      <text x="28" y="69" fill="#8a8c9e" font-family="ui-monospace,Consolas,monospace" font-size="11.5">容器内存 / 64 MiB</text>
-      <rect x="28" y="81" width="144" height="3.5" rx="2" fill="#ffffff" fill-opacity="0.08"/>
-      <rect x="28" y="81" width="16" height="3.5" rx="2" fill="url(#u-bar)"/>
+    <!-- Monochrome Calm Status Strip -->
+    <g transform="translate(88, 114)">
+      <rect width="784" height="98" rx="16" fill="#0f0f12" stroke="#27272a"/>
+      <text x="28" y="44" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="28" font-weight="700" letter-spacing="-0.8">0.9 MiB</text>
+      <text x="28" y="65" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11">容器内存 / 64 MiB</text>
+      <rect x="28" y="76" width="144" height="3" rx="1.5" fill="#27272a"/>
+      <rect x="28" y="76" width="16" height="3" rx="1.5" fill="#f4f4f5"/>
 
-      <line x1="212" y1="24" x2="212" y2="82" stroke="#ffffff" fill-opacity="0" stroke-opacity="0.07"/>
-      <g transform="translate(242, 34)">
-        <text x="0" y="6" fill="#8a8c9e" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">CPU</text>
-        <text x="0" y="30" fill="#f1f5f9" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="650">0.4%</text>
-        <text x="92" y="6" fill="#8a8c9e" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">可用磁盘</text>
-        <text x="92" y="30" fill="#f1f5f9" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="650">1.01 GB</text>
-        <text x="202" y="6" fill="#8a8c9e" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">运行时间</text>
-        <text x="202" y="30" fill="#f1f5f9" font-family="ui-monospace,Consolas,monospace" font-size="18" font-weight="650">168h</text>
+      <line x1="214" y1="22" x2="214" y2="76" stroke="#27272a"/>
+      <g transform="translate(246, 32)">
+        <text x="0" y="6" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">CPU</text>
+        <text x="0" y="30" fill="#e4e4e7" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="600">0.4%</text>
+        <text x="94" y="6" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">可用磁盘</text>
+        <text x="94" y="30" fill="#e4e4e7" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="600">1.01 GB</text>
+        <text x="206" y="6" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">运行时间</text>
+        <text x="206" y="30" fill="#e4e4e7" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="600">168h</text>
       </g>
-      <line x1="538" y1="24" x2="538" y2="82" stroke="#ffffff" stroke-opacity="0.07"/>
+      <line x1="542" y1="22" x2="542" y2="76" stroke="#27272a"/>
 
-      <g transform="translate(562, 26)">
-        <path d="M0,46 L24,42 L48,44 L72,36 L96,39 L120,30 L144,34 L168,26 L194,29 L194,54 L0,54 Z" fill="url(#u-sg)"/>
-        <path d="M0,46 L24,42 L48,44 L72,36 L96,39 L120,30 L144,34 L168,26 L194,29" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="194" cy="29" r="3" fill="#34d399"/>
+      <g transform="translate(566, 22)">
+        <path d="M0,44 L24,40 L48,42 L72,34 L96,36 L120,28 L144,31 L168,24 L190,26 L190,52 L0,52 Z" fill="url(#u-spark)"/>
+        <path d="M0,44 L24,40 L48,42 L72,34 L96,36 L120,28 L144,31 L168,24 L190,26" stroke="#e4e4e7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="190" cy="26" r="2.8" fill="#f4f4f5"/>
       </g>
     </g>
 
-    <!-- Section 1: Instant C Workspaces -->
-    <text x="92" y="258" fill="#8a8c9e" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5" font-weight="600">即时工作区 · 纯 C 0ms</text>
-    <g transform="translate(88, 270)">
-      <!-- Tile 1 -->
-      <rect width="147" height="94" rx="16" fill="#14151c" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-      <circle cx="135" cy="12" r="2.5" fill="#10b981"/>
-      <rect x="53" y="18" width="40" height="40" rx="12" fill="#10b981" fill-opacity="0.14" stroke="#10b981" stroke-opacity="0.32"/>
-      <path d="M64 38 h4 l3 -8 l4 16 l3 -8 h4" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="73.5" y="77" text-anchor="middle" fill="#f1f5f9" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12.5" font-weight="600">系统</text>
+    <!-- Instant C Workspaces -->
+    <text x="90" y="242" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11" font-weight="600" letter-spacing="0.5">即时工作区 · 纯 C 0ms</text>
+    <g transform="translate(88, 254)">
+      <rect width="147" height="88" rx="14" fill="#0f0f12" stroke="#27272a"/>
+      <rect x="54" y="16" width="38" height="38" rx="10" fill="#18181b" stroke="#3f3f46"/>
+      <path d="M64 35 h4 l3 -8 l4 16 l3 -8 h4" stroke="#f4f4f5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="73.5" y="72" text-anchor="middle" fill="#e4e4e7" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="500">系统</text>
 
-      <!-- Tile 2 -->
       <g transform="translate(159, 0)">
-        <rect width="147" height="94" rx="16" fill="#14151c" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-        <circle cx="135" cy="12" r="2.5" fill="#10b981"/>
-        <rect x="53" y="18" width="40" height="40" rx="12" fill="#f59e0b" fill-opacity="0.14" stroke="#f59e0b" stroke-opacity="0.32"/>
-        <path d="M64 33 a2 2 0 0 1 2 -2 h4 l2 2 h8 a2 2 0 0 1 2 2 v8 a2 2 0 0 1 -2 2 h-14 a2 2 0 0 1 -2 -2 z" stroke="#f59e0b" stroke-width="1.7" stroke-linejoin="round"/>
-        <text x="73.5" y="77" text-anchor="middle" fill="#f1f5f9" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12.5" font-weight="600">文件</text>
+        <rect width="147" height="88" rx="14" fill="#0f0f12" stroke="#27272a"/>
+        <rect x="54" y="16" width="38" height="38" rx="10" fill="#18181b" stroke="#3f3f46"/>
+        <path d="M64 30 a2 2 0 0 1 2 -2 h4 l2 2 h7 a2 2 0 0 1 2 2 v8 a2 2 0 0 1 -2 2 h-13 a2 2 0 0 1 -2 -2 z" stroke="#f4f4f5" stroke-width="1.5" stroke-linejoin="round"/>
+        <text x="73.5" y="72" text-anchor="middle" fill="#e4e4e7" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="500">文件</text>
       </g>
 
-      <!-- Tile 3 -->
       <g transform="translate(318, 0)">
-        <rect width="147" height="94" rx="16" fill="#14151c" fill-opacity="0.78" stroke="#38bdf8" stroke-opacity="0.32"/>
-        <circle cx="135" cy="12" r="2.5" fill="#10b981"/>
-        <rect x="53" y="18" width="40" height="40" rx="12" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.4"/>
-        <path d="M66 33 l5 5 l-5 5 M73 43 h7" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        <text x="73.5" y="77" text-anchor="middle" fill="#f1f5f9" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12.5" font-weight="600">终端</text>
+        <rect width="147" height="88" rx="14" fill="#141418" stroke="#52525b"/>
+        <rect x="54" y="16" width="38" height="38" rx="10" fill="#f4f4f5"/>
+        <path d="M66 30 l5 5 l-5 5 M73 40 h7" stroke="#09090b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="73.5" y="72" text-anchor="middle" fill="#f4f4f5" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="600">终端</text>
       </g>
 
-      <!-- Tile 4 -->
       <g transform="translate(477, 0)">
-        <rect width="147" height="94" rx="16" fill="#14151c" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-        <circle cx="135" cy="12" r="2.5" fill="#10b981"/>
-        <rect x="53" y="18" width="40" height="40" rx="12" fill="#a78bfa" fill-opacity="0.14" stroke="#a78bfa" stroke-opacity="0.32"/>
-        <path d="M71 40 a4 4 0 0 0 5.5 0 l3 -3 a4 4 0 0 0 -5.5 -5.5 l-1.5 1.5 M75 36 a4 4 0 0 0 -5.5 0 l-3 3 a4 4 0 0 0 5.5 5.5 l1.5 -1.5" stroke="#a78bfa" stroke-width="1.7" stroke-linecap="round"/>
-        <text x="73.5" y="77" text-anchor="middle" fill="#f1f5f9" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12.5" font-weight="600">短链博客</text>
+        <rect width="147" height="88" rx="14" fill="#0f0f12" stroke="#27272a"/>
+        <rect x="54" y="16" width="38" height="38" rx="10" fill="#18181b" stroke="#3f3f46"/>
+        <path d="M70 37 a4 4 0 0 0 5.5 0 l3 -3 a4 4 0 0 0 -5.5 -5.5 l-1.5 1.5 M74 33 a4 4 0 0 0 -5.5 0 l-3 3 a4 4 0 0 0 5.5 5.5 l1.5 -1.5" stroke="#f4f4f5" stroke-width="1.5" stroke-linecap="round"/>
+        <text x="73.5" y="72" text-anchor="middle" fill="#e4e4e7" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="500">短链博客</text>
       </g>
 
-      <!-- Tile 5 -->
       <g transform="translate(636, 0)">
-        <rect width="148" height="94" rx="16" fill="#14151c" fill-opacity="0.78" stroke="#ffffff" stroke-opacity="0.08"/>
-        <circle cx="136" cy="12" r="2.5" fill="#10b981"/>
-        <rect x="54" y="18" width="40" height="40" rx="12" fill="#fb7185" fill-opacity="0.14" stroke="#fb7185" stroke-opacity="0.32"/>
-        <circle cx="74" cy="38" r="9" stroke="#fb7185" stroke-width="1.7"/>
-        <path d="M65 38 h18 M74 29 c3 3 3 15 0 18 M74 29 c-3 3 -3 15 0 18" stroke="#fb7185" stroke-width="1.5"/>
-        <text x="74" y="77" text-anchor="middle" fill="#f1f5f9" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12.5" font-weight="600">网络工具</text>
+        <rect width="148" height="88" rx="14" fill="#0f0f12" stroke="#27272a"/>
+        <rect x="55" y="16" width="38" height="38" rx="10" fill="#18181b" stroke="#3f3f46"/>
+        <circle cx="74" cy="35" r="8.5" stroke="#f4f4f5" stroke-width="1.5"/>
+        <path d="M65.5 35 h17 M74 26.5 c3 3 3 14 0 17 M74 26.5 c-3 3 -3 14 0 17" stroke="#f4f4f5" stroke-width="1.3"/>
+        <text x="74" y="72" text-anchor="middle" fill="#e4e4e7" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="500">网络工具</text>
       </g>
     </g>
 
-    <!-- Section 2: On-Demand Go Engines -->
-    <text x="92" y="394" fill="#8a8c9e" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5" font-weight="600">扩展引擎 · 按需 Go 8–9 MiB</text>
-    <g transform="translate(88, 406)">
-      <g transform="translate(0,0)"><rect width="122" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="44" y="14" width="34" height="34" rx="10" fill="#38bdf8" fill-opacity="0.13"/><circle cx="61" cy="31" r="7.5" stroke="#38bdf8" stroke-width="1.6"/><path d="M61 27 v4 l3 1.5" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round"/><text x="61" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">定时任务</text></g>
-      <g transform="translate(132,0)"><rect width="122" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="44" y="14" width="34" height="34" rx="10" fill="#fb7185" fill-opacity="0.13"/><circle cx="61" cy="31" r="7.5" stroke="#fb7185" stroke-width="1.6"/><path d="M59 27.5 l5 3.5 l-5 3.5 z" stroke="#fb7185" stroke-width="1.6" stroke-linejoin="round"/><text x="61" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">媒体下载</text></g>
-      <g transform="translate(264,0)"><rect width="122" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="44" y="14" width="34" height="34" rx="10" fill="#34d399" fill-opacity="0.13"/><rect x="54" y="30" width="14" height="9" rx="2" stroke="#34d399" stroke-width="1.6"/><path d="M57 30 v-3 a4 4 0 0 1 8 0 v3" stroke="#34d399" stroke-width="1.6"/><text x="61" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">密码库</text></g>
-      <g transform="translate(396,0)"><rect width="122" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="44" y="14" width="34" height="34" rx="10" fill="#60a5fa" fill-opacity="0.13"/><path d="M61 23 l-8 4 l8 4 l8 -4 z M53 33 l8 4 l8 -4" stroke="#60a5fa" stroke-width="1.6" stroke-linejoin="round"/><text x="61" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">运维监控</text></g>
-      <g transform="translate(528,0)"><rect width="122" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="44" y="14" width="34" height="34" rx="10" fill="#c084fc" fill-opacity="0.13"/><path d="M55 30 a7 7 0 0 1 7 7 M55 24 a13 13 0 0 1 13 13" stroke="#c084fc" stroke-width="1.6" stroke-linecap="round"/><text x="61" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">内容插件</text></g>
-      <g transform="translate(660,0)"><rect width="124" height="78" rx="14" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.07"/><rect x="45" y="14" width="34" height="34" rx="10" fill="#a1a1aa" fill-opacity="0.15"/><polygon points="62,22 64.5,27.5 70.5,28.5 66,32.5 67,38.5 62,35.5 57,38.5 58,32.5 53.5,28.5 59.5,27.5" stroke="#d4d4d8" stroke-width="1.5" stroke-linejoin="round"/><text x="62" y="64" text-anchor="middle" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">全功能</text></g>
+    <!-- On-Demand Go Engines -->
+    <text x="90" y="374" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11" font-weight="600" letter-spacing="0.5">扩展引擎 · 按需唤醒</text>
+    <g transform="translate(88, 386)">
+      <g transform="translate(0,0)"><rect width="122" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><circle cx="61" cy="27" r="7" stroke="#a1a1aa" stroke-width="1.4"/><path d="M61 23 v4 l3 1.5" stroke="#a1a1aa" stroke-width="1.4" stroke-linecap="round"/><text x="61" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">定时任务</text></g>
+      <g transform="translate(132,0)"><rect width="122" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><circle cx="61" cy="27" r="7" stroke="#a1a1aa" stroke-width="1.4"/><path d="M59 23.5 l5 3.5 l-5 3.5 z" stroke="#a1a1aa" stroke-width="1.4" stroke-linejoin="round"/><text x="61" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">媒体下载</text></g>
+      <g transform="translate(264,0)"><rect width="122" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><rect x="54" y="26" width="14" height="9" rx="2" stroke="#a1a1aa" stroke-width="1.4"/><path d="M57 26 v-3 a4 4 0 0 1 8 0 v3" stroke="#a1a1aa" stroke-width="1.4"/><text x="61" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">密码库</text></g>
+      <g transform="translate(396,0)"><rect width="122" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><path d="M61 19 l-8 4 l8 4 l8 -4 z M53 29 l8 4 l8 -4" stroke="#a1a1aa" stroke-width="1.4" stroke-linejoin="round"/><text x="61" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">运维监控</text></g>
+      <g transform="translate(528,0)"><rect width="122" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><path d="M55 26 a7 7 0 0 1 7 7 M55 20 a13 13 0 0 1 13 13" stroke="#a1a1aa" stroke-width="1.4" stroke-linecap="round"/><text x="61" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">内容插件</text></g>
+      <g transform="translate(660,0)"><rect width="124" height="72" rx="12" fill="#0c0c0f" stroke="#27272a"/><polygon points="62,18 64.5,23.5 70.5,24.5 66,28.5 67,34.5 62,31.5 57,34.5 58,28.5 53.5,24.5 59.5,23.5" stroke="#a1a1aa" stroke-width="1.3" stroke-linejoin="round"/><text x="62" y="56" text-anchor="middle" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">全功能</text></g>
     </g>
 
-    <!-- Bottom calm links -->
-    <text x="480" y="514" text-anchor="middle" fill="#64748b" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">公开状态页 ↗     ·     静态博客 ↗     ·     ⌘K 快速搜索</text>
+    <text x="480" y="486" text-anchor="middle" fill="#52525b" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11">公开状态页 ↗     ·     静态博客 ↗     ·     ⌘K 命令面板</text>
   </g>
 </svg>

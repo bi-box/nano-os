@@ -1,95 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 270" width="960" height="270" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" width="960" height="250" fill="none">
   <defs>
-    <linearGradient id="a-c" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="a-g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.9"/>
-    </linearGradient>
-    <linearGradient id="a-b1" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#34d399"/>
-    </linearGradient>
-    <linearGradient id="a-b2" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#6366f1"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
+    <clipPath id="arch-clip"><rect width="960" height="250" rx="14"/></clipPath>
+    <linearGradient id="hair" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3f3f46" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#71717a" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#3f3f46" stop-opacity="0"/>
     </linearGradient>
   </defs>
+  <g clip-path="url(#arch-clip)">
+    <rect width="960" height="250" fill="#09090b"/>
+    <rect x="0.75" y="0.75" width="958.5" height="248.5" rx="13.25" stroke="#27272a" stroke-width="1.5"/>
 
-  <rect width="960" height="270" rx="18" fill="#090b10" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>
+    <!-- Section Labels -->
+    <text x="40" y="34" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10.5" letter-spacing="1.6">DUAL-CORE ARCHITECTURE</text>
+    <text x="616" y="34" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10.5" letter-spacing="1.6">FOOTPRINT</text>
 
-  <!-- Left Title -->
-  <text x="34" y="34" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="13.5" font-weight="700">双二进制混合架构（同一 PID · 零内存叠加）</text>
+    <!-- C Microkernel Box -->
+    <g transform="translate(40, 56)">
+      <rect width="214" height="156" rx="10" fill="#0f0f12" stroke="#52525b" stroke-width="1.2"/>
+      <circle cx="22" cy="24" r="3" fill="#f4f4f5"/>
+      <text x="34" y="28" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10" letter-spacing="1">ALWAYS-ON</text>
+      <text x="20" y="60" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="700">nano</text>
+      <text x="20" y="80" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11">~114 KB · static musl C</text>
+      <line x1="20" y1="96" x2="194" y2="96" stroke="#27272a"/>
+      <text x="20" y="116" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">监控 · 进程 · 日志</text>
+      <text x="20" y="136" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">文件 · 终端 · 短链 · 探针</text>
+    </g>
 
-  <!-- C Core Box -->
-  <g transform="translate(34, 54)">
-    <rect width="232" height="178" rx="14" fill="url(#a-c)" stroke="#10b981" stroke-opacity="0.4"/>
-    <rect x="16" y="16" width="66" height="20" rx="10" fill="#10b981" fill-opacity="0.2"/>
-    <text x="49" y="29.5" text-anchor="middle" fill="#34d399" font-family="ui-monospace,Consolas,monospace" font-size="10.5" font-weight="700">24×7 常驻</text>
-    <text x="16" y="60" fill="#f8fafc" font-family="ui-monospace,Consolas,monospace" font-size="15.5" font-weight="700">/opt/nano/nano</text>
-    <text x="16" y="80" fill="#94a3b8" font-family="ui-monospace,Consolas,monospace" font-size="11.5">110 KiB · static musl C</text>
-    <line x1="16" y1="94" x2="216" y2="94" stroke="#ffffff" stroke-opacity="0.08"/>
-    <text x="16" y="114" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· 系统监控 / 进程查杀 / 日志</text>
-    <text x="16" y="133" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· sendfile 文件 / 流式上传</text>
-    <text x="16" y="152" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· 1ms C 终端 / TCP 探针 / 短链</text>
-  </g>
+    <!-- Seamless execve + NANO_LISTEN_FD arrows -->
+    <g transform="translate(262, 110)">
+      <line x1="2" y1="12" x2="80" y2="12" stroke="#d4d4d8" stroke-width="1.2"/>
+      <polygon points="80,8 88,12 80,16" fill="#d4d4d8"/>
+      <text x="44" y="2" text-anchor="middle" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10">execve()</text>
+      <line x1="86" y1="36" x2="8" y2="36" stroke="#52525b" stroke-width="1.2" stroke-dasharray="3 3"/>
+      <polygon points="8,32 0,36 8,40" fill="#52525b"/>
+      <text x="44" y="53" text-anchor="middle" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="9.5">idle return</text>
+    </g>
 
-  <!-- Bidirectional execve arrows -->
-  <g transform="translate(274, 114)">
-    <line x1="0" y1="16" x2="72" y2="16" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 3"/>
-    <polygon points="72,11 81,16 72,21" fill="#38bdf8"/>
-    <text x="40" y="6" text-anchor="middle" fill="#7dd3fc" font-family="ui-monospace,Consolas,monospace" font-size="10.5">execve()</text>
-    <line x1="81" y1="38" x2="9" y2="38" stroke="#34d399" stroke-width="2" stroke-dasharray="4 3"/>
-    <polygon points="9,33 0,38 9,43" fill="#34d399"/>
-    <text x="40" y="56" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace,Consolas,monospace" font-size="10">闲置 180s 回落</text>
-  </g>
+    <!-- On-demand Go Engine Box -->
+    <g transform="translate(358, 56)">
+      <rect width="214" height="156" rx="10" fill="#0c0c0e" stroke="#27272a" stroke-width="1.2"/>
+      <circle cx="22" cy="24" r="3" fill="#71717a"/>
+      <text x="34" y="28" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="10" letter-spacing="1">ON-DEMAND</text>
+      <text x="20" y="60" fill="#e4e4e7" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="700">nano-full</text>
+      <text x="20" y="80" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11">~10 MB · 0-dep Go stdlib</text>
+      <line x1="20" y1="96" x2="194" y2="96" stroke="#27272a"/>
+      <text x="20" y="116" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">B站 · YT 4K · 抖音 · X</text>
+      <text x="20" y="136" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">任务 · 密码库 · DDNS · TG</text>
+    </g>
 
-  <!-- Go Engine Box -->
-  <g transform="translate(362, 54)">
-    <rect width="232" height="178" rx="14" fill="url(#a-g)" stroke="#818cf8" stroke-opacity="0.4"/>
-    <rect x="16" y="16" width="66" height="20" rx="10" fill="#818cf8" fill-opacity="0.22"/>
-    <text x="49" y="29.5" text-anchor="middle" fill="#c7d2fe" font-family="ui-monospace,Consolas,monospace" font-size="10.5" font-weight="700">按需唤醒</text>
-    <text x="16" y="60" fill="#f8fafc" font-family="ui-monospace,Consolas,monospace" font-size="15.5" font-weight="700">nano-full --mode</text>
-    <text x="16" y="80" fill="#94a3b8" font-family="ui-monospace,Consolas,monospace" font-size="11.5">9.96 MiB · 0-dep Go stdlib</text>
-    <line x1="16" y1="94" x2="216" y2="94" stroke="#ffffff" stroke-opacity="0.08"/>
-    <text x="16" y="114" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· B站 / YouTube / HLS 云搬运</text>
-    <text x="16" y="133" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· 定时任务 / 密码库 / 加密便签</text>
-    <text x="16" y="152" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">· Uptime / DDNS / rtun / 插件</text>
-  </g>
+    <!-- Subtle Vertical Divider -->
+    <line x1="594" y1="30" x2="594" y2="220" stroke="#27272a"/>
 
-  <!-- Vertical separator -->
-  <line x1="618" y1="30" x2="618" y2="240" stroke="#ffffff" stroke-opacity="0.08"/>
+    <!-- Monochrome Footprint Bars (editorial, zero dashboard clutter) -->
+    <g transform="translate(616, 66)">
+      <text x="0" y="0" fill="#f4f4f5" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="600">NanoOS 待机</text>
+      <text x="304" y="0" text-anchor="end" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5" font-weight="700">&lt; 1 MB</text>
+      <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
+      <rect y="10" width="4" height="6" rx="3" fill="#f4f4f5"/>
+    </g>
 
-  <!-- Right: Memory Comparison Bars -->
-  <text x="644" y="34" fill="#cbd5e1" font-family="-apple-system,'PingFang SC',sans-serif" font-size="13.5" font-weight="700">常驻内存实测对比（越短越省）</text>
+    <g transform="translate(616, 114)">
+      <text x="0" y="0" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">NanoOS 全功能运行</text>
+      <text x="304" y="0" text-anchor="end" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5">~10 MB</text>
+      <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
+      <rect y="10" width="18" height="6" rx="3" fill="#a1a1aa"/>
+    </g>
 
-  <g transform="translate(644, 66)">
-    <text x="0" y="0" fill="#94a3b8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">NanoOS 待机（C 微核）</text>
-    <text x="282" y="0" text-anchor="end" fill="#34d399" font-family="ui-monospace,Consolas,monospace" font-size="11.5" font-weight="700">0.90 MiB</text>
-    <rect y="10" width="282" height="12" rx="6" fill="#ffffff" fill-opacity="0.06"/>
-    <rect y="10" width="6" height="12" rx="6" fill="url(#a-b1)"/>
-  </g>
+    <g transform="translate(616, 162)">
+      <text x="0" y="0" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">同类 Docker 组合</text>
+      <text x="304" y="0" text-anchor="end" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5">400+ MB</text>
+      <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
+      <rect y="10" width="304" height="6" rx="3" fill="#3f3f46"/>
+    </g>
 
-  <g transform="translate(644, 114)">
-    <text x="0" y="0" fill="#94a3b8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">NanoOS 运行中（Go 稳态）</text>
-    <text x="282" y="0" text-anchor="end" fill="#93c5fd" font-family="ui-monospace,Consolas,monospace" font-size="11.5" font-weight="700">8.09 MiB</text>
-    <rect y="10" width="282" height="12" rx="6" fill="#ffffff" fill-opacity="0.06"/>
-    <rect y="10" width="26" height="12" rx="6" fill="url(#a-b2)"/>
-  </g>
-
-  <g transform="translate(644, 162)">
-    <text x="0" y="0" fill="#94a3b8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">Vaultwarden + Uptime Kuma</text>
-    <text x="282" y="0" text-anchor="end" fill="#cbd5e1" font-family="ui-monospace,Consolas,monospace" font-size="11.5">~150 MiB</text>
-    <rect y="10" width="282" height="12" rx="6" fill="#ffffff" fill-opacity="0.06"/>
-    <rect y="10" width="142" height="12" rx="6" fill="#f59e0b" fill-opacity="0.72"/>
-  </g>
-
-  <g transform="translate(644, 210)">
-    <text x="0" y="0" fill="#94a3b8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">青龙面板 + Docker + yt-dlp</text>
-    <text x="282" y="0" text-anchor="end" fill="#fca5a5" font-family="ui-monospace,Consolas,monospace" font-size="11.5">~400+ MiB</text>
-    <rect y="10" width="282" height="12" rx="6" fill="#ffffff" fill-opacity="0.06"/>
-    <rect y="10" width="268" height="12" rx="6" fill="#fb7185" fill-opacity="0.78"/>
+    <text x="616" y="210" fill="#52525b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="9.5">NANO_LISTEN_FD · ZERO-DOWNTIME HANDOFF · SAME PID</text>
   </g>
 </svg>
