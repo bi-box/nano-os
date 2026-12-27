@@ -1,19 +1,19 @@
 <div align="center">
 
-<img src="assets/banner.jpg" alt="NanoOS — The 110 KB Personal Cloud" width="100%" />
+<img src="assets/banner.jpg" alt="NanoOS — The 100 KB Personal Cloud" width="100%" />
 
 <br />
 
 <p>
   <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=flat-square&color=18181b&labelColor=09090b&label=RELEASE" alt="Release" /></a>
   <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=flat-square&color=27272a&labelColor=09090b&label=BUILD" alt="Build" /></a>
-  <img src="https://img.shields.io/badge/CORE-114.5%20KiB-27272a?style=flat-square&labelColor=09090b" alt="Core size" />
+  <img src="https://img.shields.io/badge/CORE-100%20KB-27272a?style=flat-square&labelColor=09090b" alt="Core size" />
   <img src="https://img.shields.io/badge/RAM-%3C%201%20MiB-27272a?style=flat-square&labelColor=09090b" alt="Idle RAM" />
   <img src="https://img.shields.io/badge/GO%20DEPS-0-27272a?style=flat-square&labelColor=09090b" alt="Zero Go deps" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-27272a?style=flat-square&labelColor=09090b" alt="License" /></a>
 </p>
 
-# 110 KB。一整套个人云。
+# 100 KB。一整套个人云。
 
 **没有 Docker。没有 Python。没有 Node。没有 FFmpeg。**
 
@@ -43,7 +43,7 @@
 
 <table>
   <tr align="center">
-    <td width="25%"><h1>114.5<small> KiB</small></h1></td>
+    <td width="25%"><h1>100<small> KB</small></h1></td>
     <td width="25%"><h1>&lt; 1<small> MiB</small></h1></td>
     <td width="25%"><h1>0</h1></td>
     <td width="25%"><h1>3</h1></td>
@@ -124,7 +124,7 @@ make release
 
 搭一套个人云，通常意味着：面板 + 青龙 + 密码库 + 下载器 + 反代，Docker Compose 起手 **400+ MB**，先给一台 64 MiB 的小鸡判了死刑。
 
-NanoOS 做了个反直觉的决定：**常驻层只留一枚 114.5 KiB 的静态 musl C 微核，不带 GC、不带运行时。** 重型 Go 引擎用完即走，需要时在同一 PID 内 `execve()` 原地换血、通过 `NANO_LISTEN_FD` 继承监听 socket —— **切换零断流，反代后面不报 502**，闲置后自动回落。
+NanoOS 做了个反直觉的决定：**常驻层只留一枚 100 KB 的静态 musl C 微核，不带 GC、不带运行时。** 重型 Go 引擎用完即走，需要时在同一 PID 内 `execve()` 原地换血、通过 `NANO_LISTEN_FD` 继承监听 socket —— **切换零断流，反代后面不报 502**，闲置后自动回落。
 
 > **这不是「更轻的面板」。是把整个品类的常驻开销，打掉了三个数量级。**
 
@@ -142,7 +142,7 @@ NanoOS 做了个反直觉的决定：**常驻层只留一枚 114.5 KiB 的静态
 
 | | 传统 Docker 个人云 | **NanoOS** |
 | :--- | :--- | :--- |
-| 常驻磁盘 | 400+ MB 镜像与依赖 | **114.5 KiB 静态 C 微核** |
+| 常驻磁盘 | 400+ MB 镜像与依赖 | **100 KB 静态 C 微核** |
 | 待机内存 | 150 – 400 MB | **< 1 MiB** |
 | 运行时依赖 | Docker / Python / Node / FFmpeg | **无** |
 | 模块切换 | 重启容器，反代 502 | **同 PID 原地换血，零断流** |
@@ -227,7 +227,7 @@ NanoOS 做了个反直觉的决定：**常驻层只留一枚 114.5 KiB 的静态
 
 ### 给一台快被遗忘的 64 MiB 小鸡，第二次生命。
 
-如果这个 110 KB 的小东西惊艳到了你，点一个 <b>Star</b> —— 让更多人知道，个人云不必从 400 MB 起步。
+如果这个 100 KB 的小东西惊艳到了你，点一个 <b>Star</b> —— 让更多人知道，个人云不必从 400 MB 起步。
 
 <br />
 
