@@ -120,6 +120,11 @@ func (s *Service) Shutdown() {
 }
 
 func (s *Service) location() *time.Location {
+	_, loc := s.locationWithName()
+	return loc
+}
+
+func (s *Service) locationWithName() (string, *time.Location) {
 	tz := "Asia/Shanghai"
 	s.store.View(func(d *store.Data) {
 		if d.Settings.Timezone != "" {
@@ -128,56 +133,55 @@ func (s *Service) location() *time.Location {
 	})
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return time.FixedZone("CST", 8*3600)
+		return tz, time.FixedZone("CST", 8*3600)
 	}
-	return loc
+	return tz, loc
 }
 
-func (s *Service) getSpec(expr string) (*cron.Spec, error) {
-	tz := "Asia/Shanghai"
-	s.store.View(func(d *store.Data) {
-		if d.Settings.Timezone != "" {
-			tz = d.Settings.Timezone
-		}
-	})
+func (s *Service) getSpecIn(expr, tz string, loc *time.Location) (*cron.Spec, error) {
 	key := tz + "|" + expr
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if c, ok := s.specCache[key]; ok {
+		s.mu.Unlock()
 		return c, nil
 	}
-	c, err := cron.ParseIn(expr, s.location())
+	s.mu.Unlock()
+	c, err := cron.ParseIn(expr, loc)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
 	s.specCache[key] = c
+	s.mu.Unlock()
 	return c, nil
 }
 
 // ReloadSchedule recomputes in-memory next fire times and persists Task.NextRunAt in one write.
 func (s *Service) ReloadSchedule() {
-	loc := s.location()
+	tz, loc := s.locationWithName()
 	now := time.Now().In(loc)
-	next := map[string]time.Time{}
-	errs := map[string]string{}
-
+	type taskCron struct{ id, expr string }
+	var items []taskCron
 	s.store.View(func(d *store.Data) {
 		for id, t := range d.Tasks {
 			expr := strings.TrimSpace(t.Cron)
 			if !t.Enabled || expr == "" || strings.EqualFold(expr, "@reboot") {
 				continue
 			}
-			c, err := s.getSpec(expr)
-			if err != nil {
-				errs[id] = err.Error()
-				continue
-			}
-			nf := c.Next(now)
-			if !nf.IsZero() {
-				next[id] = nf
-			}
+			items = append(items, taskCron{id: id, expr: expr})
 		}
 	})
+
+	next := map[string]time.Time{}
+	for _, it := range items {
+		c, err := s.getSpecIn(it.expr, tz, loc)
+		if err != nil {
+			continue
+		}
+		if nf := c.Next(now); !nf.IsZero() {
+			next[it.id] = nf
+		}
+	}
 
 	s.mu.Lock()
 	s.nextFire = next
@@ -212,54 +216,67 @@ func (s *Service) loop() {
 }
 
 func (s *Service) tickCron(now time.Time) {
-	nowLoc := now.In(s.location())
-	type dueTask struct{ id string }
-	var due []dueTask
-
-	s.mu.Lock()
+	tz, loc := s.locationWithName()
+	nowLoc := now.In(loc)
+	type taskSnap struct {
+		id      string
+		expr    string
+		enabled bool
+	}
+	var snaps []taskSnap
 	s.store.View(func(d *store.Data) {
+		snaps = make([]taskSnap, 0, len(d.Tasks))
 		for id, t := range d.Tasks {
-			expr := strings.TrimSpace(t.Cron)
-			if !t.Enabled || expr == "" || strings.EqualFold(expr, "@reboot") {
-				delete(s.nextFire, id)
-				continue
-			}
-			nf, ok := s.nextFire[id]
-			if !ok {
-				c, err := s.getSpec(expr)
-				if err != nil {
-					continue
-				}
-				nf = c.Next(nowLoc)
-				if nf.IsZero() {
-					continue
-				}
-				s.nextFire[id] = nf
-				continue
-			}
-			if nowLoc.Before(nf) {
-				continue
-			}
-			// Advance to next occurrence first so a slow queue never double-fires the same minute.
-			c, err := s.getSpec(expr)
+			snaps = append(snaps, taskSnap{id: id, expr: strings.TrimSpace(t.Cron), enabled: t.Enabled})
+		}
+	})
+
+	var due []string
+	for _, t := range snaps {
+		if !t.enabled || t.expr == "" || strings.EqualFold(t.expr, "@reboot") {
+			s.mu.Lock()
+			delete(s.nextFire, t.id)
+			s.mu.Unlock()
+			continue
+		}
+		s.mu.Lock()
+		nf, ok := s.nextFire[t.id]
+		s.mu.Unlock()
+		if !ok {
+			c, err := s.getSpecIn(t.expr, tz, loc)
 			if err != nil {
 				continue
 			}
-			nxt := c.Next(nowLoc)
-			if nxt.IsZero() {
-				delete(s.nextFire, id)
-			} else {
-				s.nextFire[id] = nxt
+			if nf2 := c.Next(nowLoc); !nf2.IsZero() {
+				s.mu.Lock()
+				s.nextFire[t.id] = nf2
+				s.mu.Unlock()
 			}
-			due = append(due, dueTask{id: id})
+			continue
 		}
-	})
-	s.mu.Unlock()
+		if nowLoc.Before(nf) {
+			continue
+		}
+		// Advance to next occurrence first so a slow queue never double-fires the same minute.
+		c, err := s.getSpecIn(t.expr, tz, loc)
+		if err != nil {
+			continue
+		}
+		nxt := c.Next(nowLoc)
+		s.mu.Lock()
+		if nxt.IsZero() {
+			delete(s.nextFire, t.id)
+		} else {
+			s.nextFire[t.id] = nxt
+		}
+		s.mu.Unlock()
+		due = append(due, t.id)
+	}
 
-	for _, d := range due {
-		if _, err := s.Trigger(d.id, "cron"); err != nil {
+	for _, id := range due {
+		if _, err := s.Trigger(id, "cron"); err != nil {
 			// Duplicate active task is expected and skipped quietly on tiny boxes.
-			fmt.Fprintf(os.Stderr, "[nano] cron skip task %s: %v\n", d.id, err)
+			fmt.Fprintf(os.Stderr, "[nano] cron skip task %s: %v\n", id, err)
 		}
 	}
 }
@@ -331,6 +348,7 @@ func (s *Service) Trigger(idOrName, triggerBy string) (string, error) {
 		s.mu.Unlock()
 		return "", errors.New("该任务正在运行或排队中（64MB 内存保护：禁止同一任务并发叠加）")
 	}
+	nf, hasNextFire := s.nextFire[t.ID]
 	s.mu.Unlock()
 
 	runID := core.NewID("r")
@@ -353,13 +371,10 @@ func (s *Service) Trigger(idOrName, triggerBy string) (string, error) {
 			StartedAt:  core.NowMS(),
 			ExitCode:   -1,
 		}
-		if tLive, ok := d.Tasks[taskID]; ok {
-			// NextRunAt refresh on cron fire
-			s.mu.Lock()
-			if nf, ok2 := s.nextFire[taskID]; ok2 {
+		if hasNextFire {
+			if tLive, ok := d.Tasks[taskID]; ok {
 				tLive.NextRunAt = nf.Unix()
 			}
-			s.mu.Unlock()
 		}
 		return nil
 	})
@@ -478,12 +493,12 @@ func shortStr(s string, n int) string {
 
 func (s *Service) kick() {
 	for {
-		s.mu.Lock()
 		maxParallel := 1
 		s.store.View(func(d *store.Data) { maxParallel = d.Settings.MaxParallel })
 		if maxParallel < 1 {
 			maxParallel = 1
 		}
+		s.mu.Lock()
 		if s.active >= maxParallel || len(s.queue) == 0 {
 			s.mu.Unlock()
 			return
