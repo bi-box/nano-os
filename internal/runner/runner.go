@@ -96,7 +96,9 @@ func Start(opts Options) (*Handle, error) {
 
 	execPath, execArgs := targetArgs[0], targetArgs[1:]
 	if useSelfSandbox() {
-		if self, err := os.Executable(); err == nil {
+		// Never re-exec a `go test` binary (*.test) with `__run`, because test binaries do not
+		// dispatch `__run` to RunSandboxCLI and would recursively invoke tests instead.
+		if self, err := os.Executable(); err == nil && !strings.HasSuffix(self, ".test") && !strings.HasSuffix(self, ".test.exe") {
 			execPath = self
 			execArgs = []string{
 				"__run",
