@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/CORE-100%20KB-2563EB?style=flat-square&labelColor=09090b" alt="Core size" />
   <img src="https://img.shields.io/badge/RAM-%3C%201%20MiB-2563EB?style=flat-square&labelColor=09090b" alt="Idle RAM" />
   <img src="https://img.shields.io/badge/GO%20DEPS-0-2563EB?style=flat-square&labelColor=09090b" alt="Zero Go deps" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-2563EB?style=flat-square&labelColor=09090b" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-GPLv3-2563EB?style=flat-square&labelColor=09090b" alt="License" /></a>
 </p>
 
 <p align="center">
@@ -228,4 +228,4 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 
 ---
 
-<p align="center"><sub><a href="https://github.com/bi-box/nano-os/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/bi-box/nano-os/issues">Issues</a> &nbsp;·&nbsp; <a href="LICENSE">MIT License</a></sub></p>
+<p align="center"><sub><a href="https://github.com/bi-box/nano-os/releases">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/bi-box/nano-os/issues">Issues</a> &nbsp;·&nbsp; <a href="LICENSE">GPL-3.0 License</a></sub></p>
