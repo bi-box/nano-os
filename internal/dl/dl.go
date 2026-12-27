@@ -828,6 +828,7 @@ func (fw *FlushingWriter) Write(p []byte) (int, error) {
 }
 
 func (fw *FlushingWriter) Flush() {
+	core.TouchActivity()
 	_ = fw.bw.Flush()
 	if fw.f != nil {
 		fw.f.Flush()

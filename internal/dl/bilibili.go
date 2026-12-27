@@ -408,15 +408,18 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 			v.Set("aid", strconv.FormatInt(view.Data.Aid, 10))
 		}
 		v.Set("cid", strconv.FormatInt(cid, 10))
-		v.Set("qn", "80")
+		v.Set("qn", "127")
 		v.Set("fnval", fnval)
 		v.Set("fnver", "0")
 		v.Set("fourk", "1")
+		// try_look=1 unlocks full 1080P/720P DASH streams on Bilibili even without SESSDATA.
+		v.Set("try_look", "1")
 		return v
 	}
 
 	var playDASH, playDurl biliPlayResp
-	if err := s.biliGetJSON(ctx, client, base+"/x/player/playurl", ref, true, playParams("16"), &playDASH); err != nil {
+	// fnval=4048 requests DASH + HDR + 4K + Dolby + 8K + AV1 so logged-in VIP users also get 4K/8K.
+	if err := s.biliGetJSON(ctx, client, base+"/x/player/playurl", ref, true, playParams("4048"), &playDASH); err != nil {
 		return nil, err
 	}
 	_ = s.biliGetJSON(ctx, client, base+"/x/player/playurl", ref, true, playParams("1"), &playDurl)
@@ -457,7 +460,87 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 
 	var options []Option
 
-	// Progressive single-file durl (fnval=1 -> MP4 container).
+	// 1) DASH merged MP4 options FIRST (highest quality descending, H.264 universal first,
+	// with HEVC/AV1 fallback only for 4K/1080P60+ tiers that lack an avc1 stream).
+	var dashAudios []biliDashItem
+	if playDASH.Data.Dash != nil {
+		dash := playDASH.Data.Dash
+		// Pick best AAC (mp4a) audio for MP4 mux: highest bandwidth among mp4a codecs.
+		var bestAAC *biliDashItem
+		for i := range dash.Audio {
+			a := dash.Audio[i]
+			dashAudios = append(dashAudios, a)
+			if strings.Contains(a.Codecs, "mp4a") {
+				if bestAAC == nil || a.Bandwidth > bestAAC.Bandwidth {
+					bestAAC = &dash.Audio[i]
+				}
+			}
+		}
+
+		// Sort video streams by quality (id) descending, avc1 preferred within same quality.
+		vids := append([]biliDashItem(nil), dash.Video...)
+		sort.Slice(vids, func(i, j int) bool {
+			if vids[i].ID != vids[j].ID {
+				return vids[i].ID > vids[j].ID
+			}
+			iAvc := strings.Contains(vids[i].Codecs, "avc1")
+			jAvc := strings.Contains(vids[j].Codecs, "avc1")
+			if iAvc != jAvc {
+				return iAvc
+			}
+			return vids[i].Bandwidth > vids[j].Bandwidth
+		})
+
+		seenMux := map[int]bool{}
+		for _, v := range vids {
+			if bestAAC == nil || seenMux[v.ID] {
+				continue
+			}
+			isAvc := strings.Contains(v.Codecs, "avc1")
+			// Keep universal H.264 (avc1) for <=1080P tiers; allow AV1/HEVC only for >1080P (4K/8K/HDR)
+			// when no avc1 stream exists for that quality ID.
+			if !isAvc && v.ID < 120 {
+				continue
+			}
+			seenMux[v.ID] = true
+			codecTag := shortBiliCodec(v.Codecs)
+			id := fmt.Sprintf("mux:%d:avc1", v.ID)
+			note := fmt.Sprintf("全平台兼容 · 视频流+%s音轨(%d) 无转码合并", shortBiliCodec(bestAAC.Codecs), bestAAC.ID)
+			if !isAvc {
+				id = fmt.Sprintf("mux:%d:%s", v.ID, strings.ToLower(codecTag))
+				note = fmt.Sprintf("高阶编码 %s（浏览器预览可看；Windows 自带播放器可能需 VLC/扩展）", codecTag)
+			}
+			qtext := qlabel[v.ID]
+			if qtext == "" {
+				qtext = qnLabel(v.ID)
+			}
+			var estSize int64
+			if duration > 0 && v.Bandwidth > 0 {
+				estSize = (v.Bandwidth + bestAAC.Bandwidth) * duration / 8
+			}
+			plan := optionPlan{
+				videoURLs: v.allURLs(),
+				audioURLs: bestAAC.allURLs(),
+				headers:   headers,
+				filename:  sanitizeTitleExt(fmt.Sprintf("%s [%s]", title, qtext), "mp4"),
+				ext:       "mp4",
+			}
+			opt := Option{
+				ID:        id,
+				Label:     fmt.Sprintf("%s · %s+AAC MP4 实时合并", qtext, codecTag),
+				Kind:      "mux",
+				Ext:       "mp4",
+				Quality:   v.ID,
+				Codec:     codecTag + "+AAC",
+				SizeBytes: estSize,
+				Note:      note,
+			}
+			options = append(options, opt)
+			info.plans[id] = plan
+		}
+	}
+
+	// 2) Progressive single-file durl (fnval=1 -> MP4 container).
 	if len(playDurl.Data.Durl) == 1 {
 		d := playDurl.Data.Durl[0]
 		ext := "mp4"
@@ -492,77 +575,18 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 		info.plans[id] = plan
 	}
 
-	// DASH formats.
-	if playDASH.Data.Dash != nil {
-		dash := playDASH.Data.Dash
-		// Pick best AAC (mp4a) audio for MP4 mux: highest bandwidth among mp4a codecs.
-		var bestAAC *biliDashItem
-		var allAudio []biliDashItem
-		for i := range dash.Audio {
-			a := dash.Audio[i]
-			allAudio = append(allAudio, a)
-			if strings.Contains(a.Codecs, "mp4a") {
-				if bestAAC == nil || a.Bandwidth > bestAAC.Bandwidth {
-					bestAAC = &dash.Audio[i]
-				}
-			}
-		}
-
-		// Sort video streams by quality (id) descending, avc1 preferred within same quality.
-		vids := append([]biliDashItem(nil), dash.Video...)
-		sort.Slice(vids, func(i, j int) bool {
-			if vids[i].ID != vids[j].ID {
-				return vids[i].ID > vids[j].ID
-			}
-			iAvc := strings.Contains(vids[i].Codecs, "avc1")
-			jAvc := strings.Contains(vids[j].Codecs, "avc1")
-			return iAvc && !jAvc
-		})
-
-		seenMux := map[int]bool{}
-		for _, v := range vids {
-			if bestAAC == nil {
-				continue
-			}
-			// Auto-mux to MP4 offers universal H.264 (avc1) + AAC tracks so the file plays on any device.
-			if !strings.Contains(v.Codecs, "avc1") || seenMux[v.ID] {
-				continue
-			}
-			seenMux[v.ID] = true
-			codecTag := "H.264"
-			id := fmt.Sprintf("mux:%d:avc1", v.ID)
-			qtext := qlabel[v.ID]
-			if qtext == "" {
-				qtext = qnLabel(v.ID)
-			}
-			audioID := bestAAC.ID
-			plan := optionPlan{
-				videoURLs: v.allURLs(),
-				audioURLs: bestAAC.allURLs(),
-				headers:   headers,
-				filename:  sanitizeTitleExt(fmt.Sprintf("%s [%s]", title, qtext), "mp4"),
-				ext:       "mp4",
-			}
-			opt := Option{
-				ID:      id,
-				Label:   fmt.Sprintf("%s · %s+AAC MP4 实时合并", qtext, codecTag),
-				Kind:    "mux",
-				Ext:     "mp4",
-				Quality: v.ID,
-				Codec:   codecTag,
-				Note:    fmt.Sprintf("视频流+%s音轨(%d) 无转码合并", shortBiliCodec(bestAAC.Codecs), audioID),
-			}
-			options = append(options, opt)
-			info.plans[id] = plan
-		}
-
-		// Audio-only options (m4a).
-		sort.Slice(allAudio, func(i, j int) bool { return allAudio[i].Bandwidth > allAudio[j].Bandwidth })
-		for _, a := range allAudio {
+	// 3) Audio-only options (m4a).
+	if len(dashAudios) > 0 {
+		sort.Slice(dashAudios, func(i, j int) bool { return dashAudios[i].Bandwidth > dashAudios[j].Bandwidth })
+		for _, a := range dashAudios {
 			if !strings.Contains(a.Codecs, "mp4a") {
 				continue
 			}
 			id := fmt.Sprintf("aonly:%d", a.ID)
+			var estSize int64
+			if duration > 0 && a.Bandwidth > 0 {
+				estSize = a.Bandwidth * duration / 8
+			}
 			info.plans[id] = optionPlan{
 				directURLs:  a.allURLs(),
 				headers:     headers,
@@ -571,11 +595,12 @@ func (s *Service) parseBilibili(ctx context.Context, rawURL string) (*MediaInfo,
 				contentType: "audio/mp4",
 			}
 			options = append(options, Option{
-				ID:    id,
-				Label: fmt.Sprintf("纯音频 · AAC %d kbps (m4a)", a.Bandwidth/1000),
-				Kind:  "aonly",
-				Ext:   "m4a",
-				Codec: "AAC",
+				ID:        id,
+				Label:     fmt.Sprintf("纯音频 · AAC %d kbps (m4a)", a.Bandwidth/1000),
+				Kind:      "aonly",
+				Ext:       "m4a",
+				Codec:     "AAC",
+				SizeBytes: estSize,
 			})
 		}
 	}

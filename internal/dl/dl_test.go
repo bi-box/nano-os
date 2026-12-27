@@ -154,7 +154,10 @@ func TestDownloadEngineOfflineEndToEnd(t *testing.T) {
 			}
 			if r.URL.Path == "/x/web-interface/view" {
 				w.Write([]byte(`{"code":0,"data":{"bvid":"BV1xx411c7mD","aid":12345,"cid":99887,"title":"测试:视频/标题","duration":120,"owner":{"name":"测试UP"},"pages":[{"cid":99887,"page":1,"duration":120}]}}`))
-			} else if r.URL.Query().Get("fnval") == "16" {
+			} else if r.URL.Query().Get("fnval") != "1" {
+				if r.URL.Query().Get("try_look") != "1" {
+					t.Errorf("expected try_look=1 on Bilibili DASH playurl request")
+				}
 				w.Write([]byte(`{"code":0,"data":{"quality":64,"accept_quality":[80,64,16],"accept_description":["1080P 高清","720P 高清","360P 流畅"],"dash":{"video":[` +
 					`{"id":64,"baseUrl":"` + srv.URL + `/bili/v64","codecs":"avc1.64001f","bandwidth":500000},` +
 					`{"id":80,"baseUrl":"` + srv.URL + `/bili/v80","codecs":"avc1.640032","bandwidth":900000},` +

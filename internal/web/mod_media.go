@@ -124,8 +124,9 @@ func (s *Server) handleDLStream(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("inline") != "1" {
 		w.Header().Set("Content-Disposition", dl.ContentDisposition(sp.Filename))
 	}
-	// Strip referrer policy inheritance for cross-origin player behaviors.
+	// Disable reverse-proxy buffering (Nginx/OpenResty) so live streams reach the browser immediately.
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(sp.StatusCode)
 	if r.Method == http.MethodHead || sp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 		return
