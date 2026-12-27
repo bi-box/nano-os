@@ -33,11 +33,12 @@ type ytClientProfile struct {
 }
 
 // Ordered fallback matrix verified end-to-end on the Dallas target (IPv6-first).
-// ANDROID 20.10.38 / 20.05.28 (SDK 35) and IOS 20.10.4 / 20.03.02 (iPhone16,2 / iOS 18.3)
-// return plain URLs (no signatureCipher) and answer 1 MiB closed-Range 206 at full speed,
-// so they lead the matrix. Legacy ANDROID_VR 1.60–1.63 profiles are retained as fallbacks;
-// ANDROID < 20.05, IOS < 20.0 (HTTP 400 FAILED_PRECONDITION), and ANDROID_VR >= 1.64 (always
-// GVS tail-403 without PO Token) stay excluded.
+// ANDROID 20.10.38 / 20.05.28 (SDK 35) lead so unrestricted videos expose full 2K/4K
+// VP9/AV1 alongside H.264. IOS_PRODUCER 0.147.945 (clientName 92, synced with yt-dlp
+// master) has no GVS PO-Token requirement and returns full-length 144p–1080p H.264+AAC
+// streams even on videos where ANDROID/IOS hit Google's anonymous ~60s GVS 403 wall,
+// without needing cookies or a PO Token. IOS 20.10.4 / 20.03.02 and legacy ANDROID_VR
+// 1.60–1.63 remain as secondary fallbacks.
 var ytProfiles = []ytClientProfile{
 	{
 		Name: "ANDROID", ClientNameID: "3", Version: "20.10.38", SDK: 35,
@@ -48,6 +49,15 @@ var ytProfiles = []ytClientProfile{
 		Name: "ANDROID", ClientNameID: "3", Version: "20.05.28", SDK: 35,
 		UA:        "com.google.android.youtube/20.05.28 (Linux; U; Android 15) gzip",
 		IsAndroid: true,
+	},
+	{
+		Name: "IOS_PRODUCER", ClientNameID: "92", Version: "0.147.945",
+		UA:          "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+		IsIOS:       true,
+		DeviceMake:  "Apple",
+		DeviceModel: "iPhone16,2",
+		OSName:      "iPhone",
+		OSVersion:   "18.3.2.22D82",
 	},
 	{
 		Name: "IOS", ClientNameID: "5", Version: "20.10.4",
@@ -239,6 +249,7 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	} else if prof.IsIOS {
 		c["deviceMake"] = prof.DeviceMake
 		c["deviceModel"] = prof.DeviceModel
+		c["userAgent"] = prof.UA
 		c["osName"] = prof.OSName
 		c["osVersion"] = prof.OSVersion
 	}
@@ -472,24 +483,24 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 			return nil, err
 		}
 		var netReasons []string
-		triedAltAfterLimit := false
+		triedAltFamilies := map[string]bool{}
 		for i, prof := range ytProfiles {
-			// If we already found a working (but tail-quota-limited) stream, only try ONE
-			// alternate client family on the same network (or the leading profile on the
-			// next network) to check if another route avoids the GVS cutoff.
+			// If we already found a working (but tail-quota-limited) stream, try up to two
+			// distinct alternate client families (e.g. IOS_PRODUCER, then IOS) on the same
+			// network to find a non-PO-token-gated client without wasting retries on duplicates.
 			if limitedFallback != nil {
 				if netName == limitedNet {
-					if prof.Name == limitedProf.Name || triedAltAfterLimit {
+					if prof.Name == limitedProf.Name || triedAltFamilies[prof.Name] || len(triedAltFamilies) >= 2 {
 						continue
 					}
-					triedAltAfterLimit = true
+					triedAltFamilies[prof.Name] = true
 				} else if i > 0 {
 					break
 				}
 			}
-			// When all 4 leading profiles (ANDROID + IOS) on this network are blocked by
-			// Google's bot challenge, legacy ANDROID_VR profiles are blocked too.
-			if i >= 4 && len(netReasons) >= 4 {
+			// When all 5 leading profiles (ANDROID + IOS_PRODUCER + IOS) on this network are
+			// blocked by Google's bot challenge, legacy ANDROID_VR profiles are blocked too.
+			if i >= 5 && len(netReasons) >= 5 {
 				allBot := true
 				for _, rsn := range netReasons {
 					if !strings.Contains(rsn, "LOGIN_REQUIRED") {
@@ -502,7 +513,7 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 				}
 			}
 			attempts := 1
-			if (prof.Name == "ANDROID" && i == 0) || (prof.Name == "IOS" && i == 2) {
+			if (prof.Name == "ANDROID" && i == 0) || prof.Name == "IOS_PRODUCER" || (prof.Name == "IOS" && i == 3) {
 				attempts = 2
 			}
 			var lastReason string

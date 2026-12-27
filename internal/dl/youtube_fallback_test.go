@@ -99,6 +99,8 @@ func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 		switch p.Name {
 		case "ANDROID":
 			wantPrefix = "com.google.android.youtube/"
+		case "IOS_PRODUCER":
+			wantPrefix = "com.google.ios.youtubeproducer/"
 		case "IOS":
 			wantPrefix = "com.google.ios.youtube/"
 		}
@@ -109,17 +111,17 @@ func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 		switch p.Name {
 		case "ANDROID":
 			android20++
-		case "IOS":
+		case "IOS", "IOS_PRODUCER":
 			ios20++
 		case "ANDROID_VR":
 			vr++
 		}
 	}
-	if len(versions) < 6 {
-		t.Fatalf("expected >=6 distinct client versions in fallback matrix, got %d", len(versions))
+	if len(versions) < 7 {
+		t.Fatalf("expected >=7 distinct client versions in fallback matrix, got %d", len(versions))
 	}
-	if android20 < 2 || ios20 < 2 || vr < 4 {
-		t.Fatalf("expected >=2 ANDROID 20.x, >=2 IOS 20.x and >=4 ANDROID_VR profiles, got %d / %d / %d", android20, ios20, vr)
+	if android20 < 2 || ios20 < 3 || vr < 4 {
+		t.Fatalf("expected >=2 ANDROID 20.x, >=3 IOS/IOS_PRODUCER and >=4 ANDROID_VR profiles, got %d / %d / %d", android20, ios20, vr)
 	}
 	if ytProfiles[0].Name != "ANDROID" || ytProfiles[0].Version == ytProfiles[1].Version {
 		t.Fatalf("leading ANDROID 20.x profiles must have distinct versions: %+v", ytProfiles[:2])
