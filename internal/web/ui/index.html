@@ -299,7 +299,7 @@ pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; 
       <div data-tab="解析下载">
         <div class="card">
           <div class="row">
-            <input id="dlUrl" class="col" style="flex:3" placeholder="粘贴 B站、YouTube、HLS .m3u8 或直链 URL…">
+            <input id="dlUrl" class="col" style="flex:3" placeholder="粘贴 B站、YouTube、抖音、Instagram、X (Twitter)、HLS .m3u8 或直链 URL…">
             <button class="primary" id="dlParseBtn" onclick="parseDL()">解析</button>
           </div>
         </div>
@@ -664,6 +664,11 @@ pre.logbox { background: var(--panel2); color: var(--text); padding: 13px 15px; 
           <div class="col"><label>YouTube Cookie</label><input id="setYtCookie" type="password" autocomplete="off"></div>
           <div class="col"><label>YouTube PO Token</label><input id="setYtPoToken" type="password" autocomplete="off"></div>
           <div class="col"><label>下载代理</label><input id="setDlProxy" placeholder="留空直连"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <div class="col"><label>Instagram Cookie</label><input id="setIgCookie" type="password" autocomplete="off" placeholder="可选：私密贴/Stories 填 sessionid=..."></div>
+          <div class="col"><label>X (Twitter) Cookie</label><input id="setTwCookie" type="password" autocomplete="off" placeholder="可选：敏感/私密推文填 auth_token=...; ct0=..."></div>
+          <div class="col"><label>抖音 Cookie</label><input id="setDyCookie" type="password" autocomplete="off" placeholder="可选：默认免 Cookie 无水印"></div>
         </div>
         <div class="row" style="margin-top:14px">
           <label style="margin:0;color:var(--text)"><input type="checkbox" id="setNotifyFail" style="width:auto"> 失败推送</label>
@@ -1432,13 +1437,14 @@ async function parseDL() {
   try {
     const info = await api('/api/dl/parse', {method:'POST', body:{url}});
     lastDLInfo = info;
-    const cover = (info.cover && /^https?:\/\//i.test(info.cover)) ? `<img src="${esc(info.cover)}" referrerpolicy="no-referrer" style="width:100%;border-radius:10px" alt="">` : '';
-    const hasAdvCodec = (info.options || []).some(o => o.kind === 'mux' && /(AV1|VP9)/i.test(o.codec || ''));
+    const cover = (info.cover && /^https?:\/\//i.test(info.cover)) ? `<img src="${esc(info.cover)}" referrerpolicy="no-referrer" onerror="this.style.display='none'" style="width:100%;border-radius:10px" alt="">` : '';
+    const hasAdvCodec = (info.options || []).some(o => (o.kind === 'mux' || o.kind === 'prog') && /(AV1|VP9|HEVC|H\.265)/i.test(o.codec || ''));
     const codecBadge = o => {
       if (o.kind === 'mux' || o.kind === 'prog') {
-        if (/(AV1|VP9)/i.test(o.codec || '')) return ' <span class="badge b-stopped" title="浏览器内置软解可直接预览；Windows 自带播放器缺解码器会黑屏仅音频，请用 VLC/PotPlayer 或装微软商店扩展">需 VLC/扩展</span>';
+        if (/(AV1|VP9|HEVC|H\.265)/i.test(o.codec || '')) return ' <span class="badge b-stopped" title="浏览器内置软解可直接预览；Windows 自带播放器缺解码器会黑屏仅音频，请用 VLC/PotPlayer 或装微软商店扩展">需 VLC/扩展</span>';
         return ' <span class="badge b-success">全平台兼容</span>';
       }
+      if (o.kind === 'image') return ' <span class="badge b-gray">高清原图</span>';
       if (o.kind === 'vonly') return ' <span class="badge b-gray">无声纯视频</span>';
       if (o.kind === 'aonly') return ' <span class="badge b-gray">纯音频</span>';
       return '';
@@ -1486,6 +1492,14 @@ function previewDL(optId, kind) {
   const pageUrl = (lastDLInfo && lastDLInfo.page_url) || el('dlUrl').value;
   const dur = (lastDLInfo && lastDLInfo.duration_sec) || 0;
   const baseSrc = `/api/dl/stream?inline=1&url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(optId)}`;
+  if (kind === 'image') {
+    openModal(`<h3 style="margin-top:0">原图预览</h3><p class="muted">图片经由服务端实时转发（0 占盘）。</p><img src="${baseSrc}" style="max-width:100%;max-height:68vh;display:block;margin:0 auto;border-radius:10px" alt="">`);
+    return;
+  }
+  if (kind === 'aonly') {
+    openModal(`<h3 style="margin-top:0">音频实时预览</h3><p class="muted">音频经由服务端实时转发（0 占盘）。</p><audio controls autoplay style="width:100%;margin-top:8px" src="${baseSrc}"></audio>`);
+    return;
+  }
   const isMux = kind === 'mux' || optId.startsWith('mux:');
   const seekBar = (isMux && dur > 0) ? `
     <div style="margin-top:10px;display:flex;align-items:center;gap:10px">
@@ -1615,6 +1629,9 @@ async function loadSettings() {
   el('setNotifyURL').value = s.notify_url || '';
   el('setYtCookie').value = s.youtube_cookie || '';
   el('setYtPoToken').value = s.youtube_potoken || '';
+  el('setIgCookie').value = s.instagram_cookie || '';
+  el('setTwCookie').value = s.twitter_cookie || '';
+  el('setDyCookie').value = s.douyin_cookie || '';
   el('setDlProxy').value = s.download_proxy || '';
   el('setNotifyFail').checked = !!s.notify_on_failure;
   el('setNotifyOK').checked = !!s.notify_on_success;
@@ -2136,6 +2153,9 @@ async function saveSettings() {
       notify_url: el('setNotifyURL').value.trim(),
       youtube_cookie: el('setYtCookie').value.trim(),
       youtube_potoken: el('setYtPoToken').value.trim(),
+      instagram_cookie: el('setIgCookie').value.trim(),
+      twitter_cookie: el('setTwCookie').value.trim(),
+      douyin_cookie: el('setDyCookie').value.trim(),
       download_proxy: el('setDlProxy').value.trim(),
       notify_on_failure: el('setNotifyFail').checked,
       notify_on_success: el('setNotifyOK').checked

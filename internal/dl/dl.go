@@ -30,11 +30,14 @@ const (
 )
 
 type Config struct {
-	BilibiliCookie string
-	YouTubeCookie  string
-	YouTubePoToken string
-	ProxyURL       string
-	APIBase        string // testing override: route B站/YouTube API to local mock server when set
+	BilibiliCookie  string
+	YouTubeCookie   string
+	YouTubePoToken  string
+	InstagramCookie string
+	TwitterCookie   string
+	DouyinCookie    string
+	ProxyURL        string
+	APIBase         string // testing override: route upstream APIs to local mock server when set
 }
 
 type Option struct {
@@ -74,6 +77,7 @@ type optionPlan struct {
 	contentType string
 	sizeHint    int64
 	dialNetwork string // optional "tcp6" or "tcp4" pinned to match API-signed IP family
+	allowH2     bool   // true for sites requiring HTTP/2 (e.g. Instagram/Meta)
 }
 
 type StreamPlan struct {
@@ -139,8 +143,10 @@ type Service struct {
 
 	biliJar http.CookieJar
 
-	wbiMixin string
-	wbiExp   time.Time
+	wbiMixin  string
+	wbiExp    time.Time
+	xGuestTok string
+	xGuestExp time.Time
 }
 
 func NewService(cfgFn func() Config) *Service {
@@ -167,6 +173,11 @@ func (s *Service) client(useBiliJar bool) (*http.Client, error) {
 // Pinning ensures media requests use the exact IP family that signed the upstream URL
 // (avoiding dual-stack WARP IPv4 bot checks and IP-mismatch 302/403 redirects).
 func (s *Service) clientForNetwork(useBiliJar bool, dialNetwork string) (*http.Client, error) {
+	return s.clientWithOpts(useBiliJar, dialNetwork, false)
+}
+
+// clientWithOpts builds an HTTP client with optional Bilibili jar, IP-family pinning, and HTTP/2 opt-in.
+func (s *Service) clientWithOpts(useBiliJar bool, dialNetwork string, allowH2 bool) (*http.Client, error) {
 	cfg := s.cfg()
 	dialTimeout := 10 * time.Second
 	if dialNetwork == "tcp6" {
@@ -193,10 +204,12 @@ func (s *Service) clientForNetwork(useBiliJar bool, dialNetwork string) (*http.C
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		// Many video CDNs apply anti-bot rules to Go's HTTP/2 fingerprint while allowing HTTP/1.1.
-		// Force HTTP/1.1 for all media/API requests (plain http.Transport with TLSNextProto disabled).
-		ForceAttemptHTTP2: false,
-		TLSNextProto:      map[string]func(authority string, c *tls.Conn) http.RoundTripper{},
+		// Many video CDNs apply anti-bot rules to Go's HTTP/2 fingerprint while allowing HTTP/1.1,
+		// whereas Meta/Instagram rate-limits HTTP/1.1 and requires HTTP/2 (allowH2=true).
+		ForceAttemptHTTP2: allowH2,
+	}
+	if !allowH2 {
+		tr.TLSNextProto = map[string]func(authority string, c *tls.Conn) http.RoundTripper{}
 	}
 	if cfg.ProxyURL != "" {
 		u, err := url.Parse(cfg.ProxyURL)
@@ -218,12 +231,14 @@ func (s *Service) ClearCache() {
 	defer s.mu.Unlock()
 	s.cache = map[string]*cacheEntry{}
 	s.cacheKeys = nil
+	s.xGuestTok = ""
+	s.xGuestExp = time.Time{}
 }
 
 // ExtractURL pulls the first http(s) URL out of pasted share text, or trims raw input.
 func ExtractURL(input string) string {
 	input = strings.TrimSpace(input)
-	re := regexp.MustCompile(`https?://[^\s"'<>，。；、）)]+`)
+	re := regexp.MustCompile(`https?://[^\s"'<>，。；、）)\]】]+`)
 	if m := re.FindString(input); m != "" {
 		return strings.TrimRight(m, ".,;，。；")
 	}
@@ -323,6 +338,12 @@ func (s *Service) Parse(ctx context.Context, input string) (*MediaInfo, error) {
 		info, err = s.parseBilibili(ctx, rawURL)
 	case "youtube":
 		info, err = s.parseYouTube(ctx, rawURL)
+	case "twitter":
+		info, err = s.parseTwitter(ctx, rawURL)
+	case "instagram":
+		info, err = s.parseInstagram(ctx, rawURL)
+	case "douyin":
+		info, err = s.parseDouyin(ctx, rawURL)
 	case "hls":
 		info, err = s.parseHLS(ctx, rawURL)
 	default:
@@ -346,9 +367,22 @@ var (
 	ytID  = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 )
 
-// ClassifyURL returns (site, id); site is "bilibili", "youtube", or "http".
+// ClassifyURL returns (site, id); site is "bilibili", "youtube", "twitter", "instagram", "douyin", "hls", or "http".
 func ClassifyURL(raw string) (site string, id string) {
 	u := strings.ToLower(raw)
+	if parsed, err := url.Parse(raw); err == nil && parsed.Hostname() != "" {
+		host := parsed.Hostname()
+		if isTwitterHost(host) {
+			return "twitter", extractTweetID(raw)
+		}
+		if isInstagramHost(host) {
+			return "instagram", extractIGShortcode(raw)
+		}
+		if isDouyinHost(host) {
+			did, _ := extractDouyinID(raw)
+			return "douyin", did
+		}
+	}
 	if strings.Contains(u, "bilibili.com") || strings.Contains(u, "b23.tv") || strings.Contains(u, "bili2233.cn") {
 		if bv := bvRe.FindString(raw); bv != "" {
 			return "bilibili", bv
@@ -581,20 +615,20 @@ func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange st
 
 	switch planContentKind(info, optID) {
 	case "mux":
-		client, err := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork)
+		client, err := s.clientWithOpts(info.Site == "bilibili", plan.dialNetwork, plan.allowH2)
 		if err != nil {
 			return nil, err
 		}
 		durMs := info.DurationSec * 1000
 		sess, err := prepareMuxWithFallback(ctx, client, plan.videoURLs, plan.audioURLs, plan.headers, durMs, startSec)
-		if err != nil && fromCache && (info.Site == "youtube" || info.Site == "bilibili") && strings.Contains(err.Error(), "403") {
+		if err != nil && fromCache && (info.Site == "youtube" || info.Site == "bilibili" || info.Site == "instagram") && strings.Contains(err.Error(), "403") {
 			// Cached signed URL expired: re-parse once to fetch fresh signatures before giving up.
 			s.cacheInvalidate(info.Site, info.ID, rawURL)
 			if fresh, ferr := s.Parse(ctx, rawURL); ferr == nil {
 				if fp, ok2 := fresh.plans[optID]; ok2 {
 					plan = fp
 					durMs = fresh.DurationSec * 1000
-					if fc, cerr := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork); cerr == nil {
+					if fc, cerr := s.clientWithOpts(info.Site == "bilibili", plan.dialNetwork, plan.allowH2); cerr == nil {
 						client = fc
 					}
 					sess, err = prepareMuxWithFallback(ctx, client, plan.videoURLs, plan.audioURLs, plan.headers, durMs, startSec)
@@ -639,7 +673,7 @@ func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange st
 	default:
 		// Single stream: try primary then backup URLs until one returns 200/206.
 		urls := plan.directURLs
-		client, err := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork)
+		client, err := s.clientWithOpts(info.Site == "bilibili", plan.dialNetwork, plan.allowH2)
 		if err != nil {
 			return nil, err
 		}

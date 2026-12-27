@@ -871,6 +871,15 @@ func (s *Service) buildChildEnv(run *store.Run, settings store.Settings) []strin
 		if settings.YouTubePoToken != "" {
 			base = append(base, "NANO_YOUTUBE_POTOKEN="+settings.YouTubePoToken)
 		}
+		if settings.InstagramCookie != "" {
+			base = append(base, "NANO_INSTAGRAM_COOKIE="+settings.InstagramCookie)
+		}
+		if settings.TwitterCookie != "" {
+			base = append(base, "NANO_TWITTER_COOKIE="+settings.TwitterCookie)
+		}
+		if settings.DouyinCookie != "" {
+			base = append(base, "NANO_DOUYIN_COOKIE="+settings.DouyinCookie)
+		}
 		if settings.DownloadProxy != "" {
 			base = append(base, "NANO_DOWNLOAD_PROXY="+settings.DownloadProxy)
 		}

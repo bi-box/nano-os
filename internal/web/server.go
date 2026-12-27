@@ -678,6 +678,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		cur.BilibiliCookie = strings.TrimSpace(in.BilibiliCookie)
 		cur.YouTubeCookie = strings.TrimSpace(in.YouTubeCookie)
 		cur.YouTubePoToken = strings.TrimSpace(in.YouTubePoToken)
+		cur.InstagramCookie = strings.TrimSpace(in.InstagramCookie)
+		cur.TwitterCookie = strings.TrimSpace(in.TwitterCookie)
+		cur.DouyinCookie = strings.TrimSpace(in.DouyinCookie)
 		cur.DownloadProxy = strings.TrimSpace(in.DownloadProxy)
 		d.Settings = cur
 		return nil

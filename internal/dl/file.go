@@ -80,7 +80,7 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 				}
 			}
 		}
-		if !found && len(info.Options) == 1 {
+		if !found && len(info.Options) > 0 {
 			opt = info.Options[0]
 			found = true
 		}

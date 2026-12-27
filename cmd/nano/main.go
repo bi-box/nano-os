@@ -186,10 +186,13 @@ func cmdServe(args []string) {
 			var s store.Settings
 			st.View(func(d *store.Data) { s = d.Settings })
 			return dl.Config{
-				BilibiliCookie: s.BilibiliCookie,
-				YouTubeCookie:  s.YouTubeCookie,
-				YouTubePoToken: s.YouTubePoToken,
-				ProxyURL:       s.DownloadProxy,
+				BilibiliCookie:  s.BilibiliCookie,
+				YouTubeCookie:   s.YouTubeCookie,
+				YouTubePoToken:  s.YouTubePoToken,
+				InstagramCookie: s.InstagramCookie,
+				TwitterCookie:   s.TwitterCookie,
+				DouyinCookie:    s.DouyinCookie,
+				ProxyURL:        s.DownloadProxy,
 			}
 		})
 		srv.SetDL(dlSvc)
@@ -258,10 +261,13 @@ func cmdServe(args []string) {
 
 func dlConfigFromEnv() dl.Config {
 	return dl.Config{
-		BilibiliCookie: os.Getenv("NANO_BILIBILI_COOKIE"),
-		YouTubeCookie:  os.Getenv("NANO_YOUTUBE_COOKIE"),
-		YouTubePoToken: os.Getenv("NANO_YOUTUBE_POTOKEN"),
-		ProxyURL:       envOr("NANO_DOWNLOAD_PROXY", os.Getenv("NANO_DL_PROXY")),
+		BilibiliCookie:  os.Getenv("NANO_BILIBILI_COOKIE"),
+		YouTubeCookie:   os.Getenv("NANO_YOUTUBE_COOKIE"),
+		YouTubePoToken:  os.Getenv("NANO_YOUTUBE_POTOKEN"),
+		InstagramCookie: os.Getenv("NANO_INSTAGRAM_COOKIE"),
+		TwitterCookie:   os.Getenv("NANO_TWITTER_COOKIE"),
+		DouyinCookie:    os.Getenv("NANO_DOUYIN_COOKIE"),
+		ProxyURL:        envOr("NANO_DOWNLOAD_PROXY", os.Getenv("NANO_DL_PROXY")),
 	}
 }
 

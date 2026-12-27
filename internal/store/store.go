@@ -99,6 +99,9 @@ type Settings struct {
 	BilibiliCookie     string `json:"bilibili_cookie,omitempty"`
 	YouTubeCookie      string `json:"youtube_cookie,omitempty"`
 	YouTubePoToken     string `json:"youtube_potoken,omitempty"`
+	InstagramCookie    string `json:"instagram_cookie,omitempty"`
+	TwitterCookie      string `json:"twitter_cookie,omitempty"`
+	DouyinCookie       string `json:"douyin_cookie,omitempty"`
 	DownloadProxy      string `json:"download_proxy,omitempty"`
 }
 
