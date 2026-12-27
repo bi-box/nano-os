@@ -12,17 +12,17 @@
     <text x="980" y="120" fill="#18181b" font-size="68" font-weight="600" letter-spacing="-2.5">3</text>
   </g>
 
+  <rect x="124" y="142" width="32" height="2" rx="1" fill="#0891b2"/>
   <g fill="#18181b">
-    <rect x="124" y="142" width="32" height="2" rx="1"/>
     <rect x="404" y="142" width="32" height="2" rx="1"/>
     <rect x="684" y="142" width="32" height="2" rx="1"/>
     <rect x="964" y="142" width="32" height="2" rx="1"/>
   </g>
 
-  <g fill="#52525b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="18" text-anchor="middle">
-    <text x="140" y="184">常驻静态 musl C 核心</text>
-    <text x="420" y="184">64 MiB 容器待机内存</text>
-    <text x="700" y="184">第三方 Go 模块</text>
-    <text x="980" y="184">原生操作系统覆盖</text>
+  <g fill="#52525b" font-family="'Bahnschrift','DIN Alternate','Segoe UI',sans-serif" font-size="16" letter-spacing="0.8" text-anchor="middle">
+    <text x="140" y="184">STATIC C CORE</text>
+    <text x="420" y="184">IDLE RAM · 64 MiB</text>
+    <text x="700" y="184">THIRD-PARTY GO DEPS</text>
+    <text x="980" y="184">PLATFORMS</text>
   </g>
 </svg>

@@ -23,8 +23,8 @@
       <text x="20" y="60" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="700">nano</text>
       <text x="20" y="80" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11">~100 KB · static musl C</text>
       <line x1="20" y1="96" x2="194" y2="96" stroke="#27272a"/>
-      <text x="20" y="116" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">监控 · 进程 · 日志</text>
-      <text x="20" y="136" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">文件 · 终端 · 短链 · 探针</text>
+      <text x="20" y="116" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">MONITOR · PROCESS · LOG</text>
+      <text x="20" y="136" fill="#d4d4d8" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">FILES · SHELL · LINKS · PING</text>
     </g>
 
     <!-- Seamless execve + NANO_LISTEN_FD arrows -->
@@ -45,8 +45,8 @@
       <text x="20" y="60" fill="#e4e4e7" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="700">nano-full</text>
       <text x="20" y="80" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11">~10 MB · 0-dep Go stdlib</text>
       <line x1="20" y1="96" x2="194" y2="96" stroke="#27272a"/>
-      <text x="20" y="116" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">B站 · YT 4K · 抖音 · X</text>
-      <text x="20" y="136" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">任务 · 密码库 · DDNS · TG</text>
+      <text x="20" y="116" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">BILI · YT 4K · DOUYIN · X</text>
+      <text x="20" y="136" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="11.5">CRON · VAULT · DDNS · TG</text>
     </g>
 
     <!-- Subtle Vertical Divider -->
@@ -54,21 +54,21 @@
 
     <!-- Monochrome Footprint Bars (editorial, zero dashboard clutter) -->
     <g transform="translate(616, 66)">
-      <text x="0" y="0" fill="#f4f4f5" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="600">NanoOS 待机</text>
+      <text x="0" y="0" fill="#f4f4f5" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12" font-weight="600">NanoOS idle</text>
       <text x="304" y="0" text-anchor="end" fill="#f4f4f5" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5" font-weight="700">&lt; 1 MB</text>
       <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
       <rect y="10" width="4" height="6" rx="3" fill="#f4f4f5"/>
     </g>
 
     <g transform="translate(616, 114)">
-      <text x="0" y="0" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">NanoOS 全功能运行</text>
+      <text x="0" y="0" fill="#a1a1aa" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">NanoOS full</text>
       <text x="304" y="0" text-anchor="end" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5">~10 MB</text>
       <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
       <rect y="10" width="18" height="6" rx="3" fill="#a1a1aa"/>
     </g>
 
     <g transform="translate(616, 162)">
-      <text x="0" y="0" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">同类 Docker 组合</text>
+      <text x="0" y="0" fill="#71717a" font-family="-apple-system,'PingFang SC',sans-serif" font-size="12">Docker stack</text>
       <text x="304" y="0" text-anchor="end" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="11.5">400+ MB</text>
       <rect y="10" width="304" height="6" rx="3" fill="#18181b"/>
       <rect y="10" width="304" height="6" rx="3" fill="#3f3f46"/>

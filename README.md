@@ -3,27 +3,22 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=flat-square&color=18181b&labelColor=09090b&label=RELEASE" alt="Release" /></a>
-  <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=flat-square&color=27272a&labelColor=09090b&label=BUILD" alt="Build" /></a>
-  <img src="https://img.shields.io/badge/CORE-100%20KB-27272a?style=flat-square&labelColor=09090b" alt="Core size" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-27272a?style=flat-square&labelColor=09090b" alt="License" /></a>
-</p>
-
-<p align="center">
   100 KB 静态 musl C 核心 · &lt; 1 MiB 待机内存 · 0 第三方 Go 依赖<br />
   Linux / Windows / Android · 无 Docker / Python / Node / FFmpeg
 </p>
 
 <p align="center">
-  <a href="#快速开始"><b>快速开始</b></a>
-  &nbsp;·&nbsp;
-  <a href="#架构">架构</a>
-  &nbsp;·&nbsp;
-  <a href="#功能">功能</a>
-  &nbsp;·&nbsp;
-  <a href="#数据对比">数据对比</a>
-  &nbsp;·&nbsp;
-  <a href="#常见问题">常见问题</a>
+  <sub>
+    <a href="#快速开始">快速开始</a>
+    &nbsp;·&nbsp;
+    <a href="#架构">架构</a>
+    &nbsp;·&nbsp;
+    <a href="#功能">功能</a>
+    &nbsp;·&nbsp;
+    <a href="#数据对比">数据对比</a>
+    &nbsp;·&nbsp;
+    <a href="#常见问题">常见问题</a>
+  </sub>
 </p>
 
 <p align="center">

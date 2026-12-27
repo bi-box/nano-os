@@ -5,11 +5,11 @@
   <text x="0" y="82" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12" letter-spacing="1.6">DISK</text>
   <line x1="90" y1="78" x2="1120" y2="78" stroke="#e4e4e7"/>
 
-  <text x="0" y="124" fill="#18181b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="17">NanoOS 核心</text>
-  <rect x="280" y="108" width="4" height="18" rx="2" fill="#18181b"/>
+  <text x="0" y="124" fill="#18181b" font-family="'Bahnschrift','Segoe UI',sans-serif" font-size="17">NanoOS core</text>
+  <rect x="280" y="108" width="4" height="18" rx="2" fill="#0891b2"/>
   <text x="1120" y="124" text-anchor="end" fill="#18181b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="600">100 KB</text>
 
-  <text x="0" y="170" fill="#52525b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="17">Docker 组合</text>
+  <text x="0" y="170" fill="#52525b" font-family="'Bahnschrift','Segoe UI',sans-serif" font-size="17">Docker stack</text>
   <rect x="280" y="154" width="600" height="18" rx="4" fill="#d4d4d8"/>
   <text x="1120" y="170" text-anchor="end" fill="#52525b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17">400+ MB</text>
 
@@ -18,15 +18,15 @@
   <text x="0" y="250" fill="#71717a" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12" letter-spacing="1.6">MEMORY</text>
   <line x1="122" y1="246" x2="1120" y2="246" stroke="#e4e4e7"/>
 
-  <text x="0" y="292" fill="#18181b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="17">NanoOS 待机</text>
-  <rect x="280" y="276" width="4" height="18" rx="2" fill="#18181b"/>
+  <text x="0" y="292" fill="#18181b" font-family="'Bahnschrift','Segoe UI',sans-serif" font-size="17">NanoOS idle</text>
+  <rect x="280" y="276" width="4" height="18" rx="2" fill="#0891b2"/>
   <text x="1120" y="292" text-anchor="end" fill="#18181b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17" font-weight="600">&lt; 1 MiB</text>
 
-  <text x="0" y="338" fill="#18181b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="17">NanoOS 全功能</text>
-  <rect x="280" y="322" width="15" height="18" rx="4" fill="#71717a"/>
+  <text x="0" y="338" fill="#18181b" font-family="'Bahnschrift','Segoe UI',sans-serif" font-size="17">NanoOS full</text>
+  <rect x="280" y="322" width="15" height="18" rx="4" fill="#0891b2"/>
   <text x="1120" y="338" text-anchor="end" fill="#52525b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17">~10 MB</text>
 
-  <text x="0" y="384" fill="#52525b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="17">Docker 组合</text>
+  <text x="0" y="384" fill="#52525b" font-family="'Bahnschrift','Segoe UI',sans-serif" font-size="17">Docker stack</text>
   <rect x="280" y="368" width="600" height="18" rx="4" fill="#d4d4d8"/>
   <text x="1120" y="384" text-anchor="end" fill="#52525b" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="17">150–400 MB</text>
 
