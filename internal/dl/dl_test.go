@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"nano/internal/core"
 	"nano/internal/mp4"
 )
 
@@ -278,10 +279,18 @@ func TestDownloadEngineOfflineEndToEnd(t *testing.T) {
 		t.Fatal(".part file not renamed away after completion")
 	}
 
-	// 4. Disk watermark refusal.
-	_, err = s.SaveToFile(ctx, "https://www.bilibili.com/video/BV1xx411c7mD", "prog", dir, "nomatch.mp4", 5000, nil)
+	// 4. Disk watermark refusal (compute threshold above real free space so Linux runners with >5 GiB free still trip it).
+	freeB, err := core.DiskFree(dir)
+	if err != nil {
+		t.Fatalf("DiskFree: %v", err)
+	}
+	tooHighMB := int(freeB>>20) + 1024
+	if tooHighMB < 5000 {
+		tooHighMB = 5000
+	}
+	_, err = s.SaveToFile(ctx, "https://www.bilibili.com/video/BV1xx411c7mD", "prog", dir, "nomatch.mp4", tooHighMB, nil)
 	if err == nil || !strings.Contains(err.Error(), "watermark") {
-		t.Fatalf("expected watermark refusal, got %v", err)
+		t.Fatalf("expected watermark refusal (minFree=%d MiB, free=%d B), got %v", tooHighMB, freeB, err)
 	}
 
 }
