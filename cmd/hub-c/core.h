@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NANO_VERSION "0.4.14"
+#define NANO_VERSION "0.4.15"
 #define MAX_HEAD 8192
 #define MAX_BODY 524288 /* 512 KiB max buffered JSON/text body; large uploads stream directly */
 

@@ -8,7 +8,7 @@
   <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=for-the-badge&color=10b981&labelColor=0f172a&label=RELEASE" alt="Release" /></a>
   <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=for-the-badge&labelColor=0f172a&label=BUILD" alt="CI" /></a>
   <img src="https://img.shields.io/badge/ARCH-amd64%20%7C%20arm64-38bdf8?style=for-the-badge&labelColor=0f172a" alt="Arch" />
-  <img src="https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu%20%7C%20Alpine-818cf8?style=for-the-badge&labelColor=0f172a" alt="OS" />
+  <img src="https://img.shields.io/badge/OS-Debian%20%7C%20Ubuntu%20%7C%20Alpine%20%7C%20Windows-818cf8?style=for-the-badge&labelColor=0f172a" alt="OS" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-94a3b8?style=for-the-badge&labelColor=0f172a" alt="License" /></a>
 </p>
 
@@ -82,6 +82,18 @@
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.sh | sh
 ```
+
+### Windows 一键部署（Windows 10 / 11 / Server，无需管理员权限）
+
+在 **PowerShell** 中直接执行：
+
+```powershell
+irm https://raw.githubusercontent.com/bi-box/nano-os/main/deploy/install.ps1 | iex
+```
+
+- 默认安装到 `%LOCALAPPDATA%\NanoOS`，监听端口 `8745`（`http://127.0.0.1:8745`），自动注册用户登录隐藏自启并加入 `PATH`；
+- 装完后在任意 PowerShell / CMD 窗口输入 **`nos`** 即可开关、改端口、查密码、看日志、一键升级或卸载；
+- 也可直接到 [GitHub Releases](https://github.com/bi-box/nano-os/releases/latest) 下载 `nano-windows-amd64.zip`（或 `arm64`），解压后双击 `start-nano.bat` 即开即用。
 
 脚本会自动识别系统发行版、CPU 架构与 Init 系统，**所有下载与解压均在真实磁盘完成（绝不写 `/tmp` tmpfs）**，并自动完成压缩包与双二进制三重 SHA-256 校验。运行后会弹出交互式序号菜单：
 

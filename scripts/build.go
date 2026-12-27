@@ -11,6 +11,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -141,10 +142,85 @@ func buildRelease() {
 		fmt.Printf("release -> %-34s %5.2f MiB  sha256=%s\n", tgzPath, float64(fi.Size())/1048576, sum[:16])
 	}
 
+	// 3. Build Windows standalone bundles (amd64 + arm64) + install.ps1.
+	ps1Raw, err := os.ReadFile(filepath.Join("deploy", "install.ps1"))
+	if err != nil {
+		fatal(err)
+	}
+	ps1Win := ensureUTF8BOMCRLF(ps1Raw)
+	ps1Dst := filepath.Join(distDir, "install.ps1")
+	if err := os.WriteFile(ps1Dst, ps1Win, 0o644); err != nil {
+		fatal(err)
+	}
+	fmt.Fprintf(&distSums, "%s  install.ps1\n", sha256Bytes(ps1Win))
+
+	batRaw, err := os.ReadFile(filepath.Join("deploy", "start-windows.bat"))
+	if err != nil {
+		fatal(err)
+	}
+	batWin := ensureCRLF(batRaw)
+
+	for _, arch := range []string{"amd64", "arm64"} {
+		winOut := filepath.Join("build", "nano-windows-"+arch+".exe")
+		buildOne(winOut, "windows", arch, "", "./cmd/nano")
+		winBytes, err := os.ReadFile(winOut)
+		if err != nil {
+			fatal(err)
+		}
+		innerSums := fmt.Sprintf("%s  nano.exe\n", sha256Bytes(winBytes))
+		zipName := fmt.Sprintf("nano-windows-%s.zip", arch)
+		zipPath := filepath.Join(distDir, zipName)
+		if err := writeReleaseZip(zipPath, []tarItem{
+			{name: "nano.exe", data: winBytes},
+			{name: "install.ps1", data: ps1Win},
+			{name: "start-nano.bat", data: batWin},
+			{name: "SHA256SUMS", data: []byte(innerSums)},
+		}); err != nil {
+			fatal(err)
+		}
+		fi, _ := os.Stat(zipPath)
+		sum := sha256File(zipPath)
+		fmt.Fprintf(&distSums, "%s  %s\n", sum, zipName)
+		fmt.Printf("release -> %-34s %5.2f MiB  sha256=%s\n", zipPath, float64(fi.Size())/1048576, sum[:16])
+	}
+
 	if err := os.WriteFile(filepath.Join(distDir, "SHA256SUMS"), []byte(distSums.String()), 0o644); err != nil {
 		fatal(err)
 	}
 	fmt.Printf("release -> %s ready!\n", distDir)
+}
+
+func ensureCRLF(b []byte) []byte {
+	lf := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(lf, []byte("\n"), []byte("\r\n"))
+}
+
+func ensureUTF8BOMCRLF(b []byte) []byte {
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+	return append([]byte{0xEF, 0xBB, 0xBF}, ensureCRLF(b)...)
+}
+
+func writeReleaseZip(dst string, items []tarItem) error {
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	for _, it := range items {
+		hdr := &zip.FileHeader{
+			Name:   it.name,
+			Method: zip.Deflate,
+		}
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(it.data); err != nil {
+			return err
+		}
+	}
+	return zw.Close()
 }
 
 type tarItem struct {

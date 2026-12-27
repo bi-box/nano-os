@@ -30,7 +30,10 @@ jobs:
           for t in panel_tasks panel_media panel_vault panel_ops panel_studio panel_tools; do
             go test -race -count=1 -tags $t ./internal/web
           done
-      - name: build static CGO-free binaries
+      - name: build static CGO-free binaries (Linux + Windows)
         run: |
           go run scripts/build.go --modular
+          GOOS=windows GOARCH=amd64 go vet ./...
+          go run scripts/build.go --os windows --arch amd64
+          go run scripts/build.go --os windows --arch arm64
           ls -lh build/nano-*

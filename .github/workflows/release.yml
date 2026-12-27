@@ -35,5 +35,8 @@ jobs:
           files: |
             build/dist/nano-linux-amd64.tar.gz
             build/dist/nano-linux-arm64.tar.gz
+            build/dist/nano-windows-amd64.zip
+            build/dist/nano-windows-arm64.zip
             build/dist/install.sh
+            build/dist/install.ps1
             build/dist/SHA256SUMS

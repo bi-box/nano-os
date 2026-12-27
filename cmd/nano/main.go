@@ -137,9 +137,36 @@ func printHelp() {
 `, core.Version)
 }
 
+func defaultListenAddr() string {
+	if runtime.GOOS == "windows" {
+		return ":8745"
+	}
+	return ":80"
+}
+
+func displayLoopbackURL(listenAddr string) string {
+	a := strings.TrimSpace(listenAddr)
+	if a == "" {
+		a = defaultListenAddr()
+	}
+	if strings.HasPrefix(a, ":") {
+		return "http://127.0.0.1" + a
+	}
+	if strings.HasPrefix(a, "0.0.0.0:") {
+		return "http://127.0.0.1:" + strings.TrimPrefix(a, "0.0.0.0:")
+	}
+	if strings.HasPrefix(a, "[::]:") {
+		return "http://127.0.0.1:" + strings.TrimPrefix(a, "[::]:")
+	}
+	if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
+		return a
+	}
+	return "http://" + a
+}
+
 func cmdServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addr := fs.String("addr", envOr("NANO_LISTEN", ":80"), "listen address, e.g. :80 or 127.0.0.1:8080")
+	addr := fs.String("addr", envOr("NANO_LISTEN", defaultListenAddr()), "listen address, e.g. :80 or :8745 or 127.0.0.1:8080")
 	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "data directory on real disk (NOT /tmp)")
 	mode := fs.String("mode", "full", "panel mode: full|tasks|media|vault|ops|studio")
 	noTunnel := fs.Bool("no-tunnel", false, "skip tunnel auto-restore")
@@ -158,9 +185,11 @@ func cmdServe(args []string) {
 	if err != nil {
 		fatal("data dir: %v", err)
 	}
-	// Redirect Go's own os.TempDir() away from tmpfs /tmp too.
+	// Redirect Go's own os.TempDir() away from Linux tmpfs /tmp.
 	_ = os.MkdirAll(filepath.Join(absData, "tmp"), 0o700)
-	_ = os.Setenv("TMPDIR", filepath.Join(absData, "tmp"))
+	if runtime.GOOS != "windows" {
+		_ = os.Setenv("TMPDIR", filepath.Join(absData, "tmp"))
+	}
 
 	st, err := store.Open(absData)
 	if err != nil {
@@ -171,7 +200,9 @@ func cmdServe(args []string) {
 		fatal("init web server: %v", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "[nano] %s %s (%s, mode=%s) starting on %s, data=%s\n", core.Name, core.Version, core.Codename, m, *addr, absData)
+	fmt.Fprintf(os.Stderr, "[nano] %s %s (%s, os=%s/%s, mode=%s) starting on %s, data=%s\n",
+		core.Name, core.Version, core.Codename, runtime.GOOS, runtime.GOARCH, m, *addr, absData)
+	fmt.Fprintf(os.Stderr, "[nano] panel URL: %s\n", displayLoopbackURL(*addr))
 	if initialPw != "" {
 		fmt.Fprintf(os.Stderr, "[nano] INITIAL ADMIN PASSWORD (save it now): %s\n", initialPw)
 	}
@@ -630,7 +661,19 @@ func cmdDDNS(args []string) {
 func cmdSys(args []string) {
 	ms := &runtime.MemStats{}
 	runtime.ReadMemStats(ms)
-	fmt.Printf("GOMAXPROCS=%d  HeapAlloc=%s\n", runtime.GOMAXPROCS(0), core.FormatBytes(ms.HeapAlloc))
+	mo := core.ReadMemOverview()
+	cwd, _ := os.Getwd()
+	free, _ := core.DiskFree(cwd)
+	total, _ := core.DiskTotal(cwd)
+	fmt.Printf("OS=%s/%s  GOMAXPROCS=%d  HeapAlloc=%s  RSS=%s\n",
+		runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0),
+		core.FormatBytes(ms.HeapAlloc), core.FormatBytes(uint64(max(mo.SelfRSS, 0))))
+	if mo.Max > 0 {
+		fmt.Printf("Mem(%s)=%s / %s\n", mo.Scope, core.FormatBytes(uint64(max(mo.Current, 0))), core.FormatBytes(uint64(mo.Max)))
+	}
+	if total > 0 {
+		fmt.Printf("Disk(%s)=free %s / total %s\n", cwd, core.FormatBytes(free), core.FormatBytes(total))
+	}
 	fmt.Printf("disk tmp=%s\n", os.TempDir())
 }
 
@@ -639,14 +682,25 @@ func cmdSandboxRun(args []string) { runner.RunSandboxCLI(args) }
 // cmdAPI talks to the local running daemon over loopback HTTP.
 func cmdAPI(args []string) {
 	if len(args) < 2 {
-		fatal("usage: nano api <METHOD> </api/path> [jsonBody] (env NANO_API_ADDR default http://127.0.0.1:80)")
+		fatal("usage: nano api <METHOD> </api/path> [jsonBody] (env NANO_API_ADDR default %s)", displayLoopbackURL(defaultListenAddr()))
 	}
 	method := strings.ToUpper(args[0])
 	path := args[1]
-	base := envOr("NANO_API_ADDR", "http://127.0.0.1:80")
+	base := envOr("NANO_API_ADDR", displayLoopbackURL(envOr("NANO_LISTEN", defaultListenAddr())))
 	pw := os.Getenv("NANO_ADMIN_PASSWORD")
 	if pw == "" {
-		pw = readPasswordFromEnvFile("/etc/nano.env")
+		envCandidates := []string{"/etc/nano.env"}
+		if exe, err := os.Executable(); err == nil {
+			envCandidates = append([]string{filepath.Join(filepath.Dir(exe), "nano.env")}, envCandidates...)
+		}
+		if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
+			envCandidates = append(envCandidates, filepath.Join(localApp, "NanoOS", "nano.env"))
+		}
+		for _, p := range envCandidates {
+			if pw = readPasswordFromEnvFile(p); pw != "" {
+				break
+			}
+		}
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	cookieVal := ""
