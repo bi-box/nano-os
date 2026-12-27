@@ -115,6 +115,7 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 
 	var next atomic.Int64
 	var written atomic.Int64
+	var progressMu sync.Mutex
 	if resume != nil {
 		written.Store(resume.DoneBytes())
 	}
@@ -180,9 +181,13 @@ func DownloadChunked(ctx context.Context, w io.WriterAt, o ChunkedOptions) (int6
 					}
 					resume.Mark(int(idx))
 				}
-				done := written.Add(n)
 				if o.Progress != nil {
+					progressMu.Lock()
+					done := written.Add(n)
 					o.Progress(done, o.Total)
+					progressMu.Unlock()
+				} else {
+					written.Add(n)
 				}
 			}
 		}()

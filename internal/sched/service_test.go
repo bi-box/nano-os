@@ -76,11 +76,14 @@ func TestS3BackupTaskTriggerAllowsEmptyCommand(t *testing.T) {
 		d.Tasks["tk"] = &store.Task{ID: "tk", Name: "bak", Kind: "s3backup", Command: "", Enabled: true}
 		return nil
 	})
-	svc.Start()
-	defer svc.Shutdown()
-	_, err = svc.Trigger("tk", "manual")
-	if err != nil && err.Error() == "task command is empty" {
+	// Do not call svc.Start(): enqueueing verifies Trigger accepts empty Command for s3backup
+	// without spawning `sched.test backup ...` recursively under `go test`.
+	runID, err := svc.Trigger("tk", "manual")
+	if err != nil {
 		t.Fatalf("s3backup with empty command was rejected: %v", err)
+	}
+	if runID == "" {
+		t.Fatal("expected non-empty runID for queued s3backup task")
 	}
 }
 

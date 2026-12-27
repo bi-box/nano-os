@@ -606,10 +606,16 @@ func TestSchedulerRunsDueRecords(t *testing.T) {
 	done := make(chan struct{})
 	go func() { m.Run(ctx); close(done) }()
 	deadline := time.Now().Add(8 * time.Second)
-	for atomic.LoadInt32(&calls) == 0 {
+	for {
+		cf.mu.Lock()
+		nRecs := len(cf.records)
+		cf.mu.Unlock()
+		if nRecs >= 1 && atomic.LoadInt32(&calls) >= 1 {
+			break
+		}
 		if time.Now().After(deadline) {
 			cancel()
-			t.Fatal("scheduler did not run")
+			t.Fatalf("scheduler did not create record in time (calls=%d records=%d)", atomic.LoadInt32(&calls), nRecs)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -619,8 +625,11 @@ func TestSchedulerRunsDueRecords(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("scheduler did not stop on cancel")
 	}
-	if len(cf.records) != 1 {
-		t.Fatalf("scheduler did not create record: %+v", cf.records)
+	cf.mu.Lock()
+	gotRecs := append([]cfRecord(nil), cf.records...)
+	cf.mu.Unlock()
+	if len(gotRecs) != 1 {
+		t.Fatalf("scheduler did not create record: %+v", gotRecs)
 	}
 }
 
