@@ -3,11 +3,12 @@
 </p>
 
 <p align="center">
-  <img src="assets/logo.svg" alt="NanoOS" width="180" />
-</p>
-
-<p align="center">
-  <img src="assets/medals.svg" alt="100 KB core · <1 MiB idle RAM · 0 Go deps · 3 platforms · MIT · v0.4.16" width="100%" />
+  <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=flat-square&color=2563EB&labelColor=09090b&label=RELEASE" alt="Release" /></a>
+  <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=flat-square&color=2563EB&labelColor=09090b&label=BUILD" alt="Build" /></a>
+  <img src="https://img.shields.io/badge/CORE-100%20KB-2563EB?style=flat-square&labelColor=09090b" alt="Core size" />
+  <img src="https://img.shields.io/badge/RAM-%3C%201%20MiB-2563EB?style=flat-square&labelColor=09090b" alt="Idle RAM" />
+  <img src="https://img.shields.io/badge/GO%20DEPS-0-2563EB?style=flat-square&labelColor=09090b" alt="Zero Go deps" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-2563EB?style=flat-square&labelColor=09090b" alt="License" /></a>
 </p>
 
 <p align="center">
@@ -19,9 +20,9 @@
   <sub>
     <a href="#快速开始">快速开始</a>
     &nbsp;·&nbsp;
-    <a href="#架构">架构</a>
+    <a href="#产品演示">产品演示</a>
     &nbsp;·&nbsp;
-    <a href="#功能">功能</a>
+    <a href="#架构">架构</a>
     &nbsp;·&nbsp;
     <a href="#数据对比">数据对比</a>
     &nbsp;·&nbsp;
@@ -79,28 +80,19 @@ make release
 
 </details>
 
+## 产品演示
+
 <p align="center">
   <img src="assets/ui-preview.svg" alt="NanoOS Console" width="100%" />
   <br />
   <sub>极简 Launchpad · 深浅双主题 · <kbd>⌘K</kbd> 全局搜索 · Gzip 首屏 15 KB</sub>
 </p>
 
-## 架构
-
-传统方案：面板 + 青龙 + 密码库 + 下载器 + 反代，Docker Compose 镜像与依赖合计 400+ MB。
-
-NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引擎按需启动，通过 `execve()` 在同一 PID 内切换，用 `NANO_LISTEN_FD` 继承监听 socket，闲置后自动回落到 C 核心；切换期间连接不中断。
-
 <p align="center">
-  <img src="assets/architecture.svg" alt="NanoOS Dual-Core Architecture" width="100%" />
+  <img src="assets/media-demo.svg" alt="Media engine demo" width="48%" />
+  <img src="assets/monitor-demo.svg" alt="System monitor demo" width="48%" />
   <br />
-  <sub>同 PID <code>execve()</code> 切换 · <code>NANO_LISTEN_FD</code> 继承监听 fd · 零断流</sub>
-</p>
-
-## 功能
-
-<p align="center">
-  <img src="assets/features.svg" alt="NanoOS modules" width="100%" />
+  <sub>媒体引擎 · 实时 fMP4 / WebDAV · 系统监控 · cgroup 细项 / 0 OOM</sub>
 </p>
 
 <details>
@@ -174,6 +166,18 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 </table>
 
 </details>
+
+## 架构
+
+传统方案：面板 + 青龙 + 密码库 + 下载器 + 反代，Docker Compose 镜像与依赖合计 400+ MB。
+
+NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引擎按需启动，通过 `execve()` 在同一 PID 内切换，用 `NANO_LISTEN_FD` 继承监听 socket，闲置后自动回落到 C 核心；切换期间连接不中断。
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="NanoOS Dual-Core Architecture" width="100%" />
+  <br />
+  <sub>同 PID <code>execve()</code> 切换 · <code>NANO_LISTEN_FD</code> 继承监听 fd · 零断流</sub>
+</p>
 
 ## 数据对比
 
