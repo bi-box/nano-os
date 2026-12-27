@@ -3,6 +3,14 @@
 </p>
 
 <p align="center">
+  <img src="assets/logo.svg" alt="NanoOS" width="180" />
+</p>
+
+<p align="center">
+  <img src="assets/medals.svg" alt="100 KB core · <1 MiB idle RAM · 0 Go deps · 3 platforms · MIT · v0.4.16" width="100%" />
+</p>
+
+<p align="center">
   100 KB 静态 musl C 核心 · &lt; 1 MiB 待机内存 · 0 第三方 Go 依赖<br />
   Linux / Windows / Android · 无 Docker / Python / Node / FFmpeg
 </p>
@@ -19,10 +27,6 @@
     &nbsp;·&nbsp;
     <a href="#常见问题">常见问题</a>
   </sub>
-</p>
-
-<p align="center">
-  <img src="assets/metrics.svg" alt="100 KB core · &lt;1 MiB idle RAM · 0 Go deps · 3 platforms" width="100%" />
 </p>
 
 ## 快速开始
