@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 250" width="1120" height="250" fill="none">
+  <text x="0" y="30" fill="#a1a1aa" font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="12" letter-spacing="2.2">KEY METRICS</text>
+
+  <line x1="280" y1="56" x2="280" y2="220" stroke="#e4e4e7"/>
+  <line x1="560" y1="56" x2="560" y2="220" stroke="#e4e4e7"/>
+  <line x1="840" y1="56" x2="840" y2="220" stroke="#e4e4e7"/>
+
+  <g font-family="ui-monospace,SFMono-Regular,Consolas,monospace" text-anchor="middle">
+    <text x="140" y="120" fill="#18181b" font-size="68" font-weight="600" letter-spacing="-2.5">100<tspan font-size="30" font-weight="500" fill="#52525b"> KB</tspan></text>
+    <text x="420" y="120" fill="#18181b" font-size="68" font-weight="600" letter-spacing="-2.5">&lt; 1<tspan font-size="30" font-weight="500" fill="#52525b"> MiB</tspan></text>
+    <text x="700" y="120" fill="#18181b" font-size="68" font-weight="600" letter-spacing="-2.5">0</text>
+    <text x="980" y="120" fill="#18181b" font-size="68" font-weight="600" letter-spacing="-2.5">3</text>
+  </g>
+
+  <g fill="#18181b">
+    <rect x="124" y="142" width="32" height="2" rx="1"/>
+    <rect x="404" y="142" width="32" height="2" rx="1"/>
+    <rect x="684" y="142" width="32" height="2" rx="1"/>
+    <rect x="964" y="142" width="32" height="2" rx="1"/>
+  </g>
+
+  <g fill="#52525b" font-family="-apple-system,'PingFang SC','Microsoft YaHei',sans-serif" font-size="18" text-anchor="middle">
+    <text x="140" y="184">常驻静态 musl C 核心</text>
+    <text x="420" y="184">64 MiB 容器待机内存</text>
+    <text x="700" y="184">第三方 Go 模块</text>
+    <text x="980" y="184">原生操作系统覆盖</text>
+  </g>
+</svg>

@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  常驻 100 KB 静态 musl C 核心，待机 &lt; 1 MiB 内存，0 第三方 Go 依赖。<br />
-  不依赖 Docker / Python / Node / FFmpeg，支持 Linux / Windows / Android。
+  100 KB 静态 musl C 核心 · &lt; 1 MiB 待机内存 · 0 第三方 Go 依赖<br />
+  Linux / Windows / Android · 无 Docker / Python / Node / FFmpeg
 </p>
 
 <p align="center">
@@ -19,13 +19,15 @@
   &nbsp;·&nbsp;
   <a href="#架构">架构</a>
   &nbsp;·&nbsp;
+  <a href="#功能">功能</a>
+  &nbsp;·&nbsp;
   <a href="#数据对比">数据对比</a>
   &nbsp;·&nbsp;
-  <a href="#功能矩阵">功能矩阵</a>
-  &nbsp;·&nbsp;
-  <a href="#指令速查">指令速查</a>
-  &nbsp;·&nbsp;
   <a href="#常见问题">常见问题</a>
+</p>
+
+<p align="center">
+  <img src="assets/metrics.svg" alt="100 KB core · &lt;1 MiB idle RAM · 0 Go deps · 3 platforms" width="100%" />
 </p>
 
 ## 快速开始
@@ -90,24 +92,22 @@ make release
 
 NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引擎按需启动，通过 `execve()` 在同一 PID 内切换，用 `NANO_LISTEN_FD` 继承监听 socket，闲置后自动回落到 C 核心；切换期间连接不中断。
 
-- 只装基础模块时，磁盘上只有这一个 100 KB 文件
-- 不依赖 FFmpeg / yt-dlp，实时封装 fMP4，直推 WebDAV / S3
-- 0 第三方 Go 模块，纯标准库静态编译，不向 `/tmp` 写文件
-- 模块安装时勾选、随时增删；可设内存上限，升级保留全部数据
-
 <p align="center">
   <img src="assets/architecture.svg" alt="NanoOS Dual-Core Architecture" width="100%" />
   <br />
   <sub>同 PID <code>execve()</code> 切换 · <code>NANO_LISTEN_FD</code> 继承监听 fd · 零断流</sub>
 </p>
 
-## 数据对比
+## 功能
 
 <p align="center">
-  <img src="assets/compare.svg" alt="NanoOS vs Docker footprint comparison" width="100%" />
+  <img src="assets/features.svg" alt="NanoOS modules" width="100%" />
 </p>
 
-## 功能矩阵
+<details>
+<summary>完整功能矩阵</summary>
+
+<br />
 
 <table>
   <thead>
@@ -174,7 +174,18 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
   </tbody>
 </table>
 
-## 指令速查
+</details>
+
+## 数据对比
+
+<p align="center">
+  <img src="assets/compare.svg" alt="NanoOS vs Docker footprint comparison" width="100%" />
+</p>
+
+<details>
+<summary>指令速查</summary>
+
+<br />
 
 装完后在任意目录输入 **`nos`** 打开交互式主菜单（菜单内可直接输入 `update`、`mem 128` 等指令），或直接执行单条命令：
 
@@ -192,6 +203,8 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 | `nos log` | 查看最近 40 行运行日志 |
 | `nos doctor` | 一键回收冷页缓存并检查 OOM 与磁盘 |
 | `nos uninstall` | 卸载 NanoOS（加 `--purge` 同步删除数据） |
+
+</details>
 
 ## 常见问题
 
