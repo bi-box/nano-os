@@ -131,7 +131,7 @@ func (c *panelClient) switchAndWait(pw, targetMod, expectHealthMode, expectPanel
 				return t0
 			}
 		} else {
-			if _, hasMode := h["mode"]; !hasMode {
+			if hm, _ := h["mode"].(string); hm != "hub" {
 				c.login(pw)
 				if expectPanelMode != "" {
 					sc, sess, _ := c.apiJSON("GET", "/api/session", nil)

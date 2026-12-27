@@ -198,15 +198,15 @@ func TestPatchFragmentHeadIntoZeroAllocAndValid(t *testing.T) {
 func TestFragmentTimingBytesZeroAllocAndValues(t *testing.T) {
 	moof := buildTestMoof(1, 1, 12345, 500, 0)
 	var pts float64
-	var next uint64
+	var dts, next uint64
 	allocs := testing.AllocsPerRun(100, func() {
-		pts, next = fragmentTimingBytes(moof, 1000, 0)
+		pts, dts, next = fragmentTimingBytes(moof, 1000, 0)
 	})
 	if allocs != 0 {
 		t.Fatalf("fragmentTimingBytes allocated %v times/op, want 0", allocs)
 	}
-	if pts != 12.345 || next != 12345+500 {
-		t.Fatalf("pts=%v next=%d, want 12.345/%d", pts, next, 12345+500)
+	if pts != 12.345 || dts != 12345 || next != 12345+500 {
+		t.Fatalf("pts=%v dts=%d next=%d, want 12.345/12345/%d", pts, dts, next, 12345+500)
 	}
 	// Without tfdt, timing falls back to previous DTS + trun duration sum.
 	noTfdt := buildTestMoofNoBase(1, 1, 0, 375)
@@ -218,8 +218,8 @@ func TestFragmentTimingBytesZeroAllocAndValues(t *testing.T) {
 	trunP = append(trunP, u32(0)...)
 	trunP = append(trunP, u32(375)...)
 	noTfdt = wrapBox("moof", mfhd, wrapBox("traf", wrapBox("tfhd", tfhdP), wrapBox("trun", trunP)))
-	pts, next = fragmentTimingBytes(noTfdt, 1000, 2000)
-	if pts != 2.0 || next != 2375 {
-		t.Fatalf("fallback pts=%v next=%d, want 2.0/2375", pts, next)
+	pts, dts, next = fragmentTimingBytes(noTfdt, 1000, 2000)
+	if pts != 2.0 || dts != 2000 || next != 2375 {
+		t.Fatalf("fallback pts=%v dts=%d next=%d, want 2.0/2000/2375", pts, dts, next)
 	}
 }

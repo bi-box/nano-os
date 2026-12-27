@@ -73,6 +73,7 @@ type optionPlan struct {
 	ext         string
 	contentType string
 	sizeHint    int64
+	dialNetwork string // optional "tcp6" or "tcp4" pinned to match API-signed IP family
 }
 
 type StreamPlan struct {
@@ -159,13 +160,33 @@ func (s *Service) cfg() Config {
 }
 
 func (s *Service) client(useBiliJar bool) (*http.Client, error) {
+	return s.clientForNetwork(useBiliJar, "")
+}
+
+// clientForNetwork builds an HTTP/1.1 client optionally pinned to "tcp6" or "tcp4".
+// Pinning ensures media requests use the exact IP family that signed the upstream URL
+// (avoiding dual-stack WARP IPv4 bot checks and IP-mismatch 302/403 redirects).
+func (s *Service) clientForNetwork(useBiliJar bool, dialNetwork string) (*http.Client, error) {
 	cfg := s.cfg()
+	dialTimeout := 10 * time.Second
+	if dialNetwork == "tcp6" {
+		// Fail fast on IPv4-only / broken-IPv6 hosts so fallback to tcp4 is seamless.
+		dialTimeout = 4 * time.Second
+	}
+	dialer := &net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: 30 * time.Second,
+	}
+	dialFn := dialer.DialContext
+	if cfg.ProxyURL == "" && (dialNetwork == "tcp6" || dialNetwork == "tcp4") {
+		netName := dialNetwork
+		dialFn = func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, netName, addr)
+		}
+	}
 	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           dialFn,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       45 * time.Second,
@@ -189,6 +210,14 @@ func (s *Service) client(useBiliJar bool) (*http.Client, error) {
 		c.Jar = s.biliJar
 	}
 	return c, nil
+}
+
+// ClearCache evicts all cached parse results (e.g. after updating cookies, PO token, or proxy).
+func (s *Service) ClearCache() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cache = map[string]*cacheEntry{}
+	s.cacheKeys = nil
 }
 
 // ExtractURL pulls the first http(s) URL out of pasted share text, or trims raw input.
@@ -477,12 +506,65 @@ func (s *Service) OpenStream(ctx context.Context, input, optID, clientRange stri
 	return s.OpenStreamAt(ctx, input, optID, clientRange, 0)
 }
 
+type muxCloser struct {
+	s *mp4.MuxSession
+}
+
+func (m muxCloser) Close() error {
+	if m.s != nil {
+		m.s.Close()
+	}
+	return nil
+}
+
+// prepareMuxWithFallback tries video + audio mirror combinations until PrepareMux succeeds,
+// validating upstream availability and init boxes before the HTTP caller commits 200 headers.
+func prepareMuxWithFallback(ctx context.Context, client *http.Client, vURLs, aURLs []string, hdr http.Header, durMs int64, startSec float64) (*mp4.MuxSession, error) {
+	if len(vURLs) == 0 {
+		return nil, errors.New("no video source URLs")
+	}
+	audioCandidates := aURLs
+	if len(audioCandidates) == 0 {
+		audioCandidates = []string{""}
+	}
+	var lastErr error
+	for _, vu := range vURLs {
+		for _, au := range audioCandidates {
+			mo := mp4.MuxOptions{
+				Client:     client,
+				Video:      mp4.Source{URL: vu, Header: hdr},
+				DurationMs: durMs,
+				StartSec:   startSec,
+			}
+			if au != "" {
+				mo.Audio = &mp4.Source{URL: au, Header: hdr}
+			}
+			sess, err := mp4.PrepareMux(ctx, mo)
+			if err == nil {
+				return sess, nil
+			}
+			lastErr = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// If video init itself failed, trying different audio mirrors won't fix this video URL.
+			if strings.HasPrefix(err.Error(), "video init:") {
+				break
+			}
+		}
+	}
+	return nil, fmt.Errorf("all mux sources failed: %w", lastErr)
+}
+
 // OpenStreamAt prepares a stream starting at optional startSec (used for live DASH mux seeking via sidx).
 func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange string, startSec float64) (*StreamPlan, error) {
 	rawURL := ExtractURL(input)
 	site, id := ClassifyURL(rawURL)
+	fromCache := false
 	info := s.cacheGet(site, id, rawURL)
-	if info == nil {
+	if info != nil {
+		fromCache = true
+	} else {
 		var err error
 		info, err = s.Parse(ctx, rawURL)
 		if err != nil {
@@ -499,13 +581,29 @@ func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange st
 
 	switch planContentKind(info, optID) {
 	case "mux":
-		client, err := s.client(info.Site == "bilibili")
+		client, err := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork)
 		if err != nil {
 			return nil, err
 		}
-		vURLs := plan.videoURLs
-		aURLs := plan.audioURLs
 		durMs := info.DurationSec * 1000
+		sess, err := prepareMuxWithFallback(ctx, client, plan.videoURLs, plan.audioURLs, plan.headers, durMs, startSec)
+		if err != nil && fromCache && (info.Site == "youtube" || info.Site == "bilibili") && strings.Contains(err.Error(), "403") {
+			// Cached signed URL expired: re-parse once to fetch fresh signatures before giving up.
+			s.cacheInvalidate(info.Site, info.ID, rawURL)
+			if fresh, ferr := s.Parse(ctx, rawURL); ferr == nil {
+				if fp, ok2 := fresh.plans[optID]; ok2 {
+					plan = fp
+					durMs = fresh.DurationSec * 1000
+					if fc, cerr := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork); cerr == nil {
+						client = fc
+					}
+					sess, err = prepareMuxWithFallback(ctx, client, plan.videoURLs, plan.audioURLs, plan.headers, durMs, startSec)
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 		sp := &StreamPlan{
 			Filename:      plan.filename,
 			ContentType:   "video/mp4",
@@ -513,39 +611,14 @@ func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange st
 			ContentLength: -1,
 			AcceptRanges:  "none",
 			IsMux:         true,
+			closer:        muxCloser{s: sess},
 		}
 		sp.muxFn = func(mctx context.Context, w io.Writer) (int64, error) {
-			// Try primary video URL; fallback across backup video URLs on immediate upstream failure.
-			var lastErr error
-			for _, vu := range vURLs {
-				mo := mp4.MuxOptions{
-					Client:     client,
-					Video:      mp4.Source{URL: vu, Header: plan.headers},
-					DurationMs: durMs,
-					StartSec:   startSec,
-				}
-				if len(aURLs) > 0 {
-					mo.Audio = &mp4.Source{URL: aURLs[0], Header: plan.headers}
-				}
-				n, err := mp4.Mux(mctx, mo, w)
-				if err == nil {
-					return n, nil
-				}
-				lastErr = err
-				if mctx.Err() != nil {
-					return n, mctx.Err()
-				}
-				// Only safe to retry another mirror if nothing was written yet (n==0); once bytes
-				// went to client we cannot restart the file without corrupting container.
-				if n > 0 {
-					return n, err
-				}
-			}
-			return 0, fmt.Errorf("all mux video sources failed: %w", lastErr)
+			return sess.WriteTo(mctx, w)
 		}
 		return sp, nil
 	case "hls":
-		client, err := s.client(false)
+		client, err := s.clientForNetwork(false, plan.dialNetwork)
 		if err != nil {
 			return nil, err
 		}
@@ -566,7 +639,7 @@ func (s *Service) OpenStreamAt(ctx context.Context, input, optID, clientRange st
 	default:
 		// Single stream: try primary then backup URLs until one returns 200/206.
 		urls := plan.directURLs
-		client, err := s.client(info.Site == "bilibili")
+		client, err := s.clientForNetwork(info.Site == "bilibili", plan.dialNetwork)
 		if err != nil {
 			return nil, err
 		}

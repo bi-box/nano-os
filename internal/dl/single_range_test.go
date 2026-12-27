@@ -301,8 +301,234 @@ func TestYouTubeExposes4KVP9AndAV1(t *testing.T) {
 			muxIDs = append(muxIDs, o.ID)
 		}
 	}
-	// Expect 4K VP9 first, 4K AV1 second, 1080p H.264 third.
-	if len(muxIDs) != 3 || muxIDs[0] != "mux:313" || muxIDs[1] != "mux:401" || muxIDs[2] != "mux:137" {
+	// Expect universally playable H.264 first (1080p), followed by high-efficiency 4K VP9 then 4K AV1,
+	// so users clicking the top HD option never hit audio-only playback on stock system players.
+	if len(muxIDs) != 3 || muxIDs[0] != "mux:137" || muxIDs[1] != "mux:313" || muxIDs[2] != "mux:401" {
 		t.Fatalf("unexpected mux options order: %v", muxIDs)
+	}
+	// All mux options should appear before vonly options (no interleaving silent streams).
+	lastMux, firstVonly := -1, len(info.Options)
+	for i, o := range info.Options {
+		if o.Kind == "mux" {
+			lastMux = i
+		}
+		if o.Kind == "vonly" && i < firstVonly {
+			firstVonly = i
+		}
+	}
+	if lastMux >= firstVonly {
+		t.Fatalf("expected all mux options before vonly: lastMux=%d firstVonly=%d", lastMux, firstVonly)
+	}
+}
+
+func TestOpenStreamMuxPreflightAndAudioMirrorFallback(t *testing.T) {
+	vData := synthFMP4('V', 2, 500, 4096)
+	aData := synthFMP4('A', 2, 500, 2048)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x/web-interface/nav":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}`))
+		case "/x/web-interface/view":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"bvid":"BV1test12345","aid":1,"cid":2,"title":"MirrorTest","duration":2,"owner":{"name":"up"}}}`))
+		case "/x/player/playurl":
+			if r.URL.Query().Get("fnval") == "1" {
+				_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"data":{"dash":{"video":[{"id":80,"baseUrl":"` + srv.URL + `/v_bad","backupUrl":["` + srv.URL + `/v_ok"],"codecs":"avc1.640028","bandwidth":500000}],"audio":[{"id":30280,"baseUrl":"` + srv.URL + `/a_bad","backupUrl":["` + srv.URL + `/a_ok"],"codecs":"mp4a.40.2","bandwidth":128000}]}}}`))
+		case "/v_bad", "/a_bad":
+			w.WriteHeader(http.StatusForbidden)
+		case "/v_ok":
+			rangeHandler(vData)(w, r)
+		case "/a_ok":
+			rangeHandler(aData)(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	sp, err := s.OpenStream(context.Background(), "https://www.bilibili.com/video/BV1test12345", "mux:80:avc1", "")
+	if err != nil {
+		t.Fatalf("OpenStream should fall back across both video and audio mirrors: %v", err)
+	}
+	defer sp.Close()
+	var buf bytes.Buffer
+	n, err := sp.Stream(context.Background(), &buf)
+	if err != nil || n == 0 || !bytes.Contains(buf.Bytes()[:64], []byte("ftyp")) {
+		t.Fatalf("mux stream after mirror fallback failed: n=%d err=%v", n, err)
+	}
+}
+
+func TestOpenStreamMuxPreflightFailsBefore200(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtubei/v1/player":
+			resp := map[string]any{
+				"playabilityStatus": map[string]any{"status": "OK"},
+				"videoDetails":      map[string]any{"videoId": "dQw4w9WgXcQ", "title": "fail", "author": "u", "lengthSeconds": "10"},
+				"streamingData": map[string]any{
+					"adaptiveFormats": []map[string]any{
+						{"itag": 137, "url": srv.URL + "/v403", "mimeType": `video/mp4; codecs="avc1.640028"`, "qualityLabel": "1080p", "height": 1080, "bitrate": 1000000, "contentLength": "10000"},
+						{"itag": 140, "url": srv.URL + "/a403", "mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000, "contentLength": "5000"},
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{APIBase: srv.URL} })
+	if _, err := s.OpenStream(context.Background(), "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "mux:137", ""); err == nil {
+		t.Fatal("expected OpenStream preflight error when upstream returns 403, got nil")
+	}
+}
+
+func TestYouTubeQuotaProbeTailAndCookie(t *testing.T) {
+	var gotCookie, gotRange string
+	var statusToReturn atomic.Int32
+	statusToReturn.Store(http.StatusPartialContent)
+	const totalLen = int64(4_334_917) // 4.33 MiB (like 9RB3PYN8Vkg 480p < 5 MiB)
+	wantStart := totalLen - 65536
+	wantRange := fmt.Sprintf("bytes=%d-%d", wantStart, totalLen-1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotRange = r.Header.Get("Range")
+		if statusToReturn.Load() == http.StatusForbidden {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if gotCookie == "SID=ok" && gotRange == wantRange {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", wantStart, totalLen-1, totalLen))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config { return Config{YouTubeCookie: "SID=ok"} })
+	if !s.probeYouTubeQuota(context.Background(), srv.Client(), srv.URL+"/v", totalLen, ytProfiles[0]) {
+		t.Fatalf("probeYouTubeQuota should succeed when tail 64KiB returns 206 (gotCookie=%q gotRange=%q)", gotCookie, gotRange)
+	}
+	if gotCookie != "SID=ok" || gotRange != wantRange {
+		t.Fatalf("cookie=%q range=%q want SID=ok, %s", gotCookie, gotRange, wantRange)
+	}
+
+	// Simulate Google's ~60s GVS cutoff returning 403 on the tail of a 4.33 MiB stream.
+	statusToReturn.Store(http.StatusForbidden)
+	if s.probeYouTubeQuota(context.Background(), srv.Client(), srv.URL+"/v", totalLen, ytProfiles[0]) {
+		t.Fatal("probeYouTubeQuota should return false when tail 64KiB answers 403")
+	}
+
+	// Tiny (<256 KiB) streams skip the tail probe and always pass.
+	if !s.probeYouTubeQuota(context.Background(), srv.Client(), srv.URL+"/v", 128<<10, ytProfiles[0]) {
+		t.Fatal("probeYouTubeQuota should skip tiny streams")
+	}
+}
+
+func TestYouTubeSAPISIDHashAndPoToken(t *testing.T) {
+	hdr := ytSAPISIDHash("SID=abc; SAPISID=mysecret; __Secure-1PAPISID=p1; __Secure-3PAPISID=p3", "https://www.youtube.com", 1700000000)
+	if !strings.Contains(hdr, "SAPISIDHASH 1700000000_") ||
+		!strings.Contains(hdr, "SAPISID1PHASH 1700000000_") ||
+		!strings.Contains(hdr, "SAPISID3PHASH 1700000000_") {
+		t.Fatalf("unexpected SAPISIDHASH header: %q", hdr)
+	}
+	if empty := ytSAPISIDHash("SID=only", "https://www.youtube.com", 1700000000); empty != "" {
+		t.Fatalf("expected empty auth without SAPISID cookies, got %q", empty)
+	}
+
+	u1 := attachYouTubePoToken("https://rr1.googlevideo.com/videoplayback?itag=137&ip=::1", "tok+1/2=")
+	if !strings.HasSuffix(u1, "&pot=tok%2B1%2F2%3D") {
+		t.Fatalf("unexpected pot URL: %q", u1)
+	}
+	if u2 := attachYouTubePoToken(u1, "other"); u2 != u1 {
+		t.Fatalf("should not duplicate pot param: %q", u2)
+	}
+	if u3 := attachYouTubePoToken("https://example.com/clip.mp4", "tok"); u3 != "https://example.com/clip.mp4" {
+		t.Fatalf("should not modify non-videoplayback URL: %q", u3)
+	}
+}
+
+func TestYouTubeFallbackToIOSAndAuthHeaders(t *testing.T) {
+	var seenClients []string
+	var gotAuth, gotOrigin, gotBodyPoToken string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			Context struct {
+				Client struct {
+					ClientName string `json:"clientName"`
+					DeviceMake string `json:"deviceMake"`
+				} `json:"client"`
+			} `json:"context"`
+			SID struct {
+				PoToken string `json:"poToken"`
+			} `json:"serviceIntegrityDimensions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		seenClients = append(seenClients, reqBody.Context.Client.ClientName)
+		gotAuth = r.Header.Get("Authorization")
+		gotOrigin = r.Header.Get("Origin")
+		gotBodyPoToken = reqBody.SID.PoToken
+
+		if reqBody.Context.Client.ClientName == "ANDROID" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"playabilityStatus": map[string]any{"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you're not a bot"},
+			})
+			return
+		}
+		if reqBody.Context.Client.ClientName == "IOS" && reqBody.Context.Client.DeviceMake != "Apple" {
+			t.Errorf("IOS profile missing deviceMake=Apple")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"playabilityStatus": map[string]any{"status": "OK"},
+			"videoDetails":      map[string]any{"videoId": "9RB3PYN8Vkg", "title": "Love is Blind", "author": "jinseoblue", "lengthSeconds": "97"},
+			"streamingData": map[string]any{
+				"adaptiveFormats": []map[string]any{
+					{"itag": 137, "url": srv.URL + "/videoplayback?itag=137", "mimeType": `video/mp4; codecs="avc1.640028"`, "qualityLabel": "1080p", "height": 1080, "fps": 30, "bitrate": 1500000, "contentLength": "19193665"},
+					{"itag": 140, "url": srv.URL + "/videoplayback?itag=140", "mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000, "contentLength": "1577497"},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	s := NewService(func() Config {
+		return Config{
+			APIBase:        srv.URL,
+			YouTubeCookie:  "SAPISID=testsecret; SID=123",
+			YouTubePoToken: "MyGvsPoToken123",
+		}
+	})
+	info, err := s.Parse(context.Background(), "https://www.youtube.com/watch?v=9RB3PYN8Vkg")
+	if err != nil {
+		t.Fatalf("Parse should fall back from ANDROID to IOS: %v (clients=%v)", err, seenClients)
+	}
+	if !strings.HasPrefix(gotAuth, "SAPISIDHASH ") || gotOrigin != "https://www.youtube.com" {
+		t.Fatalf("missing SAPISIDHASH or Origin header: auth=%q origin=%q", gotAuth, gotOrigin)
+	}
+	if gotBodyPoToken != "MyGvsPoToken123" {
+		t.Fatalf("missing body poToken: %q", gotBodyPoToken)
+	}
+	plan := info.plans["mux:137"]
+	if len(plan.videoURLs) == 0 || !strings.Contains(plan.videoURLs[0], "&pot=MyGvsPoToken123") {
+		t.Fatalf("expected &pot= on videoplayback URL, got %v", plan.videoURLs)
+	}
+	if len(plan.audioURLs) == 0 || !strings.Contains(plan.audioURLs[0], "&pot=MyGvsPoToken123") {
+		t.Fatalf("expected &pot= on audio videoplayback URL, got %v", plan.audioURLs)
+	}
+	// ClearCache must drop cached entry.
+	s.ClearCache()
+	if s.cacheGet("youtube", "9RB3PYN8Vkg", "https://www.youtube.com/watch?v=9RB3PYN8Vkg") != nil {
+		t.Fatal("ClearCache did not evict cached entry")
 	}
 }

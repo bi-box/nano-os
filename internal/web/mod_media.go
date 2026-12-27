@@ -132,10 +132,17 @@ func (s *Server) handleDLStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fw := dl.NewFlushingWriter(w)
-	defer fw.Flush()
-	if _, err := sp.Stream(ctx, fw); err != nil && !errors.Is(err, context.Canceled) {
-		fmt.Fprintf(os.Stderr, "[nano] dl stream ended: %v\n", err)
+	if _, err := sp.Stream(ctx, fw); err != nil {
+		if !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "[nano] dl stream ended: %v\n", err)
+			// Abort the HTTP response instead of letting net/http emit the clean chunked
+			// terminator (0\r\n\r\n), so browsers report an interrupted download rather than
+			// silently saving a truncated/corrupted MP4 file.
+			panic(http.ErrAbortHandler)
+		}
+		return
 	}
+	fw.Flush()
 }
 
 func (s *Server) handleDLSave(w http.ResponseWriter, r *http.Request) {

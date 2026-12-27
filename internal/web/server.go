@@ -450,6 +450,9 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(http.ErrAbortHandler)
+				}
 				fmt.Fprintf(os.Stderr, "[nano] http panic %s %s: %v\n", r.Method, r.URL.Path, rec)
 				writeErr(w, http.StatusInternalServerError, "internal server error")
 			}
@@ -681,6 +684,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	})
 	if r, ok := s.sched.(interface{ ReloadSchedule() }); ok {
 		r.ReloadSchedule()
+	}
+	if d, ok := s.dl.(interface{ ClearCache() }); ok {
+		d.ClearCache()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

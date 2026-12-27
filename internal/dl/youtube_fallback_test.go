@@ -80,34 +80,46 @@ func TestYouTubeProfileFallback(t *testing.T) {
 func TestYouTubeProfilesMatrixGuard(t *testing.T) {
 	versions := map[string]bool{}
 	android20 := 0
+	ios20 := 0
 	vr := 0
 	for _, p := range ytProfiles {
-		if p.Name == "" || p.Version == "" || p.UA == "" || p.SDK == 0 {
+		if p.Name == "" || p.Version == "" || p.UA == "" {
 			t.Fatalf("incomplete profile: %+v", p)
+		}
+		if p.IsAndroid && p.SDK == 0 {
+			t.Fatalf("android profile missing SDK: %+v", p)
+		}
+		if p.IsIOS && (p.DeviceMake == "" || p.DeviceModel == "" || p.OSName == "" || p.OSVersion == "") {
+			t.Fatalf("ios profile missing device fields: %+v", p)
 		}
 		if !strings.Contains(p.UA, p.Version) {
 			t.Fatalf("UA %q does not match profile version %q", p.UA, p.Version)
 		}
 		wantPrefix := "com.google.android.apps.youtube.vr.oculus/"
-		if p.Name == "ANDROID" {
+		switch p.Name {
+		case "ANDROID":
 			wantPrefix = "com.google.android.youtube/"
+		case "IOS":
+			wantPrefix = "com.google.ios.youtube/"
 		}
 		if !strings.Contains(p.UA, wantPrefix) {
 			t.Fatalf("UA %q does not match client name %q", p.UA, p.Name)
 		}
 		versions[p.Version] = true
-		if p.Name == "ANDROID" {
+		switch p.Name {
+		case "ANDROID":
 			android20++
-		}
-		if p.Name == "ANDROID_VR" {
+		case "IOS":
+			ios20++
+		case "ANDROID_VR":
 			vr++
 		}
 	}
-	if len(versions) < 4 {
-		t.Fatalf("expected >=4 distinct client versions in fallback matrix, got %d", len(versions))
+	if len(versions) < 6 {
+		t.Fatalf("expected >=6 distinct client versions in fallback matrix, got %d", len(versions))
 	}
-	if android20 < 2 || vr < 4 {
-		t.Fatalf("expected >=2 ANDROID 20.x and >=4 ANDROID_VR profiles, got %d / %d", android20, vr)
+	if android20 < 2 || ios20 < 2 || vr < 4 {
+		t.Fatalf("expected >=2 ANDROID 20.x, >=2 IOS 20.x and >=4 ANDROID_VR profiles, got %d / %d / %d", android20, ios20, vr)
 	}
 	if ytProfiles[0].Name != "ANDROID" || ytProfiles[0].Version == ytProfiles[1].Version {
 		t.Fatalf("leading ANDROID 20.x profiles must have distinct versions: %+v", ytProfiles[:2])

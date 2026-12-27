@@ -99,8 +99,14 @@ func copyRaw(b Box) []byte {
 }
 
 // BuildInitSegment merges video init ftyp+moov and optional audio init moov into a single ftyp+moov.
-// Video becomes track_ID 1, audio becomes track_ID 2; mvhd/mehd durations are patched if durationMs > 0.
+// Video becomes track_ID 1, audio becomes track_ID 2; mvhd/mehd/tkhd durations are normalized,
+// fragmented mdhd durations are zeroed, and fragmented elst segment_duration is normalized to 0
+// per ISO/IEC 14496-12 §8.6.6 so strict players (e.g. Windows Media Foundation) never drop video.
 func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, error) {
+	return buildInitSegment(vFTYP, vMoov, aMoov, durationMs, false)
+}
+
+func buildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64, seeked bool) ([]byte, error) {
 	vMoovBox, err := mustSingleBox(vMoov)
 	if err != nil || vMoovBox.Type != "moov" {
 		return nil, errors.New("mp4: invalid video moov")
@@ -114,15 +120,50 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 		}
 	}
 
-	// mvhd.duration and mehd.fragment_duration are expressed in mvhd.timescale (typically 1000),
-	// which is independent from each track's media timescale in mdhd (e.g. 16000/90000/44100).
+	vCh, err := vMoovBox.Children()
+	if err != nil {
+		return nil, err
+	}
+	var aCh []Box
+	if hasAudio {
+		aCh, err = aMoovBox.Children()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Pre-scan timescales and fragmentation flags before rewriting any child box so
+	// mvex/mehd and audio tkhd/elst always use the final movie timescale regardless of box order.
 	mvhdTS := uint32(1000)
+	var mvhdRaw []byte
+	hasMvex := false
+	for _, c := range vCh {
+		switch c.Type {
+		case "mvhd":
+			mvhdRaw = copyRaw(c)
+			if ts := parseMVHDTimescale(mvhdRaw); ts > 0 {
+				mvhdTS = ts
+			}
+		case "mvex":
+			hasMvex = true
+		}
+	}
+	aMvhdTS := mvhdTS
+	for _, c := range aCh {
+		switch c.Type {
+		case "mvhd":
+			if ts := parseMVHDTimescale(c.Raw); ts > 0 {
+				aMvhdTS = ts
+			}
+		case "mvex":
+			hasMvex = true
+		}
+	}
 
 	// Collect traks and mvex trex boxes per role.
 	var vTraks, aTraks, others [][]byte
 	trexByNewID := map[uint32][]byte{}
 	var nonTrexMvex [][]byte
-	var mvhdRaw []byte
 
 	mehdAdded := false
 	collectMvex := func(mvex Box, forcedID uint32) error {
@@ -152,23 +193,16 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 		return nil
 	}
 
-	vCh, err := vMoovBox.Children()
-	if err != nil {
-		return nil, err
-	}
 	for _, c := range vCh {
 		switch c.Type {
 		case "trak":
-			p, err := rewriteTrakTrackID(c, 1)
+			p, err := rewriteTrak(c, 1, mvhdTS, mvhdTS, durationMs, hasMvex, seeked)
 			if err != nil {
 				return nil, err
 			}
 			vTraks = append(vTraks, p)
 		case "mvhd":
-			mvhdRaw = copyRaw(c)
-			if ts := parseMVHDTimescale(mvhdRaw); ts > 0 {
-				mvhdTS = ts
-			}
+			// Handled in pre-scan.
 		case "mvex":
 			if err := collectMvex(c, 1); err != nil {
 				return nil, err
@@ -178,14 +212,10 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 		}
 	}
 	if hasAudio {
-		aCh, err := aMoovBox.Children()
-		if err != nil {
-			return nil, err
-		}
 		for _, c := range aCh {
 			switch c.Type {
 			case "trak":
-				p, err := rewriteTrakTrackID(c, 2)
+				p, err := rewriteTrak(c, 2, aMvhdTS, mvhdTS, durationMs, hasMvex, seeked)
 				if err != nil {
 					return nil, err
 				}
@@ -203,7 +233,11 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 	parts = append(parts, vTraks...)
 	parts = append(parts, aTraks...)
 	var mvexParts [][]byte
-	// Deterministic order: track 1 trex, track 2 trex, then any others.
+	// Deterministic order: mehd (if any/synthesized), track 1 trex, track 2 trex, then any others.
+	if !mehdAdded && hasMvex && durationMs > 0 {
+		mvexParts = append(mvexParts, buildMEHD(durationMs, mvhdTS))
+		mehdAdded = true
+	}
 	if t, ok := trexByNewID[1]; ok {
 		mvexParts = append(mvexParts, t)
 	}
@@ -217,7 +251,8 @@ func BuildInitSegment(vFTYP, vMoov, aMoov []byte, durationMs int64) ([]byte, err
 	parts = append(parts, others...)
 	moovOut := wrapBox("moov", parts...)
 
-	outFTYP := normalizeFTYP(vFTYP)
+	vCodec := extractVideoSampleEntryType(vMoovBox)
+	outFTYP := normalizeFTYPForCodec(vFTYP, vCodec)
 	out := make([]byte, 0, len(outFTYP)+len(moovOut))
 	out = append(out, outFTYP...)
 	out = append(out, moovOut...)
@@ -245,13 +280,37 @@ func cpForNonTrex(c Box, patchDuration bool, durationMs int64, timescale uint32)
 	if c.Type == "mehd" && patchDuration {
 		p := cp[8:]
 		durUnits := uint64(durationMs) * uint64(timescale) / 1000
-		if len(p) >= 8 && p[0] == 1 {
+		if len(p) >= 12 && p[0] == 1 {
 			binary.BigEndian.PutUint64(p[4:12], durUnits)
-		} else if len(p) >= 8 {
+		} else if len(p) >= 8 && p[0] == 0 {
 			binary.BigEndian.PutUint32(p[4:8], uint32(min64(durUnits, 0xFFFFFFFF)))
 		}
 	}
 	return cp
+}
+
+func buildMEHD(durationMs int64, timescale uint32) []byte {
+	durUnits := uint64(durationMs) * uint64(timescale) / 1000
+	if durUnits > 0xFFFFFFFF {
+		p := make([]byte, 12)
+		p[0] = 1
+		binary.BigEndian.PutUint64(p[4:12], durUnits)
+		return wrapBox("mehd", p)
+	}
+	p := make([]byte, 8)
+	p[0] = 0
+	binary.BigEndian.PutUint32(p[4:8], uint32(durUnits))
+	return wrapBox("mehd", p)
+}
+
+func rescaleDuration(v uint64, dstTS, srcTS uint32) uint64 {
+	if v == 0 || srcTS == 0 || dstTS == 0 || dstTS == srcTS {
+		return v
+	}
+	// Avoid uint64 overflow when v is large by splitting quotient + remainder.
+	q := v / uint64(srcTS)
+	r := v % uint64(srcTS)
+	return q*uint64(dstTS) + (r*uint64(dstTS))/uint64(srcTS)
 }
 
 func buildDefaultFTYP() []byte {
@@ -311,29 +370,185 @@ func buildMVHD(raw []byte, timescale uint32, durationMs int64) []byte {
 	return wrapBox("mvhd", p)
 }
 
-func rewriteTrakTrackID(trak Box, newID uint32) ([]byte, error) {
+func rewriteTrak(trak Box, newID uint32, srcMvhdTS, outMvhdTS uint32, durationMs int64, fragmented, seeked bool) ([]byte, error) {
 	ch, err := trak.Children()
 	if err != nil {
 		return nil, err
 	}
+	var durUnits uint64
+	if durationMs > 0 && outMvhdTS > 0 {
+		durUnits = uint64(durationMs) * uint64(outMvhdTS) / 1000
+	}
 	var parts [][]byte
 	for _, c := range ch {
-		if c.Type == "tkhd" {
+		switch c.Type {
+		case "tkhd":
 			cp := copyRaw(c)
 			p := cp[8:]
-			if p[0] == 1 && len(p) >= 24 {
+			if len(p) >= 36 && p[0] == 1 {
 				binary.BigEndian.PutUint32(p[20:24], newID)
-			} else if len(p) >= 16 {
+				if durationMs > 0 {
+					binary.BigEndian.PutUint64(p[28:36], durUnits)
+				} else if srcMvhdTS > 0 && srcMvhdTS != outMvhdTS {
+					oldDur := binary.BigEndian.Uint64(p[28:36])
+					binary.BigEndian.PutUint64(p[28:36], rescaleDuration(oldDur, outMvhdTS, srcMvhdTS))
+				}
+			} else if len(p) >= 24 && p[0] == 0 {
+				binary.BigEndian.PutUint32(p[12:16], newID)
+				if durationMs > 0 {
+					binary.BigEndian.PutUint32(p[20:24], uint32(min64(durUnits, 0xFFFFFFFF)))
+				} else if srcMvhdTS > 0 && srcMvhdTS != outMvhdTS {
+					oldDur := uint64(binary.BigEndian.Uint32(p[20:24]))
+					binary.BigEndian.PutUint32(p[20:24], uint32(min64(rescaleDuration(oldDur, outMvhdTS, srcMvhdTS), 0xFFFFFFFF)))
+				}
+			} else if len(p) >= 16 && p[0] == 0 {
 				binary.BigEndian.PutUint32(p[12:16], newID)
 			} else {
 				return nil, errors.New("mp4: short tkhd")
+			}
+			parts = append(parts, cp)
+		case "edts":
+			if seeked {
+				// After sidx seek + tfdt rebase to 0, original start-of-movie edit lists no longer apply.
+				continue
+			}
+			if fragmented {
+				parts = append(parts, normalizeEDTS(c, srcMvhdTS, outMvhdTS))
+			} else {
+				parts = append(parts, copyRaw(c))
+			}
+		case "mdia":
+			if fragmented {
+				parts = append(parts, rewriteMDIAZeroDuration(c))
+			} else {
+				parts = append(parts, copyRaw(c))
+			}
+		default:
+			parts = append(parts, copyRaw(c))
+		}
+	}
+	return wrapBox("trak", parts...), nil
+}
+
+// normalizeEDTS normalizes elst boxes for fragmented MP4 per ISO/IEC 14496-12 §8.6.6:
+// - The final non-empty edit entry (media_time >= 0) must use segment_duration = 0 ("spans
+//   all fragments"). Leaving a non-zero YouTube segment_duration causes Windows Media Foundation
+//   to emit 0 video frames (EOF immediately) whenever mfra is absent or truncated, leaving audio only.
+// - Any preceding non-zero segment_duration (e.g. empty edit with media_time == -1) is rescaled
+//   from srcMvhdTS to outMvhdTS so cross-timescale audio/video tracks stay aligned.
+func normalizeEDTS(edts Box, srcMvhdTS, outMvhdTS uint32) []byte {
+	ch, err := edts.Children()
+	if err != nil {
+		return copyRaw(edts)
+	}
+	var parts [][]byte
+	for _, c := range ch {
+		if c.Type != "elst" {
+			parts = append(parts, copyRaw(c))
+			continue
+		}
+		cp := copyRaw(c)
+		p := cp[c.Header:]
+		if len(p) < 8 {
+			parts = append(parts, cp)
+			continue
+		}
+		ver := p[0]
+		count := int(binary.BigEndian.Uint32(p[4:8]))
+		if ver == 1 {
+			if len(p) < 8+count*20 {
+				parts = append(parts, cp)
+				continue
+			}
+			for i := 0; i < count; i++ {
+				off := 8 + i*20
+				segDur := binary.BigEndian.Uint64(p[off : off+8])
+				mediaTime := int64(binary.BigEndian.Uint64(p[off+8 : off+16]))
+				if i == count-1 && mediaTime >= 0 {
+					binary.BigEndian.PutUint64(p[off:off+8], 0)
+				} else if segDur > 0 && srcMvhdTS > 0 && srcMvhdTS != outMvhdTS {
+					binary.BigEndian.PutUint64(p[off:off+8], rescaleDuration(segDur, outMvhdTS, srcMvhdTS))
+				}
+			}
+		} else {
+			if len(p) < 8+count*12 {
+				parts = append(parts, cp)
+				continue
+			}
+			for i := 0; i < count; i++ {
+				off := 8 + i*12
+				segDur := uint64(binary.BigEndian.Uint32(p[off : off+4]))
+				mediaTime := int32(binary.BigEndian.Uint32(p[off+4 : off+8]))
+				if i == count-1 && mediaTime >= 0 {
+					binary.BigEndian.PutUint32(p[off:off+4], 0)
+				} else if segDur > 0 && srcMvhdTS > 0 && srcMvhdTS != outMvhdTS {
+					binary.BigEndian.PutUint32(p[off:off+4], uint32(min64(rescaleDuration(segDur, outMvhdTS, srcMvhdTS), 0xFFFFFFFF)))
+				}
+			}
+		}
+		parts = append(parts, cp)
+	}
+	return wrapBox("edts", parts...)
+}
+
+// rewriteMDIAZeroDuration zeros mdhd.duration in fragmented MP4 tracks per ISO/IEC 14496-12 §8.8.1
+// (samples live in moof fragments rather than moov stbl; leaving stale non-zero mdhd durations can
+// confuse duration estimation after seeking or remuxing).
+func rewriteMDIAZeroDuration(mdia Box) []byte {
+	ch, err := mdia.Children()
+	if err != nil {
+		return copyRaw(mdia)
+	}
+	var parts [][]byte
+	for _, c := range ch {
+		if c.Type == "mdhd" {
+			cp := copyRaw(c)
+			p := cp[c.Header:]
+			if len(p) >= 32 && p[0] == 1 {
+				binary.BigEndian.PutUint64(p[24:32], 0)
+			} else if len(p) >= 20 && p[0] == 0 {
+				binary.BigEndian.PutUint32(p[16:20], 0)
 			}
 			parts = append(parts, cp)
 		} else {
 			parts = append(parts, copyRaw(c))
 		}
 	}
-	return wrapBox("trak", parts...), nil
+	return wrapBox("mdia", parts...)
+}
+
+// extractVideoSampleEntryType inspects moov -> trak -> mdia -> minf -> stbl -> stsd to return
+// the first video sample entry fourcc (e.g. "avc1", "av01", "vp09", "hvc1", "hev1").
+func extractVideoSampleEntryType(moov Box) string {
+	trak, ok, err := findChild(moov, "trak")
+	if err != nil || !ok {
+		return ""
+	}
+	mdia, ok, err := findChild(trak, "mdia")
+	if err != nil || !ok {
+		return ""
+	}
+	minf, ok, err := findChild(mdia, "minf")
+	if err != nil || !ok {
+		return ""
+	}
+	stbl, ok, err := findChild(minf, "stbl")
+	if err != nil || !ok {
+		return ""
+	}
+	stsd, ok, err := findChild(stbl, "stsd")
+	if err != nil || !ok {
+		return ""
+	}
+	p := stsd.Payload()
+	if len(p) < 16 {
+		return ""
+	}
+	entries, err := ParseBoxes(p[8:])
+	if err != nil || len(entries) == 0 {
+		return ""
+	}
+	return entries[0].Type
 }
 
 func trackTimescale(moov Box) (uint32, error) {
@@ -548,9 +763,10 @@ func patchTrafInto(dst, raw []byte, trackID uint32, dtsShift uint64) ([]byte, er
 	return dst, nil
 }
 
-// fragmentTimingBytes computes fragment pts (seconds) and next DTS directly over raw moof bytes
-// without allocating Box slices.
-func fragmentTimingBytes(moofRaw []byte, timescale uint32, fallbackDTS uint64) (ptsSec float64, nextDTS uint64) {
+// fragmentTimingBytes computes fragment pts (seconds), exact start DTS ticks, and next DTS
+// directly over raw moof bytes without allocating Box slices.
+func fragmentTimingBytes(moofRaw []byte, timescale uint32, fallbackDTS uint64) (ptsSec float64, startDTS uint64, nextDTS uint64) {
+	startDTS = fallbackDTS
 	ptsSec = float64(fallbackDTS) / float64(timescale)
 	nextDTS = fallbackDTS
 	_, hdr, size, ok := boxHeader(moofRaw)
@@ -650,9 +866,11 @@ func fragmentTimingBytes(moofRaw []byte, timescale uint32, fallbackDTS uint64) (
 		}
 	}
 	if hasTfdt {
+		startDTS = dtsVal
 		ptsSec = float64(dtsVal) / float64(timescale)
 		nextDTS = dtsVal + durUnits
 	} else {
+		startDTS = fallbackDTS
 		nextDTS = fallbackDTS + durUnits
 	}
 	return
@@ -954,9 +1172,9 @@ func (tr *trackStream) run(ctx context.Context, client *http.Client, src Source,
 			return
 		}
 		prevDTS := tr.nextDTS
-		ptsSec, nextDTS := fragmentTimingBytes(moofRaw, tr.timescale, prevDTS)
+		ptsSec, rawDTS, nextDTS := fragmentTimingBytes(moofRaw, tr.timescale, prevDTS)
 		tr.nextDTS = nextDTS
-		fragDTS := uint64(ptsSec * float64(tr.timescale))
+		fragDTS := rawDTS
 		if fragDTS >= tr.dtsShift {
 			fragDTS -= tr.dtsShift
 		} else {
@@ -1091,30 +1309,63 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Mux streams one or two fragmented MP4 inputs into a single combined fragmented MP4 output.
-// Memory usage is independent of video size (only moof headers + 96KB stream buffers).
-func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
+// MuxSession holds a pre-initialized live fMP4 muxer whose video and optional audio init
+// segments (ftyp+moov, plus optional sidx seek) have already been fetched and validated.
+// Separating PrepareMux from WriteTo lets HTTP handlers reject upstream 403/5xx failures with
+// an error status before committing HTTP 200 download headers.
+type MuxSession struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	vTr        *trackStream
+	aTr        *trackStream
+	mergedInit []byte
+}
+
+// Close cancels upstream track goroutines and releases network resources. Safe to call repeatedly.
+func (m *MuxSession) Close() {
+	if m == nil {
+		return
+	}
+	if m.vTr != nil {
+		m.vTr.cancel()
+	}
+	if m.aTr != nil {
+		m.aTr.cancel()
+	}
+	if m.cancel != nil {
+		m.cancel()
+	}
+}
+
+// PrepareMux opens the video (and optional audio) upstream sources, parses their init segments,
+// performs optional sidx seeking, and builds the merged ftyp+moov header.
+func PrepareMux(parentCtx context.Context, opt MuxOptions) (*MuxSession, error) {
 	if opt.Video.URL == "" {
-		return 0, errors.New("mp4: video source URL required")
+		return nil, errors.New("mp4: video source URL required")
 	}
 	client := opt.Client
 	if client == nil {
 		client = http.DefaultClient
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancel(parentCtx)
 
 	vTr := startTrack(ctx, client, opt.Video, 1, opt.StartSec)
-	defer vTr.cancel()
 	var aTr *trackStream
 	if opt.Audio != nil && opt.Audio.URL != "" && opt.StartSec <= 0 {
 		aTr = startTrack(ctx, client, *opt.Audio, 2, 0)
-		defer aTr.cancel()
+	}
+	fail := func(err error) (*MuxSession, error) {
+		vTr.cancel()
+		if aTr != nil {
+			aTr.cancel()
+		}
+		cancel()
+		return nil, err
 	}
 
 	vInit, err := vTr.nextInit(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("video init: %w", err)
+		return fail(fmt.Errorf("video init: %w", err))
 	}
 	var aMoov []byte
 	if opt.Audio != nil && opt.Audio.URL != "" {
@@ -1124,11 +1375,10 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 				aSeek = vInit.actualPTS
 			}
 			aTr = startTrack(ctx, client, *opt.Audio, 2, aSeek)
-			defer aTr.cancel()
 		}
 		aInit, err := aTr.nextInit(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("audio init: %w", err)
+			return fail(fmt.Errorf("audio init: %w", err))
 		}
 		aMoov = aInit.moov
 	}
@@ -1142,20 +1392,34 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 			effDurMs = 0
 		}
 	}
-	mergedInit, err := BuildInitSegment(vInit.ftyp, vInit.moov, aMoov, effDurMs)
+	mergedInit, err := buildInitSegment(vInit.ftyp, vInit.moov, aMoov, effDurMs, vInit.actualPTS > 0)
 	if err != nil {
-		return 0, err
+		return fail(err)
 	}
+	return &MuxSession{
+		ctx:        ctx,
+		cancel:     cancel,
+		vTr:        vTr,
+		aTr:        aTr,
+		mergedInit: mergedInit,
+	}, nil
+}
+
+// WriteTo streams the merged init segment, interleaved moof+mdat fragments, and trailing mfra
+// index to out. It always cancels the underlying upstream tracks before returning.
+func (m *MuxSession) WriteTo(ctx context.Context, out io.Writer) (int64, error) {
+	defer m.Close()
 
 	bw := bufio.NewWriterSize(out, 64*1024)
 	cw := &countingWriter{w: bw}
-	if _, err := cw.Write(mergedInit); err != nil {
+	if _, err := cw.Write(m.mergedInit); err != nil {
 		return cw.n, err
 	}
 	if err := bw.Flush(); err != nil {
 		return cw.n, err
 	}
 
+	vTr, aTr := m.vTr, m.aTr
 	var curV, curA *fragment
 	vDone, aDone := false, false
 	if aTr == nil {
@@ -1166,6 +1430,7 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 	var headBuf []byte
 	const maxMFRAEntries = 10000
 	var vMFRA, aMFRA []mfraEntry
+	vFrags := 0
 
 	writeExact := func(tr *trackStream, frag *fragment) error {
 		var err error
@@ -1250,6 +1515,7 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 			if err := writeExact(vTr, curV); err != nil {
 				return cw.n, err
 			}
+			vFrags++
 			curV.ack <- struct{}{}
 			curV = nil
 		} else {
@@ -1264,6 +1530,9 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 			return cw.n, err
 		}
 	}
+	if vFrags == 0 {
+		return cw.n, errors.New("mp4: video track ended with zero media fragments")
+	}
 	if mfra := buildMFRA(vMFRA, aMFRA); len(mfra) > 0 {
 		if _, err := cw.Write(mfra); err != nil {
 			return cw.n, err
@@ -1273,4 +1542,15 @@ func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
 		return cw.n, err
 	}
 	return cw.n, nil
+}
+
+// Mux streams one or two fragmented MP4 inputs into a single combined fragmented MP4 output.
+// Memory usage is independent of video size (only moof headers + 96KB stream buffers).
+func Mux(ctx context.Context, opt MuxOptions, out io.Writer) (int64, error) {
+	sess, err := PrepareMux(ctx, opt)
+	if err != nil {
+		return 0, err
+	}
+	defer sess.Close()
+	return sess.WriteTo(ctx, out)
 }

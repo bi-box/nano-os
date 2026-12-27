@@ -29,12 +29,14 @@ type RangeReader struct {
 	header    http.Header
 	chunkSize int64
 
-	pos       int64
-	total     int64 // -1 if unknown
-	cur       io.ReadCloser
-	curRemain int64 // bytes remaining in current chunk, -1 when single/whole-body stream
-	single    bool
-	done      bool
+	pos        int64
+	total      int64 // -1 if unknown
+	cur        io.ReadCloser
+	curRemain  int64 // bytes remaining in current chunk, -1 when single/whole-body stream
+	single     bool
+	done       bool
+	retryPos   int64
+	posRetries int
 }
 
 // 1 MiB closed-range windows: B站 overseas CDN requires closed ranges, and Google's
@@ -211,13 +213,48 @@ func (r *RangeReader) nextChunk() error {
 	return fmt.Errorf("mp4: range %d-%d failed after %d attempts: %w", r.pos, end, maxAttempts, lastErr)
 }
 
+func (r *RangeReader) recoverChunk(cause error) error {
+	if r.cur != nil {
+		_ = r.cur.Close()
+		r.cur = nil
+	}
+	if r.ctx.Err() != nil {
+		return r.ctx.Err()
+	}
+	const maxPosRetries = 3
+	if r.retryPos == r.pos {
+		r.posRetries++
+	} else {
+		r.retryPos = r.pos
+		r.posRetries = 1
+	}
+	if r.posRetries > maxPosRetries {
+		return cause
+	}
+	delay := time.Duration(80<<(r.posRetries-1)) * time.Millisecond
+	timer := time.NewTimer(delay)
+	select {
+	case <-r.ctx.Done():
+		timer.Stop()
+		return r.ctx.Err()
+	case <-timer.C:
+	}
+	return r.nextChunk()
+}
+
 func (r *RangeReader) Read(p []byte) (int, error) {
 	for {
 		if r.done {
 			return 0, io.EOF
 		}
 		if r.cur == nil {
-			return 0, io.EOF
+			if r.single {
+				return 0, io.EOF
+			}
+			if err := r.nextChunk(); err != nil {
+				return 0, err
+			}
+			continue
 		}
 		if r.curRemain == 0 {
 			_ = r.cur.Close()
@@ -245,7 +282,16 @@ func (r *RangeReader) Read(p []byte) (int, error) {
 					r.done = true
 					return n, nil
 				}
-				return n, io.ErrUnexpectedEOF
+				// Mid-chunk drop after returning partial bytes: close broken body so the
+				// next Read resumes seamlessly at the exact new r.pos via closed Range.
+				_ = r.cur.Close()
+				r.cur = nil
+				return n, nil
+			}
+			if err != nil && !r.single && r.ctx.Err() == nil {
+				_ = r.cur.Close()
+				r.cur = nil
+				return n, nil
 			}
 			return n, err
 		}
@@ -262,9 +308,18 @@ func (r *RangeReader) Read(p []byte) (int, error) {
 				}
 				continue
 			}
-			return 0, io.ErrUnexpectedEOF
+			if rerr := r.recoverChunk(io.ErrUnexpectedEOF); rerr != nil {
+				return 0, rerr
+			}
+			continue
 		}
 		if err != nil {
+			if !r.single && r.ctx.Err() == nil {
+				if rerr := r.recoverChunk(err); rerr != nil {
+					return 0, rerr
+				}
+				continue
+			}
 			return 0, err
 		}
 	}

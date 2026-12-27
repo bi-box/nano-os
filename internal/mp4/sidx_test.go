@@ -170,3 +170,193 @@ func TestMuxSIDXSeekAndNormalizeFTYP(t *testing.T) {
 		}
 	}
 }
+
+func buildYTStyleMoov(mvhdTS, mdhdTS, durUnits uint32, codecFourCC string, withELST bool) []byte {
+	mvhdP := make([]byte, 100)
+	binary.BigEndian.PutUint32(mvhdP[12:16], mvhdTS)
+	binary.BigEndian.PutUint32(mvhdP[16:20], durUnits)
+	binary.BigEndian.PutUint32(mvhdP[96:100], 2)
+
+	tkhdP := make([]byte, 84)
+	copy(tkhdP, verFlags(0, 3))
+	binary.BigEndian.PutUint32(tkhdP[12:16], 1)
+	binary.BigEndian.PutUint32(tkhdP[20:24], durUnits)
+
+	mdhdP := make([]byte, 24)
+	binary.BigEndian.PutUint32(mdhdP[12:16], mdhdTS)
+	binary.BigEndian.PutUint32(mdhdP[16:20], durUnits)
+
+	// Minimal stsd containing one codec sample entry.
+	entry := wrapBox(codecFourCC, make([]byte, 16))
+	stsdP := make([]byte, 8)
+	binary.BigEndian.PutUint32(stsdP[4:8], 1)
+	stsd := wrapBox("stsd", stsdP, entry)
+	mdia := wrapBox("mdia", wrapBox("mdhd", mdhdP), wrapBox("minf", wrapBox("stbl", stsd)))
+
+	trakKids := [][]byte{wrapBox("tkhd", tkhdP)}
+	if withELST {
+		elstP := make([]byte, 20)
+		binary.BigEndian.PutUint32(elstP[4:8], 1)         // entry_count = 1
+		binary.BigEndian.PutUint32(elstP[8:12], durUnits) // non-zero YouTube segment_duration
+		binary.BigEndian.PutUint32(elstP[12:16], 512)     // media_time = 512 (B-frame shift)
+		binary.BigEndian.PutUint32(elstP[16:20], 0x00010000)
+		trakKids = append(trakKids, wrapBox("edts", wrapBox("elst", elstP)))
+	}
+	trakKids = append(trakKids, mdia)
+	trak := wrapBox("trak", trakKids...)
+
+	trexP := make([]byte, 24)
+	binary.BigEndian.PutUint32(trexP[4:8], 1)
+	mvex := wrapBox("mvex", wrapBox("trex", trexP)) // intentionally no mehd like YouTube
+	return wrapBox("moov", wrapBox("mvhd", mvhdP), trak, mvex)
+}
+
+func TestBuildInitSegmentNormalizesELSTAudioDurationMEHDAndFTYP(t *testing.T) {
+	// Mirror real YouTube DASH init segments: video mvhd ts=12800 (dur=2726912, non-zero elst),
+	// audio mvhd ts=44100 (dur=9397248 -> ~213.09s).
+	vMoov := buildYTStyleMoov(12800, 12800, 2726912, "av01", true)
+	aMoov := buildYTStyleMoov(44100, 44100, 9397248, "mp4a", false)
+	vFTYP := wrapBox("ftyp", []byte("dash\x00\x00\x00\x00iso6av01mp41"))
+
+	initSeg, err := BuildInitSegment(vFTYP, vMoov, aMoov, 213000)
+	if err != nil {
+		t.Fatalf("BuildInitSegment: %v", err)
+	}
+	top, err := ParseBoxes(initSeg)
+	if err != nil || len(top) != 2 || top[0].Type != "ftyp" || top[1].Type != "moov" {
+		t.Fatalf("unexpected top boxes: err=%v len=%d", err, len(top))
+	}
+
+	// 1. ftyp for AV1 must contain av01 and must NOT falsely advertise avc1.
+	ftypPayload := top[0].Payload()
+	if string(ftypPayload[0:4]) != "isom" {
+		t.Fatalf("major_brand=%q want isom", string(ftypPayload[0:4]))
+	}
+	hasAV01, hasAVC1 := false, false
+	for off := 8; off+4 <= len(ftypPayload); off += 4 {
+		b := string(ftypPayload[off : off+4])
+		if b == "av01" {
+			hasAV01 = true
+		}
+		if b == "avc1" {
+			hasAVC1 = true
+		}
+	}
+	if !hasAV01 || hasAVC1 {
+		t.Fatalf("unexpected AV1 ftyp brands: hasAV01=%v hasAVC1=%v", hasAV01, hasAVC1)
+	}
+
+	// 2. Video elst.segment_duration must be normalized to 0 while keeping media_time=512;
+	//    Audio tkhd.duration must match movie timescale (2726400, not 9397248);
+	//    Both tracks mdhd.duration must be 0; mvex must have synthesized mehd=2726400.
+	moovKids, _ := top[1].Children()
+	var traks []Box
+	var mvex Box
+	for _, k := range moovKids {
+		if k.Type == "trak" {
+			traks = append(traks, k)
+		} else if k.Type == "mvex" {
+			mvex = k
+		}
+	}
+	if len(traks) != 2 {
+		t.Fatalf("got %d traks want 2", len(traks))
+	}
+	// Video trak checks
+	edts, ok, _ := findChild(traks[0], "edts")
+	if !ok {
+		t.Fatal("video edts should be preserved when not seeked")
+	}
+	elst, ok, _ := findChild(edts, "elst")
+	if !ok {
+		t.Fatal("missing elst")
+	}
+	ep := elst.Payload()
+	if got := binary.BigEndian.Uint32(ep[8:12]); got != 0 {
+		t.Fatalf("video elst segment_duration=%d, want 0 for fMP4 WMF compatibility", got)
+	}
+	if got := binary.BigEndian.Uint32(ep[12:16]); got != 512 {
+		t.Fatalf("video elst media_time=%d, want 512", got)
+	}
+	// Audio tkhd duration check (must be in mvhd timescale 12800 -> 2726400, not 9397248!)
+	aTkhd, ok, _ := findChild(traks[1], "tkhd")
+	if !ok {
+		t.Fatal("missing audio tkhd")
+	}
+	if got := binary.BigEndian.Uint32(aTkhd.Payload()[20:24]); got != 2726400 {
+		t.Fatalf("audio tkhd.duration=%d (%.2fs @12800), want 2726400 (213.00s)", got, float64(got)/12800)
+	}
+	// Both mdhd durations must be 0 in fragmented MP4.
+	for i, tr := range traks {
+		mdia, _, _ := findChild(tr, "mdia")
+		mdhd, _, _ := findChild(mdia, "mdhd")
+		if got := binary.BigEndian.Uint32(mdhd.Payload()[16:20]); got != 0 {
+			t.Fatalf("trak[%d] mdhd.duration=%d want 0", i, got)
+		}
+	}
+	// Synthesized mehd check.
+	mehd, ok, _ := findChild(mvex, "mehd")
+	if !ok {
+		t.Fatal("expected synthesized mehd in mvex")
+	}
+	if got := binary.BigEndian.Uint32(mehd.Payload()[4:8]); got != 2726400 {
+		t.Fatalf("mehd duration=%d want 2726400", got)
+	}
+
+	// 3. When durationMs==0, audio tkhd.duration must still be rescaled from 44100 -> 12800 (~2727545).
+	initNoDur, err := BuildInitSegment(vFTYP, vMoov, aMoov, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top2, _ := ParseBoxes(initNoDur)
+	k2, _ := top2[1].Children()
+	var aTrak2 Box
+	for _, k := range k2 {
+		if k.Type == "trak" {
+			aTrak2 = k
+		}
+	}
+	at2, _, _ := findChild(aTrak2, "tkhd")
+	gotRescaled := binary.BigEndian.Uint32(at2.Payload()[20:24])
+	wantRescaled := uint32(rescaleDuration(9397248, 12800, 44100))
+	if gotRescaled != wantRescaled {
+		t.Fatalf("rescaled audio tkhd.duration=%d want %d", gotRescaled, wantRescaled)
+	}
+
+	// 4. Seeked init segment must strip stale start-of-movie edts.
+	initSeeked, err := buildInitSegment(vFTYP, vMoov, aMoov, 150000, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top3, _ := ParseBoxes(initSeeked)
+	vTrak3, _, _ := findChild(top3[1], "trak")
+	if _, hasEdts, _ := findChild(vTrak3, "edts"); hasEdts {
+		t.Fatal("seeked init segment should strip stale edts")
+	}
+}
+
+func TestMuxRejectsZeroVideoFragments(t *testing.T) {
+	// Video has ftyp+moov only (0 fragments); audio has 2 fragments.
+	// Mux must fail instead of silently emitting an audio-only MP4.
+	vEmpty := append(buildDefaultFTYP(), buildTestMoov(1000)...)
+	aStream := buildFMP4Stream('A', 2, 500, 1000, 1024)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v" {
+			w.Write(vEmpty)
+		} else {
+			w.Write(aStream)
+		}
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	_, err := Mux(context.Background(), MuxOptions{
+		Client:     srv.Client(),
+		Video:      Source{URL: srv.URL + "/v"},
+		Audio:      &Source{URL: srv.URL + "/a"},
+		DurationMs: 1000,
+	}, &out)
+	if err == nil || !strings.Contains(err.Error(), "zero media fragments") {
+		t.Fatalf("expected zero-video-fragments error, got: %v", err)
+	}
+}

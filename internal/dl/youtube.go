@@ -3,11 +3,15 @@ package dl
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,59 +19,81 @@ import (
 )
 
 type ytClientProfile struct {
-	Name       string
-	Version    string
-	SDK        int
-	UA         string
-	IsAndroid  bool
-	DeviceName string
+	Name         string
+	ClientNameID string
+	Version      string
+	SDK          int
+	UA           string
+	IsAndroid    bool
+	IsIOS        bool
+	DeviceMake   string
+	DeviceModel  string
+	OSName       string
+	OSVersion    string
 }
 
-// Ordered fallback matrix verified end-to-end on the Dallas target.
-// 2026-12-24 21:45: Google started returning LOGIN_REQUIRED ("Sign in to confirm you're not
-// a bot") for every ANDROID_VR profile from the box's egress IP. ANDROID 20.10.38 / 20.05.28
-// (SDK 35) return plain URLs (no signatureCipher) for all tested videos and their googlevideo
-// media answers Range 206 at 2–5 MB/s, so they lead the matrix; the ANDROID_VR profiles are
-// retained as fallbacks in case VR access recovers. ANDROID < 20.05 and IOS return HTTP 400
-// FAILED_PRECONDITION, and ANDROID_VR >= 1.64 media answers 403, so those stay excluded.
+// Ordered fallback matrix verified end-to-end on the Dallas target (IPv6-first).
+// ANDROID 20.10.38 / 20.05.28 (SDK 35) and IOS 20.10.4 / 20.03.02 (iPhone16,2 / iOS 18.3)
+// return plain URLs (no signatureCipher) and answer 1 MiB closed-Range 206 at full speed,
+// so they lead the matrix. Legacy ANDROID_VR 1.60–1.63 profiles are retained as fallbacks;
+// ANDROID < 20.05, IOS < 20.0 (HTTP 400 FAILED_PRECONDITION), and ANDROID_VR >= 1.64 (always
+// GVS tail-403 without PO Token) stay excluded.
 var ytProfiles = []ytClientProfile{
 	{
-		Name: "ANDROID", Version: "20.10.38", SDK: 35,
+		Name: "ANDROID", ClientNameID: "3", Version: "20.10.38", SDK: 35,
 		UA:        "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID", Version: "20.05.28", SDK: 35,
+		Name: "ANDROID", ClientNameID: "3", Version: "20.05.28", SDK: 35,
 		UA:        "com.google.android.youtube/20.05.28 (Linux; U; Android 15) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.60.19", SDK: 30,
+		Name: "IOS", ClientNameID: "5", Version: "20.10.4",
+		UA:          "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+		IsIOS:       true,
+		DeviceMake:  "Apple",
+		DeviceModel: "iPhone16,2",
+		OSName:      "iPhone",
+		OSVersion:   "18.3.2.22D82",
+	},
+	{
+		Name: "IOS", ClientNameID: "5", Version: "20.03.02",
+		UA:          "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X;)",
+		IsIOS:       true,
+		DeviceMake:  "Apple",
+		DeviceModel: "iPhone16,2",
+		OSName:      "iPhone",
+		OSVersion:   "18.3.22D63",
+	},
+	{
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.60.19", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 11) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.61.22", SDK: 30,
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.61.22", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.61.22 (Linux; U; Android 11) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.62.20", SDK: 30,
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.62.20", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.62.20 (Linux; U; Android 11) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.63.10", SDK: 30,
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.63.10", SDK: 30,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.63.10 (Linux; U; Android 11) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.63.10", SDK: 32,
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.63.10", SDK: 32,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.63.10 (Linux; U; Android 12L) gzip",
 		IsAndroid: true,
 	},
 	{
-		Name: "ANDROID_VR", Version: "1.60.19", SDK: 32,
+		Name: "ANDROID_VR", ClientNameID: "28", Version: "1.60.19", SDK: 32,
 		UA:        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L) gzip",
 		IsAndroid: true,
 	},
@@ -124,6 +150,82 @@ func (s *Service) youtubeInnertubeURL() string {
 	return "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
 }
 
+// ytSAPISIDHash builds YouTube's Authorization header from a browser Cookie string
+// (SAPISID / __Secure-1PAPISID / __Secure-3PAPISID) for the given origin and unix timestamp.
+func ytSAPISIDHash(cookieHeader, origin string, nowSec int64) string {
+	if cookieHeader == "" || origin == "" {
+		return ""
+	}
+	var sapisid, s1p, s3p string
+	for _, part := range strings.Split(cookieHeader, ";") {
+		part = strings.TrimSpace(part)
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		switch k {
+		case "SAPISID":
+			sapisid = v
+		case "__Secure-1PAPISID":
+			s1p = v
+		case "__Secure-3PAPISID":
+			s3p = v
+		}
+	}
+	if sapisid == "" {
+		sapisid = s3p
+	}
+	hashOne := func(scheme, val string) string {
+		if val == "" {
+			return ""
+		}
+		sum := sha1.Sum([]byte(fmt.Sprintf("%d %s %s", nowSec, val, origin)))
+		return fmt.Sprintf("%s %d_%s", scheme, nowSec, hex.EncodeToString(sum[:]))
+	}
+	var parts []string
+	if h := hashOne("SAPISIDHASH", sapisid); h != "" {
+		parts = append(parts, h)
+	}
+	if h := hashOne("SAPISID1PHASH", s1p); h != "" {
+		parts = append(parts, h)
+	}
+	if h := hashOne("SAPISID3PHASH", s3p); h != "" {
+		parts = append(parts, h)
+	}
+	return strings.Join(parts, " ")
+}
+
+// attachYouTubePoToken appends &pot=<token> to YouTube GVS videoplayback URLs when configured.
+// Google requires GVS PO tokens on media URLs in addition to serviceIntegrityDimensions on /player.
+func attachYouTubePoToken(rawURL, poToken string) string {
+	pt := strings.TrimSpace(poToken)
+	if pt == "" || rawURL == "" || !strings.Contains(rawURL, "/videoplayback") {
+		return rawURL
+	}
+	if strings.Contains(rawURL, "&pot=") || strings.Contains(rawURL, "?pot=") {
+		return rawURL
+	}
+	sep := "&"
+	if !strings.Contains(rawURL, "?") {
+		sep = "?"
+	}
+	return rawURL + sep + "pot=" + url.QueryEscape(pt)
+}
+
+func isDialNetErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr)
+}
+
 func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid string, prof ytClientProfile) (*ytPlayerResp, error) {
 	c := map[string]any{
 		"clientName":    prof.Name,
@@ -134,6 +236,11 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	if prof.IsAndroid {
 		c["androidSdkVersion"] = prof.SDK
 		c["osName"] = "Android"
+	} else if prof.IsIOS {
+		c["deviceMake"] = prof.DeviceMake
+		c["deviceModel"] = prof.DeviceModel
+		c["osName"] = prof.OSName
+		c["osVersion"] = prof.OSVersion
 	}
 	bodyMap := map[string]any{
 		"context":        map[string]any{"client": c},
@@ -141,8 +248,9 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 		"contentCheckOk": true,
 		"racyCheckOk":    true,
 	}
-	if pt := strings.TrimSpace(s.cfg().YouTubePoToken); pt != "" {
-		bodyMap["serviceIntegrityDimensions"] = map[string]any{"poToken": pt}
+	poToken := strings.TrimSpace(s.cfg().YouTubePoToken)
+	if poToken != "" {
+		bodyMap["serviceIntegrityDimensions"] = map[string]any{"poToken": poToken}
 	}
 	b, err := json.Marshal(bodyMap)
 	if err != nil {
@@ -156,13 +264,23 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", prof.UA)
+	if prof.ClientNameID != "" {
+		req.Header.Set("X-YouTube-Client-Name", prof.ClientNameID)
+		req.Header.Set("X-YouTube-Client-Version", prof.Version)
+	}
 	// Go's net/http adds "Accept-Encoding: gzip" automatically; combined with Go's TLS
 	// fingerprint Google's Innertube flags ANDROID 20.x as a bot (LOGIN_REQUIRED).
 	// Explicit identity keeps the response plain and avoids that check (verified on the
 	// Dallas target: 39 plain URLs vs 0 with default gzip).
 	req.Header.Set("Accept-Encoding", "identity")
 	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
+		const ytOrigin = "https://www.youtube.com"
 		req.Header.Set("Cookie", ck)
+		req.Header.Set("Origin", ytOrigin)
+		req.Header.Set("X-Origin", ytOrigin)
+		if auth := ytSAPISIDHash(ck, ytOrigin, time.Now().Unix()); auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
 	}
 
 	resp, err := client.Do(req)
@@ -177,6 +295,14 @@ func (s *Service) requestYouTube(ctx context.Context, client *http.Client, vid s
 	var out ytPlayerResp
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
 		return nil, fmt.Errorf("decode YouTube player response: %w", err)
+	}
+	if poToken != "" {
+		for i := range out.StreamingData.Formats {
+			out.StreamingData.Formats[i].URL = attachYouTubePoToken(out.StreamingData.Formats[i].URL, poToken)
+		}
+		for i := range out.StreamingData.AdaptiveFormats {
+			out.StreamingData.AdaptiveFormats[i].URL = attachYouTubePoToken(out.StreamingData.AdaptiveFormats[i].URL, poToken)
+		}
 	}
 	return &out, nil
 }
@@ -210,11 +336,26 @@ func (s *Service) probeYouTubeMediaURL(ctx context.Context, client *http.Client,
 	return resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusOK
 }
 
-// probeYouTubeQuota checks whether the egress IP is subject to Google's anonymous
-// 5 MiB streaming quota (range past 5 MiB answers 403 even with a fresh signature).
-func (s *Service) probeYouTubeQuota(ctx context.Context, client *http.Client, mediaURL string, prof ytClientProfile) bool {
+// probeYouTubeQuota checks whether Google allows fetching the tail of the media stream
+// (catching BOTH the anonymous 5 MiB byte quota AND the ~60-second GVS PO-Token cutoff
+// that rejects ranges past ~60s even on <5 MiB streams like 480p or 128k AAC).
+func (s *Service) probeYouTubeQuota(ctx context.Context, client *http.Client, mediaURL string, totalBytes int64, prof ytClientProfile) bool {
 	if mediaURL == "" {
 		return true
+	}
+	var start, end int64
+	switch {
+	case totalBytes >= 256<<10:
+		// Probe the final 64 KiB: succeeds iff the stream can be downloaded all the way to EOF.
+		start = totalBytes - 65536
+		end = totalBytes - 1
+	case totalBytes > 0:
+		// Tiny stream (<256 KiB): never subject to byte/60s cutoffs.
+		return true
+	default:
+		// Unknown content length fallback: probe 64 KiB past 5 MiB.
+		start = 5 << 20
+		end = start + 65535
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -222,28 +363,80 @@ func (s *Service) probeYouTubeQuota(ctx context.Context, client *http.Client, me
 	if err != nil {
 		return true
 	}
-	req.Header.Set("Range", "bytes=5242880-6291455")
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 	req.Header.Set("User-Agent", prof.UA)
 	req.Header.Set("Accept-Encoding", "identity")
+	if ck := strings.TrimSpace(s.cfg().YouTubeCookie); ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return true // never misreport a quota limit on transient network error
 	}
 	io.CopyN(io.Discard, resp.Body, 64)
 	resp.Body.Close()
-	// Only a real 206 starting at 5 MiB proves the quota is lifted; a 200 means the
-	// CDN ignored Range and must not be treated as a passing probe.
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		return true // metadata contentLength slightly larger than real file
+	}
+	// Only a real 206 starting at our requested offset proves full-stream access; a 403
+	// confirms Google's GVS cutoff, and a 200 means the CDN ignored Range.
+	wantPrefix := fmt.Sprintf("bytes %d-", start)
 	return resp.StatusCode == http.StatusPartialContent &&
-		strings.HasPrefix(resp.Header.Get("Content-Range"), "bytes 5242880-")
+		strings.HasPrefix(resp.Header.Get("Content-Range"), wantPrefix)
 }
 
-func ytFirstAudioURL(r *ytPlayerResp) string {
+func ytFirstProbeURL(r *ytPlayerResp) string {
 	for _, f := range r.StreamingData.AdaptiveFormats {
 		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
 			return f.URL
 		}
 	}
+	for _, f := range r.StreamingData.AdaptiveFormats {
+		if f.URL != "" {
+			return f.URL
+		}
+	}
+	for _, f := range r.StreamingData.Formats {
+		if f.URL != "" {
+			return f.URL
+		}
+	}
 	return ""
+}
+
+// ytQuotaProbeTarget picks the largest MP4 video (or fallback audio/prog) stream >= 256 KiB
+// for the tail-64KiB GVS quota probe.
+func ytQuotaProbeTarget(r *ytPlayerResp) (string, int64) {
+	var bestURL string
+	var bestLen int64
+	for _, f := range r.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "video/mp4") {
+			if n := f.lengthBytes(); n >= 256<<10 && n > bestLen {
+				bestURL, bestLen = f.URL, n
+			}
+		}
+	}
+	if bestURL != "" {
+		return bestURL, bestLen
+	}
+	for _, f := range r.StreamingData.AdaptiveFormats {
+		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
+			if n := f.lengthBytes(); n >= 256<<10 && n > bestLen {
+				bestURL, bestLen = f.URL, n
+			}
+		}
+	}
+	if bestURL != "" {
+		return bestURL, bestLen
+	}
+	for _, f := range r.StreamingData.Formats {
+		if f.URL != "" {
+			if n := f.lengthBytes(); n >= 256<<10 && n > bestLen {
+				bestURL, bestLen = f.URL, n
+			}
+		}
+	}
+	return bestURL, bestLen
 }
 
 func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, error) {
@@ -251,83 +444,147 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 	if vid == "" {
 		return nil, fmt.Errorf("cannot extract YouTube video ID from: %s", rawURL)
 	}
-	client, err := s.client(false)
-	if err != nil {
-		return nil, err
+
+	// Prefer IPv6 (tcp6) first when no proxy/mock is configured: many VPS hosts route IPv4
+	// through shared WARP/datacenter NAT that Google flags with LOGIN_REQUIRED, while their
+	// dedicated IPv6 passes cleanly. We also pin the winning IP family onto every optionPlan
+	// so googlevideo.com media requests never mismatch the signed ip= parameter.
+	cfg := s.cfg()
+	networks := []string{""}
+	if cfg.ProxyURL == "" && cfg.APIBase == "" {
+		networks = []string{"tcp6", "tcp4"}
 	}
 
-	var chosen *ytPlayerResp
-	var chosenProf ytClientProfile
-	var reasons []string
-	for i, prof := range ytProfiles {
-		// When both ANDROID 20.x profiles are blocked by Google's bot challenge, the legacy
-		// ANDROID_VR profiles are blocked too. Stop early instead of hammering the egress IP.
-		if i >= 2 && len(reasons) >= 2 {
-			allBot := true
-			for _, rsn := range reasons {
-				if !strings.Contains(rsn, "LOGIN_REQUIRED") {
-					allBot = false
+	var (
+		chosen          *ytPlayerResp
+		chosenProf      ytClientProfile
+		chosenNet       string
+		chosenQuotaOK   = true
+		limitedFallback *ytPlayerResp
+		limitedProf     ytClientProfile
+		limitedNet      string
+		reasons         []string
+	)
+
+	for _, netName := range networks {
+		client, err := s.clientForNetwork(false, netName)
+		if err != nil {
+			return nil, err
+		}
+		var netReasons []string
+		triedAltAfterLimit := false
+		for i, prof := range ytProfiles {
+			// If we already found a working (but tail-quota-limited) stream, only try ONE
+			// alternate client family on the same network (or the leading profile on the
+			// next network) to check if another route avoids the GVS cutoff.
+			if limitedFallback != nil {
+				if netName == limitedNet {
+					if prof.Name == limitedProf.Name || triedAltAfterLimit {
+						continue
+					}
+					triedAltAfterLimit = true
+				} else if i > 0 {
 					break
 				}
 			}
-			if allBot {
+			// When all 4 leading profiles (ANDROID + IOS) on this network are blocked by
+			// Google's bot challenge, legacy ANDROID_VR profiles are blocked too.
+			if i >= 4 && len(netReasons) >= 4 {
+				allBot := true
+				for _, rsn := range netReasons {
+					if !strings.Contains(rsn, "LOGIN_REQUIRED") {
+						allBot = false
+						break
+					}
+				}
+				if allBot {
+					break
+				}
+			}
+			attempts := 1
+			if (prof.Name == "ANDROID" && i == 0) || (prof.Name == "IOS" && i == 2) {
+				attempts = 2
+			}
+			var lastReason string
+			dialFailed := false
+			for a := 0; a < attempts; a++ {
+				r, err := s.requestYouTube(ctx, client, vid, prof)
+				retryable := false
+				if err != nil {
+					tag := prof.Name
+					if netName != "" {
+						tag = netName + "/" + prof.Name
+					}
+					lastReason = tag + ": " + err.Error()
+					if netName == "tcp6" && isDialNetErr(err) {
+						// IPv6 unreachable on this host: skip straight to tcp4 without retries.
+						dialFailed = true
+						break
+					}
+					retryable = true
+				} else {
+					usable := 0
+					for _, f := range append(append([]ytFormat(nil), r.StreamingData.Formats...), r.StreamingData.AdaptiveFormats...) {
+						if f.URL != "" {
+							usable++
+						}
+					}
+					if r.PlayabilityStatus.Status == "OK" && usable > 0 {
+						if s.probeYouTubeMediaURL(ctx, client, ytFirstProbeURL(r), prof) {
+							quotaOK := true
+							if cfg.APIBase == "" {
+								if qURL, qLen := ytQuotaProbeTarget(r); qURL != "" {
+									quotaOK = s.probeYouTubeQuota(ctx, client, qURL, qLen, prof)
+								}
+							}
+							if quotaOK {
+								chosen, chosenProf, chosenNet, chosenQuotaOK = r, prof, netName, true
+								break
+							}
+							if limitedFallback == nil {
+								limitedFallback, limitedProf, limitedNet = r, prof, netName
+							}
+							lastReason = fmt.Sprintf("%s(前段可用但后段 403/GVS 限流)", prof.Name)
+							break
+						}
+						lastReason = fmt.Sprintf("%s(OK 但媒体直链 403，需换签名)", prof.Name)
+						retryable = true
+					} else {
+						rsn := r.PlayabilityStatus.Status
+						if r.PlayabilityStatus.Reason != "" {
+							rsn += ": " + r.PlayabilityStatus.Reason
+						}
+						lastReason = fmt.Sprintf("%s(%s, 可用直链%d)", prof.Name, rsn, usable)
+						retryable = r.PlayabilityStatus.Status == "LOGIN_REQUIRED"
+					}
+				}
+				if a+1 < attempts && retryable {
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(time.Duration(a+1) * 250 * time.Millisecond):
+					}
+					continue
+				}
+				break
+			}
+			if lastReason != "" {
+				netReasons = append(netReasons, lastReason)
+				reasons = append(reasons, lastReason)
+			}
+			if chosen != nil || dialFailed {
 				break
 			}
 		}
-		// Google intermittently answers the ANDROID 20.x player API with LOGIN_REQUIRED
-		// or hands out signed URLs that return 403. Retry transient challenges on the
-		// leading profiles before falling through.
-		attempts := 1
-		if prof.Name == "ANDROID" {
-			attempts = 3
-		}
-		var lastReason string
-		for a := 0; a < attempts; a++ {
-			r, err := s.requestYouTube(ctx, client, vid, prof)
-			retryable := false
-			if err != nil {
-				lastReason = prof.Name + ": " + err.Error()
-				retryable = true
-			} else {
-				usable := 0
-				for _, f := range append(append([]ytFormat(nil), r.StreamingData.Formats...), r.StreamingData.AdaptiveFormats...) {
-					if f.URL != "" {
-						usable++
-					}
-				}
-				if r.PlayabilityStatus.Status == "OK" && usable > 0 {
-					if s.probeYouTubeMediaURL(ctx, client, ytFirstAudioURL(r), prof) {
-						chosen, chosenProf = r, prof
-						break
-					}
-					lastReason = fmt.Sprintf("%s(OK 但媒体直链 403，需换签名)", prof.Name)
-					retryable = true
-				} else {
-					rsn := r.PlayabilityStatus.Status
-					if r.PlayabilityStatus.Reason != "" {
-						rsn += ": " + r.PlayabilityStatus.Reason
-					}
-					lastReason = fmt.Sprintf("%s(%s, 可用直链%d)", prof.Name, rsn, usable)
-					retryable = r.PlayabilityStatus.Status == "LOGIN_REQUIRED"
-				}
-			}
-			if a+1 < attempts && retryable {
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(time.Duration(a+1) * 350 * time.Millisecond):
-				}
-				continue
-			}
-			break
-		}
-		reasons = append(reasons, lastReason)
 		if chosen != nil {
 			break
 		}
 	}
+	if chosen == nil && limitedFallback != nil {
+		chosen, chosenProf, chosenNet, chosenQuotaOK = limitedFallback, limitedProf, limitedNet, false
+	}
 	if chosen == nil {
-		return nil, fmt.Errorf("YouTube 暂时被 Google 风控（当前出口 IP 触发 bot 校验或签名 403），通常 1–2 分钟后自动恢复，请稍后重试；也可在设置中填写 YouTube Cookie: %s", strings.Join(reasons, "; "))
+		return nil, fmt.Errorf("YouTube 暂时被 Google 风控（当前出口 IP 触发 bot 校验或签名 403），通常 1–2 分钟后自动恢复，请稍后重试；也可在设置中填写 YouTube PO Token / Cookie 或配置干净代理: %s", strings.Join(reasons, "; "))
 	}
 
 	durSec, _ := strconv.ParseInt(chosen.VideoDetails.LengthSeconds, 10, 64)
@@ -370,42 +627,15 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 
 	var options []Option
 	addOpt := func(o Option, p optionPlan) {
+		p.dialNetwork = chosenNet
 		info.plans[o.ID] = p
 		options = append(options, o)
 	}
 
-	// Progressive formats (have audio built in).
-	for _, f := range chosen.StreamingData.Formats {
-		if f.URL == "" {
-			continue
-		}
-		ql := f.QualityLabel
-		if ql == "" {
-			ql = fmt.Sprintf("%dp", f.Height)
-		}
-		id := fmt.Sprintf("prog:%d", f.Itag)
-		addOpt(Option{
-			ID:        id,
-			Label:     fmt.Sprintf("%s · 单文件 MP4 (自带声音)", ql),
-			Kind:      "prog",
-			Ext:       "mp4",
-			Quality:   f.Height,
-			Codec:     "H.264",
-			SizeBytes: f.lengthBytes(),
-			Note:      "无需合并，进度条可直接拖动",
-		}, optionPlan{
-			directURLs:  []string{f.URL},
-			headers:     headers,
-			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s]", info.Title, ql), "mp4"),
-			ext:         "mp4",
-			contentType: "video/mp4",
-			sizeHint:    f.lengthBytes(),
-		})
-	}
-
-	// Collect MP4 adaptive video formats (H.264/avc1, VP9/vp09, AV1/av01) so 1440p/2160p (4K)
-	// streams are exposed alongside universal 1080p H.264. Sorted by resolution, fps, codec
-	// compatibility (avc1 > vp09 > av01), then bitrate descending.
+	// Collect MP4 adaptive video formats (H.264/avc1, VP9/vp09, AV1/av01).
+	// Put universally playable H.264 streams FIRST (highest resolution -> lowest), followed by
+	// high-efficiency 2K/4K VP9/AV1 streams, so users clicking the top HD option get a file
+	// with both video and audio on stock Windows/macOS/mobile players instead of audio-only.
 	ytCodecRank := func(mime string) (string, int, bool) {
 		switch {
 		case strings.Contains(mime, "avc1"):
@@ -427,22 +657,26 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 		}
 	}
 	sort.Slice(mp4Videos, func(i, j int) bool {
+		_, ri, _ := ytCodecRank(mp4Videos[i].MimeType)
+		_, rj, _ := ytCodecRank(mp4Videos[j].MimeType)
+		iCompat := ri == 3 // H.264 plays natively everywhere (Windows Media Player/QuickTime/phones)
+		jCompat := rj == 3
+		if iCompat != jCompat {
+			return iCompat
+		}
 		if mp4Videos[i].Height != mp4Videos[j].Height {
 			return mp4Videos[i].Height > mp4Videos[j].Height
 		}
 		if mp4Videos[i].FPS != mp4Videos[j].FPS {
 			return mp4Videos[i].FPS > mp4Videos[j].FPS
 		}
-		_, ri, _ := ytCodecRank(mp4Videos[i].MimeType)
-		_, rj, _ := ytCodecRank(mp4Videos[j].MimeType)
 		if ri != rj {
 			return ri > rj
 		}
 		return mp4Videos[i].Bitrate > mp4Videos[j].Bitrate
 	})
 
-	for _, f := range mp4Videos {
-		codecName, _, _ := ytCodecRank(f.MimeType)
+	fmtQual := func(f ytFormat) string {
 		ql := f.QualityLabel
 		if ql == "" {
 			ql = fmt.Sprintf("%dp", f.Height)
@@ -450,12 +684,18 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 		if f.FPS > 30 && !strings.Contains(ql, strconv.Itoa(f.FPS)) {
 			ql = fmt.Sprintf("%dp%d", f.Height, f.FPS)
 		}
-		noteMux := "边下边封装，不占服务器硬盘"
-		if codecName != "H.264" {
-			noteMux = "高画质 " + codecName + "（需播放器支持）· 边下边封装"
-		}
-		// Muxed with best AAC audio (only offer mux if we have AAC audio).
-		if bestAAC != nil {
+		return ql
+	}
+
+	// 1) Muxed video+audio MP4 options (H.264 universal first, then 2K/4K VP9/AV1).
+	if bestAAC != nil {
+		for _, f := range mp4Videos {
+			codecName, _, _ := ytCodecRank(f.MimeType)
+			ql := fmtQual(f)
+			noteMux := "全平台兼容（Windows/手机直接播放）· 边下边封装"
+			if codecName != "H.264" {
+				noteMux = fmt.Sprintf("高阶编码 %s（浏览器预览可看；Windows 自带播放器缺解码器会黑屏仅音频，请用 VLC/PotPlayer 或装扩展）", codecName)
+			}
 			size := f.lengthBytes()
 			if size > 0 {
 				size += bestAAC.lengthBytes()
@@ -478,28 +718,38 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 				ext:       "mp4",
 			})
 		}
-		// Video-only stream option (for external editors).
-		idV := fmt.Sprintf("vonly:%d", f.Itag)
+	}
+
+	// 2) Progressive single-file formats (have audio built in).
+	for _, f := range chosen.StreamingData.Formats {
+		if f.URL == "" {
+			continue
+		}
+		ql := f.QualityLabel
+		if ql == "" {
+			ql = fmt.Sprintf("%dp", f.Height)
+		}
+		id := fmt.Sprintf("prog:%d", f.Itag)
 		addOpt(Option{
-			ID:        idV,
-			Label:     fmt.Sprintf("%s · 纯视频流 %s (无声)", ql, codecName),
-			Kind:      "vonly",
+			ID:        id,
+			Label:     fmt.Sprintf("%s · 单文件 MP4 (自带声音)", ql),
+			Kind:      "prog",
 			Ext:       "mp4",
 			Quality:   f.Height,
-			Codec:     codecName,
+			Codec:     "H.264",
 			SizeBytes: f.lengthBytes(),
-			Note:      "不含音轨",
+			Note:      "全平台兼容 · 无需合并，进度条可直接拖动",
 		}, optionPlan{
 			directURLs:  []string{f.URL},
 			headers:     headers,
-			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s %s] 纯视频", info.Title, ql, codecName), "mp4"),
+			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s]", info.Title, ql), "mp4"),
 			ext:         "mp4",
 			contentType: "video/mp4",
 			sizeHint:    f.lengthBytes(),
 		})
 	}
 
-	// Audio-only m4a formats.
+	// 3) Audio-only m4a formats.
 	var audios []ytFormat
 	for _, f := range chosen.StreamingData.AdaptiveFormats {
 		if f.URL != "" && strings.Contains(f.MimeType, "audio/mp4") {
@@ -526,26 +776,41 @@ func (s *Service) parseYouTube(ctx context.Context, rawURL string) (*MediaInfo, 
 		})
 	}
 
+	// 4) Video-only stream options (kept separate below audio so users don't accidentally click silent streams).
+	for _, f := range mp4Videos {
+		codecName, _, _ := ytCodecRank(f.MimeType)
+		ql := fmtQual(f)
+		idV := fmt.Sprintf("vonly:%d", f.Itag)
+		addOpt(Option{
+			ID:        idV,
+			Label:     fmt.Sprintf("%s · 纯视频流 %s (无声)", ql, codecName),
+			Kind:      "vonly",
+			Ext:       "mp4",
+			Quality:   f.Height,
+			Codec:     codecName,
+			SizeBytes: f.lengthBytes(),
+			Note:      "不含音轨（供剪辑/外部混流）",
+		}, optionPlan{
+			directURLs:  []string{f.URL},
+			headers:     headers,
+			filename:    sanitizeTitleExt(fmt.Sprintf("%s [%s %s] 纯视频", info.Title, ql, codecName), "mp4"),
+			ext:         "mp4",
+			contentType: "video/mp4",
+			sizeHint:    f.lengthBytes(),
+		})
+	}
+
 	if len(options) == 0 {
 		return nil, errors.New("YouTube 返回了播放状态但没有可直连的 H.264/VP9/AV1 MP4 格式")
 	}
-	// Surface Google's anonymous 5 MiB quota before the user downloads and ends up with
-	// a truncated fMP4 that plays audio but loses the video track.
-	quotaOK := true
-	if s.cfg().APIBase == "" && len(mp4Videos) > 0 {
-		quotaOK = s.probeYouTubeQuota(ctx, client, mp4Videos[0].URL, chosenProf)
-		if quotaOK && len(mp4Videos) > 1 {
-			quotaOK = s.probeYouTubeQuota(ctx, client, mp4Videos[1].URL, chosenProf)
-		}
-	}
-	if !quotaOK {
-		info.Warning = "当前 YouTube 出口被 Google 匿名风控限制：单个视频流仅前 5 MiB 可用，高清合并流会中途断裂（画面丢失、只剩声音）。请在面板「设置 → YouTube Cookie」填写你自己的 Cookie 解锁，或改选 360p 及以下低清档。"
+	if !chosenQuotaOK {
+		info.Warning = "当前视频/出口触发 Google 匿名 GVS 风控（未提供有效 PO Token 时后段流返回 403，通常仅前 ~60 秒或前 5 MiB 可预览，完整下载会中途中断）。请在面板「设置 → YouTube PO Token」填写有效的 GVS PO Token（或切换干净代理 IP）后重新解析下载。"
 		for i := range options {
-			if (options[i].Kind == "mux" || options[i].Kind == "vonly") && options[i].SizeBytes > 5<<20 {
+			if options[i].SizeBytes >= 256<<10 || options[i].SizeBytes <= 0 {
 				if options[i].Note != "" {
 					options[i].Note += " · "
 				}
-				options[i].Note += "[受限: 当前出口 5 MiB 配额，可能只剩声音]"
+				options[i].Note += "[受限: Google 匿名 GVS 仅放行前段，完整下载需 PO Token]"
 			}
 		}
 	}

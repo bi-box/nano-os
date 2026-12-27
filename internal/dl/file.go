@@ -51,11 +51,22 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 	var opt Option
 	found := false
 	if optID == "" {
+		// Prefer universally playable H.264 mux/prog over AV1/VP9 so stock desktop/mobile
+		// players always render video instead of playing audio-only.
 		for _, o := range info.Options {
-			if o.Kind == "mux" || o.Kind == "prog" {
+			if (o.Kind == "mux" || o.Kind == "prog") && (strings.Contains(o.Codec, "H.264") || strings.Contains(strings.ToLower(o.Codec), "avc1")) {
 				opt = o
 				found = true
 				break
+			}
+		}
+		if !found {
+			for _, o := range info.Options {
+				if o.Kind == "mux" || o.Kind == "prog" {
+					opt = o
+					found = true
+					break
+				}
 			}
 		}
 		// Direct HTTP links only expose a single "http" option (no mux/prog), so pick it
@@ -203,10 +214,15 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 			if errors.Is(merr, errDiskWatermark) {
 				return "", merr
 			}
-			if strings.Contains(merr.Error(), "403") && site == "youtube" && refreshes < 2 {
-				refreshes++
-				s.cacheInvalidate(site, vid, input)
-				logf("媒体签名返回 403，已清除缓存并重新获取新直链\n")
+			if strings.Contains(merr.Error(), "403") && site == "youtube" {
+				if mw.written > 0 && refreshes >= 1 {
+					return "", fmt.Errorf("Google GVS 风控在 %.2f MiB 处阻断匿名拉取（HTTP 403，刷新直链后仍被拒）；请在面板「设置 → YouTube PO Token」填写有效 PO Token 或切换干净代理 IP 后重试: %w", float64(mw.written)/(1<<20), merr)
+				}
+				if refreshes < 2 {
+					refreshes++
+					s.cacheInvalidate(site, vid, input)
+					logf("媒体签名返回 403，已清除缓存并重新获取新直链\n")
+				}
 			}
 			if attempt == maxAttempts {
 				break
@@ -365,6 +381,14 @@ func (s *Service) SaveToFile(ctx context.Context, input, optID, destDir, filenam
 		lastErr = interrupted
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("download canceled (partial kept at %s): %w", part, ctx.Err())
+		}
+		if strings.Contains(interrupted.Error(), "403") && site == "youtube" {
+			if refreshes >= 1 {
+				return "", fmt.Errorf("Google GVS 风控在 %.2f MiB 处阻断匿名拉取（HTTP 403，刷新直链后仍被拒）；请在面板「设置 → YouTube PO Token」填写有效 PO Token 或切换干净代理 IP 后重试: %w", float64(resumeFrom+written)/(1<<20), interrupted)
+			}
+			refreshes++
+			s.cacheInvalidate(site, vid, input)
+			logf("媒体签名返回 403，已清除缓存并重新获取新直链\n")
 		}
 		if attempt == maxAttempts {
 			break

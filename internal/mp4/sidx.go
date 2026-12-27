@@ -157,10 +157,15 @@ func (t *sidxTable) lookup(targetSec float64) (sidxEntry, bool) {
 }
 
 // normalizeFTYP ensures broad compatibility across desktop/mobile players while preserving
-// any extra compatible brands from the upstream init segment. Many players reject or drop
-// video tracks when major_brand is left as "dash".
+// any extra compatible brands from the upstream init segment.
 func normalizeFTYP(src []byte) []byte {
-	brands := []string{"isom", "iso6", "avc1", "mp41", "dash"}
+	return normalizeFTYPForCodec(src, "")
+}
+
+// normalizeFTYPForCodec emits an MP4 ftyp box whose compatible brands accurately match the
+// actual video sample entry (avc1/av01/vp09/hvc1) instead of mislabeling AV1/VP9 as avc1.
+func normalizeFTYPForCodec(src []byte, videoCodec string) []byte {
+	brands := []string{"isom", "iso6", "mp41", "mp42"}
 	hasBrand := func(b string) bool {
 		for _, x := range brands {
 			if x == b {
@@ -169,20 +174,32 @@ func normalizeFTYP(src []byte) []byte {
 		}
 		return false
 	}
+	addBrand := func(b string) {
+		if len(b) == 4 && !hasBrand(b) {
+			brands = append(brands, b)
+		}
+	}
+	switch videoCodec {
+	case "", "avc1", "avc3":
+		addBrand("avc1")
+	case "av01":
+		addBrand("av01")
+	case "vp09", "vp08":
+		addBrand("vp09")
+	case "hvc1", "hev1":
+		addBrand("hvc1")
+	default:
+		addBrand(videoCodec)
+	}
 	if len(src) >= 16 {
 		bs, err := ParseBoxes(src)
 		if err == nil && len(bs) == 1 && bs[0].Type == "ftyp" {
 			p := bs[0].Payload()
 			if len(p) >= 8 {
 				maj := string(p[0:4])
-				if len(maj) == 4 && !hasBrand(maj) {
-					brands = append(brands, maj)
-				}
+				addBrand(maj)
 				for off := 8; off+4 <= len(p); off += 4 {
-					cb := string(p[off : off+4])
-					if !hasBrand(cb) {
-						brands = append(brands, cb)
-					}
+					addBrand(string(p[off : off+4]))
 				}
 			}
 		}

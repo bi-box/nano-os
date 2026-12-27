@@ -1433,6 +1433,16 @@ async function parseDL() {
     const info = await api('/api/dl/parse', {method:'POST', body:{url}});
     lastDLInfo = info;
     const cover = (info.cover && /^https?:\/\//i.test(info.cover)) ? `<img src="${esc(info.cover)}" referrerpolicy="no-referrer" style="width:100%;border-radius:10px" alt="">` : '';
+    const hasAdvCodec = (info.options || []).some(o => o.kind === 'mux' && /(AV1|VP9)/i.test(o.codec || ''));
+    const codecBadge = o => {
+      if (o.kind === 'mux' || o.kind === 'prog') {
+        if (/(AV1|VP9)/i.test(o.codec || '')) return ' <span class="badge b-stopped" title="浏览器内置软解可直接预览；Windows 自带播放器缺解码器会黑屏仅音频，请用 VLC/PotPlayer 或装微软商店扩展">需 VLC/扩展</span>';
+        return ' <span class="badge b-success">全平台兼容</span>';
+      }
+      if (o.kind === 'vonly') return ' <span class="badge b-gray">无声纯视频</span>';
+      if (o.kind === 'aonly') return ' <span class="badge b-gray">纯音频</span>';
+      return '';
+    };
     el('dlResult').innerHTML = `
       <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
         <div style="width:200px;flex-shrink:0" class="hide-mobile">${cover}</div>
@@ -1440,12 +1450,13 @@ async function parseDL() {
           <h3 style="margin:0 0 6px">${esc(info.title)}</h3>
           <div class="muted">站点: ${esc(info.site)} · UP主: ${esc(info.uploader || '-')} · 时长: ${info.duration_sec ? Math.floor(info.duration_sec/60) + '分' + (info.duration_sec%60) + '秒' : '-'}</div>
           ${info.warning ? `<div class="warn-box">${esc(info.warning)}</div>` : ''}
+          ${hasAdvCodec ? `<div class="muted" style="margin-top:8px;font-size:12px">提示：带 <span class="badge b-success">全平台兼容</span> 的 H.264 档位已置顶，Windows / 手机自带播放器直接有画有声；2K/4K <span class="badge b-stopped">AV1 / VP9</span> 浏览器预览可看，下载本地需 VLC / PotPlayer 或安装系统解码扩展，否则可能黑屏仅音频。</div>` : ''}
         </div>
       </div>
       <div class="wrap-scroll" style="margin-top:14px"><table>
         <thead><tr><th>清晰度 / 格式</th><th>容器</th><th>预估大小</th><th>说明</th><th>操作</th></tr></thead>
         <tbody>${info.options.map(o => `<tr>
-          <td><strong>${esc(o.label)}</strong></td>
+          <td><strong>${esc(o.label)}</strong>${codecBadge(o)}</td>
           <td><code>.${esc(o.ext)}</code></td>
           <td class="muted">${o.size_bytes ? fmtBytes(o.size_bytes) : '未知'}</td>
           <td class="muted">${esc(o.note || '')}</td>
