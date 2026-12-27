@@ -1,60 +1,39 @@
-<div align="center">
+<p align="center">
+  <img src="assets/banner.jpg" alt="NanoOS — The 100 KB Personal Cloud" width="100%" />
+</p>
 
-<img src="assets/banner.jpg" alt="NanoOS — The 100 KB Personal Cloud" width="100%" />
-
-<br />
-
-<p>
+<p align="center">
   <a href="https://github.com/bi-box/nano-os/releases"><img src="https://img.shields.io/github/v/release/bi-box/nano-os?style=flat-square&color=18181b&labelColor=09090b&label=RELEASE" alt="Release" /></a>
   <a href="https://github.com/bi-box/nano-os/actions"><img src="https://img.shields.io/github/actions/workflow/status/bi-box/nano-os/ci.yml?style=flat-square&color=27272a&labelColor=09090b&label=BUILD" alt="Build" /></a>
   <img src="https://img.shields.io/badge/CORE-100%20KB-27272a?style=flat-square&labelColor=09090b" alt="Core size" />
   <img src="https://img.shields.io/badge/RAM-%3C%201%20MiB-27272a?style=flat-square&labelColor=09090b" alt="Idle RAM" />
-  <img src="https://img.shields.io/badge/GO%20DEPS-0-27272a?style=flat-square&labelColor=09090b" alt="Zero Go deps" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-27272a?style=flat-square&labelColor=09090b" alt="License" /></a>
 </p>
 
-# NanoOS — 100 KB 个人云
+<h1 align="center">NanoOS — 100 KB 个人云</h1>
 
-常驻 100 KB 静态 musl C 核心，待机 < 1 MiB 内存，0 第三方 Go 依赖。不依赖 Docker / Python / Node / FFmpeg。支持 Linux / Windows / Android。
+<p align="center">
+  常驻 100 KB 静态 musl C 核心，待机 &lt; 1 MiB 内存，0 第三方 Go 依赖。<br />
+  不依赖 Docker / Python / Node / FFmpeg，支持 Linux / Windows / Android。
+</p>
 
-<br />
-
-<p>
+<p align="center">
   <a href="#快速开始"><b>快速开始</b></a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
+  &nbsp;·&nbsp;
   <a href="#架构">架构</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
+  &nbsp;·&nbsp;
   <a href="#数据对比">数据对比</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
+  &nbsp;·&nbsp;
   <a href="#功能矩阵">功能矩阵</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
+  &nbsp;·&nbsp;
   <a href="#全部指令速查">指令速查</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp;
+  &nbsp;·&nbsp;
   <a href="#常见问题">FAQ</a>
 </p>
 
-</div>
-
----
-
-## 核心指标
-
-<table>
-  <tr align="center">
-    <td width="25%"><h1>100<small> KB</small></h1></td>
-    <td width="25%"><h1>&lt; 1<small> MiB</small></h1></td>
-    <td width="25%"><h1>0</h1></td>
-    <td width="25%"><h1>3</h1></td>
-  </tr>
-  <tr align="center">
-    <td><sub>常驻静态 musl C 核心</sub></td>
-    <td><sub>64 MiB 容器待机内存</sub></td>
-    <td><sub>第三方 Go 模块</sub></td>
-    <td><sub>原生操作系统覆盖</sub></td>
-  </tr>
-</table>
-
----
+<p align="center">
+  <img src="assets/stats.svg" alt="100 KB core · &lt;1 MiB idle RAM · 0 Go deps · 3 platforms" width="100%" />
+</p>
 
 ## 快速开始
 
@@ -106,15 +85,11 @@ make release
 
 </details>
 
-<br />
-
-<div align="center">
+<p align="center">
   <img src="assets/ui-preview.svg" alt="NanoOS Console" width="100%" />
   <br />
   <sub>极简 Launchpad · 深浅双主题 · <kbd>⌘K</kbd> 全局搜索 · Gzip 首屏 15 KB</sub>
-</div>
-
----
+</p>
 
 ## 架构
 
@@ -122,41 +97,55 @@ make release
 
 NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引擎按需启动，通过 `execve()` 在同一 PID 内切换，用 `NANO_LISTEN_FD` 继承监听 socket；闲置后自动回落到 C 核心。切换期间连接不中断，反代不报 502。
 
-<br />
-
-<div align="center">
+<p align="center">
   <img src="assets/architecture.svg" alt="NanoOS Dual-Core Architecture" width="100%" />
   <br />
   <sub>同 PID <code>execve()</code> 切换 · <code>NANO_LISTEN_FD</code> 继承监听 fd · 零断流</sub>
-</div>
+</p>
 
-<br />
+## 数据对比
 
-### 数据对比
-
-| | 传统 Docker 个人云 | **NanoOS** |
+| 指标 | 传统 Docker 个人云 | **NanoOS** |
 | :--- | :--- | :--- |
 | 常驻磁盘 | 400+ MB 镜像与依赖 | **100 KB 静态 C 核心** |
-| 待机内存 | 150 – 400 MB | **< 1 MiB** |
+| 待机内存 | 150 – 400 MB | **&lt; 1 MiB** |
 | 运行时依赖 | Docker / Python / Node / FFmpeg | **无** |
 | 模块切换 | 重启容器，反代 502 | **同 PID 切换，零断流** |
 | 最低运行内存 | 1 – 2 GB RAM | **64 MiB 无 Swap** |
 | 完整性校验 | 各发行包自行处理 | **安装包与双二进制三重 SHA-256 校验** |
 
-<br />
+## 设计取舍
 
-### 设计取舍
-
-| | |
-| :--- | :--- |
-| **常驻体积** | 静态 musl C 核心约 100 KB；只装基础模块时，磁盘上只有这一个文件。 |
-| **零断流切换** | `execve()` 同 PID 切换 + `NANO_LISTEN_FD` 继承监听端口；按需唤醒 Go 引擎，闲置回落。 |
-| **媒体引擎** | 不依赖 FFmpeg / yt-dlp；支持 B 站、YouTube 4K、抖音、Instagram、X、HLS (AES-128)，实时 fMP4 封装，直推 WebDAV / S3。 |
-| **依赖控制** | 0 第三方 Go 模块，纯标准库静态编译；不向 `/tmp` 写文件。 |
-| **模块管理** | 安装时勾选模块，随时增删；可设置内存上限，升级保留全部数据。 |
-| **平台支持** | Linux 服务器、Windows 免提权后台、Android 原生 APK / Termux。 |
-
----
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>常驻体积</b><br /><br />
+      静态 musl C 核心约 100 KB；只装基础模块时，磁盘上只有这一个文件。
+    </td>
+    <td width="33%" valign="top">
+      <b>零断流切换</b><br /><br />
+      <code>execve()</code> 同 PID 切换 + <code>NANO_LISTEN_FD</code> 继承监听端口；按需唤醒 Go 引擎，闲置回落。
+    </td>
+    <td width="33%" valign="top">
+      <b>媒体引擎</b><br /><br />
+      不依赖 FFmpeg / yt-dlp；支持 B 站、YouTube 4K、抖音、Instagram、X、HLS (AES-128)，直推 WebDAV / S3。
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <b>依赖控制</b><br /><br />
+      0 第三方 Go 模块，纯标准库静态编译；不向 <code>/tmp</code> 写文件。
+    </td>
+    <td width="33%" valign="top">
+      <b>模块管理</b><br /><br />
+      安装时勾选模块，随时增删；可设置内存上限，升级保留全部数据。
+    </td>
+    <td width="33%" valign="top">
+      <b>平台支持</b><br /><br />
+      Linux 服务器、Windows 免提权后台、Android 原生 APK / Termux。
+    </td>
+  </tr>
+</table>
 
 ## 功能矩阵
 
@@ -172,8 +161,6 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 | **按需 Go** | `3` | 密码保险柜 | AES-256-GCM 密码库、TOTP、阅后即焚加密便签 |
 | **按需 Go** | `4` | 运维与网络 | Uptime / TLS、DDNS、诊断 / 测速、S3 备份、`rtun` 隧道 |
 | **按需 Go** | `5` | 内容与插件 | RSS 阅读器、图片压缩工坊、Webhook、插件、Telegram Bot |
-
----
 
 ## 全部指令速查
 
@@ -193,8 +180,6 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 | `nos log` | 查看最近 40 行运行日志 |
 | `nos doctor` | 一键回收冷页缓存并检查 OOM 与磁盘 |
 | `nos uninstall` | 卸载 NanoOS（加 `--purge` 同步删除数据） |
-
----
 
 ## 常见问题
 
