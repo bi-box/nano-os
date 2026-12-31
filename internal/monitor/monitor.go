@@ -590,16 +590,18 @@ func RenderStatusHTML(w http.ResponseWriter, items []PublicEntry) {
 	var b strings.Builder
 	b.Grow(1024 + len(items)*420)
 	b.WriteString(`<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="60"><title>服务运行状态 - NanoEngine Monitor</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="refresh" content="60"><title>服务运行状态 · NanoOS</title>
 <style>
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f6f8fa;color:#1f2328;margin:0;padding:32px 16px}
-.wrap{max-width:760px;margin:0 auto}h1{font-size:22px;margin:0 0 6px}.sub{color:#656d76;font-size:13px;margin-bottom:22px}
-.card{background:#fff;border:1px solid #d1d9e0;border-radius:10px;padding:16px 20px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
-.name{font-weight:600;font-size:16px}.meta{font-size:12px;color:#656d76;margin-top:4px}
-.badge{padding:4px 12px;border-radius:999px;font-size:13px;font-weight:600;color:#fff}
-.up{background:#1a7f37}.down{background:#cf222e}.unknown{background:#bf8700}
-.foot{font-size:12px;color:#656d76;margin-top:20px;text-align:center}
+:root{--bg:#09090b;--card:#111114;--bd:rgba(255,255,255,.08);--tx:#f4f4f6;--mu:#8e909c;--ok:#10b981;--err:#f43f5e;--warn:#f59e0b}
+@media(prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#ffffff;--bd:rgba(9,9,11,.08);--tx:#09090b;--mu:#5c5f6b;--ok:#059669;--err:#e11d48;--warn:#d97706}}
+*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;background:var(--bg);color:var(--tx);margin:0;padding:32px 16px 56px;-webkit-font-smoothing:antialiased}
+.wrap{max-width:740px;margin:0 auto}h1{font-size:24px;font-weight:700;letter-spacing:-.03em;margin:0 0 6px}.sub{color:var(--mu);font-size:13.5px;margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:16px 20px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+.name{font-weight:620;font-size:15px}.meta{font-size:13px;color:var(--mu);margin-top:4px;font-variant-numeric:tabular-nums}
+.badge{padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid transparent}
+.up{background:rgba(16,185,129,.12);color:var(--ok);border-color:rgba(16,185,129,.26)}.down{background:rgba(244,63,94,.12);color:var(--err);border-color:rgba(244,63,94,.26)}.unknown{background:rgba(245,158,11,.12);color:var(--warn);border-color:rgba(245,158,11,.26)}
+.foot{font-size:13px;color:var(--mu);margin-top:28px;text-align:center}
 </style></head><body><div class="wrap">
 <h1>服务运行状态</h1><div class="sub">每 60 秒自动刷新 · 统计窗口：近 24 小时</div>
 `)

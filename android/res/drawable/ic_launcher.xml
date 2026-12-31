@@ -4,13 +4,42 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Obsidian rounded plate -->
     <path
-        android:fillColor="#0f172a"
+        android:fillColor="#09090b"
         android:pathData="M24,6h60c9.94,0 18,8.06 18,18v60c0,9.94 -8.06,18 -18,18H24C14.06,102 6,93.94 6,84V24C6,14.06 14.06,6 24,6z" />
     <path
-        android:fillColor="#10b981"
-        android:pathData="M30,78V30h11l26,33V30h11v48H67L41,45v33H30z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#27272a"
+        android:strokeWidth="1.5"
+        android:pathData="M24,6.75h60c9.53,0 17.25,7.72 17.25,17.25v60c0,9.53 -7.72,17.25 -17.25,17.25H24C14.47,101.25 6.75,93.53 6.75,84V24C6.75,14.47 14.47,6.75 24,6.75z" />
+    <!-- Inner graphene lattice axes -->
     <path
-        android:fillColor="#38bdf8"
-        android:pathData="M73,24m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+        android:fillColor="#00000000"
+        android:strokeColor="#52525b"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M54,26L54,82 M29.8,40L78.2,68 M78.2,40L29.8,68" />
+    <!-- Primary graphene hexagon ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#f4f4f5"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:pathData="M54,26L78.2,40L78.2,68L54,82L29.8,68L29.8,40Z" />
+    <!-- Vertex nodes -->
+    <path
+        android:fillColor="#09090b"
+        android:strokeColor="#f4f4f5"
+        android:strokeWidth="2.4"
+        android:pathData="M54,26m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0 M78.2,40m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0 M78.2,68m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0 M54,82m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0 M29.8,68m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0 M29.8,40m-3.6,0a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0" />
+    <!-- Central nano core -->
+    <path
+        android:fillColor="#09090b"
+        android:strokeColor="#a1a1aa"
+        android:strokeWidth="1.8"
+        android:pathData="M54,54m-9.5,0a9.5,9.5 0,1 1,19 0a9.5,9.5 0,1 1,-19 0" />
+    <path
+        android:fillColor="#f4f4f5"
+        android:pathData="M54,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
 </vector>
