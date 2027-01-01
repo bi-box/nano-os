@@ -26,7 +26,7 @@ jobs:
         run: |
           go run scripts/build.go --test --release
           VER="${GITHUB_REF_NAME#v}"
-          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="0.4.18"; fi
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="0.4.19"; fi
           bash scripts/build_apk.sh build/dist/NanoOS-android-arm64.apk "$VER"
           (cd build/dist && sha256sum NanoOS-android-arm64.apk >> SHA256SUMS)
           ls -lh build/dist/

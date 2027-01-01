@@ -12,7 +12,11 @@
 </p>
 
 <p align="center">
-  100 KB 静态 musl C 核心 · &lt; 1 MiB 待机内存 · 0 第三方 Go 依赖<br />
+  <b>简体中文</b> &nbsp;·&nbsp; <a href="README_EN.md">English</a>
+</p>
+
+<p align="center">
+  100 KB 静态 musl C 核心 · &lt; 1 MiB 待机内存 · 0 第三方 Go 依赖 · 全栈中英双语<br />
   Linux / Windows / Android · 无 Docker / Python / Node / FFmpeg
 </p>
 
@@ -206,6 +210,7 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 | `nos log` | 查看最近 40 行运行日志 |
 | `nos doctor` | 一键回收冷页缓存并检查 OOM 与磁盘 |
 | `nos uninstall` | 卸载 NanoOS（加 `--purge` 同步删除数据） |
+| `nano lang en` / `zh` / `auto` | 切换全系统语言（同步网页、C 核心、Go 接口、CLI、Bot 与状态页） |
 
 </details>
 
@@ -214,6 +219,11 @@ NanoOS 常驻层是 100 KB 静态 musl C 核心，无 GC、无运行时。Go 引
 <details>
 <summary><b>为什么控制命令叫 <code>nos</code> 而不是 <code>nano</code>？</b></summary>
 <p>避免与系统自带的 <code>nano</code> 文本编辑器冲突，统一使用 3 字母 <code>nos</code>（<b>N</b>ano<b>OS</b>）。</p>
+</details>
+
+<details>
+<summary><b>如何切换中英文？</b></summary>
+<p>在登录页、侧边栏、移动端顶栏、<kbd>⌘K</kbd> 命令面板点击 <b>EN / 中文</b>，或在「工具与设置 → 系统语言」中修改；也可执行 <code>nano lang en</code> 或在 Telegram Bot 发送 <code>/lang en</code>。Android 版默认跟随系统语言并与网页实时同步。</p>
 </details>
 
 <details>

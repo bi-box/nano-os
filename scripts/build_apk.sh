@@ -7,7 +7,7 @@
 set -euo pipefail
 
 OUT_APK="${1:-build/dist/NanoOS-android-arm64.apk}"
-VER_NAME="${2:-0.4.18}"
+VER_NAME="${2:-0.4.19}"
 VER_CODE="$(echo "$VER_NAME" | awk -F. '{printf "%d", ($1*10000)+($2*100)+$3}')"
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
