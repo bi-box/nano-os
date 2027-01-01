@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"nano/internal/core"
 	"nano/internal/dl"
+	"nano/internal/i18n"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,17 +23,42 @@ func (s *Server) downloader() *dl.Service {
 	return d
 }
 
+func localizeDLInfo(lang string, info *dl.MediaInfo) *dl.MediaInfo {
+	if info == nil || !i18n.IsEN(lang) {
+		return info
+	}
+	cp := *info
+	cp.Title = i18n.Translate(lang, cp.Title)
+	cp.Warning = i18n.Translate(lang, cp.Warning)
+	if len(info.Options) > 0 {
+		cp.Options = make([]dl.Option, len(info.Options))
+		for i, o := range info.Options {
+			o.Label = i18n.Translate(lang, o.Label)
+			o.Note = i18n.Translate(lang, o.Note)
+			cp.Options[i] = o
+		}
+	}
+	return &cp
+}
+
 func (s *Server) parseVideoText(ctx context.Context, rawURL string) (string, error) {
+	lang := s.serverLang()
+	en := i18n.IsEN(lang)
 	d := s.downloader()
 	if d == nil {
-		return "", errors.New("媒体解析服务未初始化")
+		return "", errors.New(i18n.Pick(lang, "媒体解析服务未初始化", "Media parser service not initialized"))
 	}
 	info, err := d.Parse(ctx, rawURL)
 	if err != nil {
-		return "", err
+		return "", errors.New(i18n.Translate(lang, err.Error()))
 	}
+	info = localizeDLInfo(lang, info)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "《%s》\n时长 %ds | %s\n", info.Title, info.DurationSec, info.Site)
+	if en {
+		fmt.Fprintf(&sb, "\"%s\"\nDuration %ds | %s\n", info.Title, info.DurationSec, info.Site)
+	} else {
+		fmt.Fprintf(&sb, "《%s》\n时长 %ds | %s\n", info.Title, info.DurationSec, info.Site)
+	}
 	limit := len(info.Options)
 	if limit > 12 {
 		limit = 12
@@ -46,9 +72,17 @@ func (s *Server) parseVideoText(ctx context.Context, rawURL string) (string, err
 		fmt.Fprintf(&sb, "• %s → %s%s\n", o.ID, o.Label, sz)
 	}
 	if info.Warning != "" {
-		fmt.Fprintf(&sb, "注意：%s\n", info.Warning)
+		if en {
+			fmt.Fprintf(&sb, "Note: %s\n", info.Warning)
+		} else {
+			fmt.Fprintf(&sb, "注意：%s\n", info.Warning)
+		}
 	}
-	sb.WriteString("后台下载：/save " + rawURL + " <选项ID>")
+	if en {
+		sb.WriteString("Background download: /save " + rawURL + " <option_id>")
+	} else {
+		sb.WriteString("后台下载：/save " + rawURL + " <选项ID>")
+	}
 	return sb.String(), nil
 }
 
@@ -67,7 +101,7 @@ func (s *Server) handleDLParse(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, info)
+	writeJSON(w, http.StatusOK, localizeDLInfo(s.reqLang(r), info))
 }
 
 func (s *Server) handleDLParseGet(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +117,7 @@ func (s *Server) handleDLParseGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, info)
+	writeJSON(w, http.StatusOK, localizeDLInfo(s.reqLang(r), info))
 }
 
 func (s *Server) handleDLStream(w http.ResponseWriter, r *http.Request) {

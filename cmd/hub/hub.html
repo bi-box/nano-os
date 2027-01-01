@@ -36,6 +36,7 @@ a{color:inherit;text-decoration:none}
 
 /* Login */
 #loginWrap{position:fixed;inset:0;display:grid;place-items:center;padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));z-index:80}
+.login-tools{position:fixed;top:calc(16px + env(safe-area-inset-top));right:16px;display:flex;gap:8px;z-index:85}
 #login{width:100%;max-width:368px;background:var(--surf);border:1px solid var(--bd);border-radius:24px;padding:34px 28px 28px;box-shadow:var(--hi),0 28px 70px -22px rgba(0,0,0,.55);text-align:center;animation:up .22s var(--ease)}
 .mark{width:34px;height:34px;border-radius:10px;display:inline-grid;place-items:center;background:linear-gradient(145deg,#111827,#07080d);color:#f8fafc;border:1px solid rgba(255,255,255,.16);box-shadow:0 4px 14px -4px rgba(37,99,235,.32);flex-shrink:0}
 .mark svg{width:20px;height:20px}
@@ -58,6 +59,8 @@ a{color:inherit;text-decoration:none}
 .ibtn{width:36px;height:36px;padding:0;border-radius:99px;display:grid;place-items:center;background:var(--surf);border:1px solid var(--bd);color:var(--tx2);box-shadow:var(--hi)}
 .ibtn:hover{background:var(--surf2);border-color:var(--bd2);color:var(--tx);transform:none}
 .ibtn svg{width:16px;height:16px}
+.lbtn{height:36px;padding:0 11px;border-radius:99px;background:var(--surf);border:1px solid var(--bd);color:var(--tx2);font-size:12.5px;font-weight:600;box-shadow:var(--hi)}
+.lbtn:hover{background:var(--surf2);border-color:var(--bd2);color:var(--tx);transform:none}
 .kbtn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:99px;background:var(--surf);border:1px solid var(--bd);color:var(--tx2);font-size:13px;font-weight:500;box-shadow:var(--hi)}
 .kbtn svg{display:none}
 .kbtn:hover{border-color:var(--bd2);color:var(--tx);transform:none}
@@ -197,13 +200,19 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
 
 <div id="toastBox"></div>
 
-<div id="loginWrap" class="hidden"><form id="login" onsubmit="return false">
-  <div class="mark" style="width:54px;height:54px;border-radius:16px"><svg viewBox="0 0 128 128" style="width:34px;height:34px" fill="none"><circle cx="64" cy="64" r="46" stroke="#334155" stroke-width="2" stroke-dasharray="3 6"/><g stroke="#475569" stroke-width="2.4"><line x1="64" y1="28" x2="64" y2="100"/><line x1="32.8" y1="46" x2="95.2" y2="82"/><line x1="95.2" y1="46" x2="32.8" y2="82"/></g><polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#38bdf8" stroke-width="5.5" stroke-linejoin="round"/><circle cx="64" cy="64" r="10" fill="#f8fafc"/></svg></div>
-  <h1>NanoOS</h1><p>输入管理员密码解锁控制台</p>
-  <input id="pw" type="password" placeholder="管理员密码" autocomplete="current-password" autofocus>
-  <button id="lbtn" class="pri" style="width:100%;min-height:46px;border-radius:13px;font-size:15px">解锁控制台</button>
-  <div class="err" id="lerr"></div>
-</form></div>
+<div id="loginWrap" class="hidden">
+  <div class="login-tools">
+    <button type="button" class="lbtn lang-btn" onclick="toggleLang()" data-i18n-title="switch_lang">EN</button>
+    <button type="button" class="ibtn" onclick="toggleTheme()" data-i18n-title="switch_theme"><svg class="th-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+  </div>
+  <form id="login" onsubmit="return false">
+    <div class="mark" style="width:54px;height:54px;border-radius:16px"><svg viewBox="0 0 128 128" style="width:34px;height:34px" fill="none"><circle cx="64" cy="64" r="46" stroke="#334155" stroke-width="2" stroke-dasharray="3 6"/><g stroke="#475569" stroke-width="2.4"><line x1="64" y1="28" x2="64" y2="100"/><line x1="32.8" y1="46" x2="95.2" y2="82"/><line x1="95.2" y1="46" x2="32.8" y2="82"/></g><polygon points="64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46" stroke="#38bdf8" stroke-width="5.5" stroke-linejoin="round"/><circle cx="64" cy="64" r="10" fill="#f8fafc"/></svg></div>
+    <h1>NanoOS</h1><p data-i18n="login_sub">输入管理员密码解锁控制台</p>
+    <input id="pw" type="password" data-i18n-ph="admin_pw" placeholder="管理员密码" autocomplete="current-password" autofocus>
+    <button id="lbtn" class="pri" style="width:100%;min-height:46px;border-radius:13px;font-size:15px" data-i18n="unlock">解锁控制台</button>
+    <div class="err" id="lerr"></div>
+  </form>
+</div>
 
 <div id="app" class="hidden">
   <header class="top"><div class="top-in">
@@ -212,10 +221,11 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
       <span>NanoOS</span><span class="crumb" id="crumb"></span>
     </div>
     <div class="top-r">
-      <button class="stat-pill num" onclick="nav('sys')" title="查看系统详情"><i class="dot"></i><span id="tMem">-</span></button>
-      <button class="kbtn" onclick="openCmd()" title="命令面板" aria-label="快速搜索"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><span class="mono ktxt">⌘K</span></button>
-      <button class="ibtn" onclick="toggleTheme()" id="thBtn" title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
-      <button class="ibtn" onclick="logout()" title="退出"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
+      <button class="stat-pill num" onclick="nav('sys')" data-i18n-title="view_sys"><i class="dot"></i><span id="tMem">-</span></button>
+      <button class="kbtn" onclick="openCmd()" data-i18n-title="cmd_palette" data-i18n-aria="quick_search"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg><span class="mono ktxt">⌘K</span></button>
+      <button class="lbtn lang-btn" onclick="toggleLang()" data-i18n-title="switch_lang">EN</button>
+      <button class="ibtn" onclick="toggleTheme()" id="thBtn" data-i18n-title="switch_theme"><svg class="th-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+      <button class="ibtn" onclick="logout()" data-i18n-title="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
     </div>
   </div></header>
 
@@ -224,46 +234,46 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
       <div class="hero" onclick="nav('sys')">
         <div class="h-main">
           <div class="val" id="hMem">-</div>
-          <div class="sub"><span id="hScope">容器内存</span> · <span id="hMax">-</span></div>
+          <div class="sub"><span id="hScope" data-i18n="container_mem">容器内存</span> · <span id="hMax">-</span></div>
           <div class="h-bar"><i id="hBar" style="width:2%"></i></div>
         </div>
         <div class="h-nums">
           <div class="hn"><div class="k">CPU</div><div class="v" id="hCpu">-</div></div>
-          <div class="hn"><div class="k">可用磁盘</div><div class="v" id="hDisk">-</div></div>
-          <div class="hn"><div class="k">运行时间</div><div class="v" id="hUp">-</div></div>
+          <div class="hn"><div class="k" data-i18n="disk_free">可用磁盘</div><div class="v" id="hDisk">-</div></div>
+          <div class="hn"><div class="k" data-i18n="uptime">运行时间</div><div class="v" id="hUp">-</div></div>
         </div>
         <div class="h-spark"><svg id="sparkSvg" viewBox="0 0 220 60" preserveAspectRatio="none"></svg></div>
       </div>
 
-      <div class="sec-row" id="lblC"><h2 class="sec-h">常驻工作区</h2><span class="sec-sub">C 原生 · 0ms 直达</span></div>
+      <div class="sec-row" id="lblC"><h2 class="sec-h" data-i18n="sec_c">常驻工作区</h2><span class="sec-sub" data-i18n="sec_c_sub">C 原生 · 0ms 直达</span></div>
       <div class="dock" id="dockC"></div>
 
-      <div class="sec-row" id="lblG"><h2 class="sec-h">扩展引擎</h2><span class="sec-sub">按需唤醒 · 闲置自动休眠</span></div>
+      <div class="sec-row" id="lblG"><h2 class="sec-h" data-i18n="sec_g">扩展引擎</h2><span class="sec-sub" data-i18n="sec_g_sub">按需唤醒 · 闲置自动休眠</span></div>
       <div class="dock-go" id="dockG"></div>
 
       <div class="foot-links">
-        <a href="/status" target="_blank">公开状态页 ↗</a>
-        <a id="hSite" class="hidden" href="/site/" target="_blank">静态博客 ↗</a>
-        <a href="javascript:void(0)" onclick="openCmd()">快速搜索 (⌘K)</a>
+        <a href="/status" target="_blank" data-i18n="link_status">公开状态页 ↗</a>
+        <a id="hSite" class="hidden" href="/site/" target="_blank" data-i18n="link_site">静态博客 ↗</a>
+        <a href="javascript:void(0)" onclick="openCmd()" data-i18n="link_search">快速搜索 (⌘K)</a>
       </div>
     </section>
 
     <section id="v-sys" class="view hidden">
       <div class="vh">
-        <div class="vh-l"><button class="back" onclick="nav('home')" aria-label="返回">←</button><h1>系统</h1></div>
-        <div class="seg"><button class="on" onclick="sysTab(0,this)">进程</button><button onclick="sysTab(1,this)">内存细项</button><button onclick="sysTab(2,this)">日志</button></div>
+        <div class="vh-l"><button class="back" onclick="nav('home')" data-i18n-aria="back">←</button><h1 data-i18n="sys_h">系统</h1></div>
+        <div class="seg"><button class="on" onclick="sysTab(0,this)" data-i18n="tab_procs">进程</button><button onclick="sysTab(1,this)" data-i18n="tab_mem">内存细项</button><button onclick="sysTab(2,this)" data-i18n="tab_logs">日志</button></div>
       </div>
       <div class="g3">
-        <div class="card"><div class="k-lbl" id="sMemLabel">内存</div><div class="k-val" id="sMem">-</div><div class="k-sub" id="sRss">-</div><div class="meter"><i id="sBar"></i></div></div>
-        <div class="card"><div class="k-lbl">CPU · 负载</div><div class="k-val" id="sCpu">-</div><div class="k-sub" id="sLoad">-</div></div>
-        <div class="card"><div class="k-lbl">磁盘 · 流量</div><div class="k-val" id="sDisk">-</div><div class="k-sub" id="sNet">-</div></div>
+        <div class="card"><div class="k-lbl" id="sMemLabel" data-i18n="memory">内存</div><div class="k-val" id="sMem">-</div><div class="k-sub" id="sRss">-</div><div class="meter"><i id="sBar"></i></div></div>
+        <div class="card"><div class="k-lbl" data-i18n="cpu_load">CPU · 负载</div><div class="k-val" id="sCpu">-</div><div class="k-sub" id="sLoad">-</div></div>
+        <div class="card"><div class="k-lbl" data-i18n="disk_net">磁盘 · 流量</div><div class="k-val" id="sDisk">-</div><div class="k-sub" id="sNet">-</div></div>
       </div>
       <div id="st0" class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:12px">
-          <input id="pFilter" placeholder="筛选进程或 PID…" style="flex:1;max-width:260px" oninput="renderProcs()">
-          <button class="sm" onclick="loadProcs()">刷新</button>
+          <input id="pFilter" data-i18n-ph="filter_proc" placeholder="筛选进程或 PID…" style="flex:1;max-width:260px" oninput="renderProcs()">
+          <button class="sm" onclick="loadProcs()" data-i18n="refresh">刷新</button>
         </div>
-        <div style="overflow-x:auto"><table><thead><tr><th>PID</th><th>RSS</th><th>命令行</th><th></th></tr></thead><tbody id="pBody"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th>PID</th><th>RSS</th><th data-i18n="col_cmd">命令行</th><th></th></tr></thead><tbody id="pBody"></tbody></table></div>
       </div>
       <div id="st1" class="card hidden">
         <div class="stack" id="mStack"></div>
@@ -271,75 +281,75 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
         <div id="mDetail"></div>
       </div>
       <div id="st2" class="card hidden">
-        <div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="sm" onclick="loadLog()">刷新</button></div>
-        <pre class="term" id="logPre">加载中…</pre>
+        <div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="sm" onclick="loadLog()" data-i18n="refresh">刷新</button></div>
+        <pre class="term" id="logPre">...</pre>
       </div>
     </section>
 
     <section id="v-files" class="view hidden">
       <div class="vh">
-        <div class="vh-l"><button class="back" onclick="nav('home')" aria-label="返回">←</button><h1>文件</h1><span class="mono" style="color:var(--mu);font-size:13px" id="curPath">/</span></div>
+        <div class="vh-l"><button class="back" onclick="nav('home')" data-i18n-aria="back">←</button><h1 data-i18n="files_h">文件</h1><span class="mono" style="color:var(--mu);font-size:13px" id="curPath">/</span></div>
         <div class="row">
           <input type="file" id="upFile" class="hidden" onchange="uploadFiles(this.files)">
-          <button class="pri sm" onclick="$('upFile').click()">上传</button>
-          <button class="sm" onclick="mkDir()">+ 目录</button>
-          <button class="sm" onclick="newText()">+ 文件</button>
+          <button class="pri sm" onclick="$('upFile').click()" data-i18n="upload">上传</button>
+          <button class="sm" onclick="mkDir()" data-i18n="new_dir">+ 目录</button>
+          <button class="sm" onclick="newText()" data-i18n="new_file">+ 文件</button>
         </div>
       </div>
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:14px">
-          <div class="seg"><button onclick="goDir('')">根</button><button onclick="goDir('scripts')">scripts</button><button onclick="goDir('downloads')">downloads</button><button onclick="goDir('site')">site</button><button onclick="goDir('drops')">drops</button></div>
+          <div class="seg"><button onclick="goDir('')" data-i18n="root_dir">根</button><button onclick="goDir('scripts')">scripts</button><button onclick="goDir('downloads')">downloads</button><button onclick="goDir('site')">site</button><button onclick="goDir('drops')">drops</button></div>
           <span class="mono" style="font-size:12.5px;color:var(--mu)" id="upStat"></span>
         </div>
-        <div id="dz" style="overflow-x:auto"><table><thead><tr><th>名称</th><th>大小</th><th></th></tr></thead><tbody id="fmBody"></tbody></table></div>
+        <div id="dz" style="overflow-x:auto"><table><thead><tr><th data-i18n="col_name">名称</th><th data-i18n="col_size">大小</th><th></th></tr></thead><tbody id="fmBody"></tbody></table></div>
       </div>
     </section>
 
     <section id="v-shell" class="view hidden">
       <div class="vh">
-        <div class="vh-l"><button class="back" onclick="nav('home')" aria-label="返回">←</button><h1>终端</h1></div>
+        <div class="vh-l"><button class="back" onclick="nav('home')" data-i18n-aria="back">←</button><h1 data-i18n="shell_h">终端</h1></div>
         <div class="row">
-          <button class="sm" onclick="runQuick('uname -a; df -h /')">概览</button>
-          <button class="sm" onclick="runQuick('ls -lh /opt/nano/nano*')">体积</button>
-          <button class="sm" onclick="$('shOut').textContent=''">清屏</button>
+          <button class="sm" onclick="runQuick('uname -a; df -h /')" data-i18n="sh_overview">概览</button>
+          <button class="sm" onclick="runQuick('ls -lh /opt/nano/nano*')" data-i18n="sh_size">体积</button>
+          <button class="sm" onclick="$('shOut').textContent=''" data-i18n="clear">清屏</button>
         </div>
       </div>
       <div class="card" style="padding:16px">
         <pre class="term" id="shOut">$ ready
 </pre>
         <div class="row" style="margin-top:12px">
-          <input id="shCwd" style="width:150px;flex:0 1 150px" value="/opt/nano/data" placeholder="目录">
-          <input id="shCmd" class="col mono" placeholder="输入命令回车执行（↑↓ 历史）" onkeydown="shKey(event)">
-          <button class="pri" id="shBtn" onclick="runSh()">运行</button>
+          <input id="shCwd" style="width:150px;flex:0 1 150px" value="/opt/nano/data" data-i18n-ph="dir_ph" placeholder="目录">
+          <input id="shCmd" class="col mono" data-i18n-ph="sh_cmd_ph" placeholder="输入命令回车执行（↑↓ 历史）" onkeydown="shKey(event)">
+          <button class="pri" id="shBtn" onclick="runSh()" data-i18n="run">运行</button>
         </div>
       </div>
     </section>
 
     <section id="v-publish" class="view hidden">
       <div class="vh">
-        <div class="vh-l"><button class="back" onclick="nav('home')" aria-label="返回">←</button><h1>短链与博客</h1></div>
-        <div class="seg"><button class="on" onclick="pubTab(0,this)">短链接</button><button onclick="pubTab(1,this)">静态博客</button></div>
+        <div class="vh-l"><button class="back" onclick="nav('home')" data-i18n-aria="back">←</button><h1 data-i18n="pub_h">短链与博客</h1></div>
+        <div class="seg"><button class="on" onclick="pubTab(0,this)" data-i18n="tab_sl">短链接</button><button onclick="pubTab(1,this)" data-i18n="tab_blog">静态博客</button></div>
       </div>
       <div id="pt0" class="card">
         <div class="row" style="margin-bottom:14px">
           <input id="slUrl" class="col" placeholder="https://...">
-          <input id="slCode" style="flex:0 1 120px" placeholder="短码（可选）">
-          <select id="slTTL" style="flex:0 1 104px"><option value="0">永久</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="604800">7 天</option></select>
-          <button class="pri" onclick="addSL()">创建</button>
+          <input id="slCode" style="flex:0 1 120px" data-i18n-ph="sl_code_ph" placeholder="短码（可选）">
+          <select id="slTTL" style="flex:0 1 114px"><option value="0" data-i18n="ttl_0">永久</option><option value="3600" data-i18n="ttl_1h">1 小时</option><option value="86400" data-i18n="ttl_24h">24 小时</option><option value="604800" data-i18n="ttl_7d">7 天</option></select>
+          <button class="pri" onclick="addSL()" data-i18n="create">创建</button>
         </div>
-        <div style="overflow-x:auto"><table><thead><tr><th>短链</th><th>目标</th><th></th></tr></thead><tbody id="slBody"></tbody></table></div>
+        <div style="overflow-x:auto"><table><thead><tr><th data-i18n="col_sl">短链</th><th data-i18n="col_target">目标</th><th></th></tr></thead><tbody id="slBody"></tbody></table></div>
       </div>
       <div id="pt1" class="card hidden">
         <div class="row" style="margin-bottom:12px">
-          <input id="slug" placeholder="文章 slug" style="flex:1;min-width:140px;max-width:200px">
-          <button class="pri sm" onclick="pubPost()">发布</button>
-          <a class="btn sm" href="/site/" target="_blank">访问站点 ↗</a>
+          <input id="slug" data-i18n-ph="slug_ph" placeholder="文章 slug" style="flex:1;min-width:140px;max-width:200px">
+          <button class="pri sm" onclick="pubPost()" data-i18n="publish">发布</button>
+          <a class="btn sm" href="/site/" target="_blank" data-i18n="visit_site">访问站点 ↗</a>
           <div id="postList" class="row"></div>
         </div>
         <div class="row" style="align-items:stretch">
           <div class="col"><textarea id="mdIn" rows="11" oninput="renderPrev()"># Hello NanoOS
 
-简洁、极速、零开销。</textarea></div>
+Clean, fast, zero-overhead.</textarea></div>
           <div class="col"><div id="mdPrev" class="prev"></div></div>
         </div>
       </div>
@@ -347,28 +357,28 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
 
     <section id="v-net" class="view hidden">
       <div class="vh">
-        <div class="vh-l"><button class="back" onclick="nav('home')" aria-label="返回">←</button><h1>网络与工具</h1></div>
-        <div class="seg"><button class="on" onclick="netTab(0,this)">TCP 探针</button><button onclick="netTab(1,this)">编解码</button></div>
+        <div class="vh-l"><button class="back" onclick="nav('home')" data-i18n-aria="back">←</button><h1 data-i18n="net_h">网络与工具</h1></div>
+        <div class="seg"><button class="on" onclick="netTab(0,this)" data-i18n="tab_probe">TCP 探针</button><button onclick="netTab(1,this)" data-i18n="tab_kit">编解码</button></div>
       </div>
       <div id="nt0" class="card">
         <div class="row" style="margin-bottom:14px">
-          <input id="prHost" class="col" value="1.1.1.1" placeholder="域名或 IP">
+          <input id="prHost" class="col" value="1.1.1.1" data-i18n-ph="host_ph" placeholder="域名或 IP">
           <input id="prPort" type="number" value="443" style="width:96px">
-          <button class="pri" onclick="runProbe()">探测</button>
+          <button class="pri" onclick="runProbe()" data-i18n="probe">探测</button>
         </div>
         <div id="prRes" class="pills"></div>
       </div>
       <div id="nt1" class="card hidden">
         <div class="row" style="margin-bottom:12px">
-          <button class="sm" onclick="kit('b64e')">Base64 编</button><button class="sm" onclick="kit('b64d')">Base64 解</button>
-          <button class="sm" onclick="kit('urle')">URL 编</button><button class="sm" onclick="kit('urld')">URL 解</button>
+          <button class="sm" onclick="kit('b64e')" data-i18n="k_b64e">Base64 编</button><button class="sm" onclick="kit('b64d')" data-i18n="k_b64d">Base64 解</button>
+          <button class="sm" onclick="kit('urle')" data-i18n="k_urle">URL 编</button><button class="sm" onclick="kit('urld')" data-i18n="k_urld">URL 解</button>
           <button class="sm" onclick="kit('json')">JSON</button><button class="sm" onclick="kit('jwt')">JWT</button>
-          <button class="sm" onclick="kit('sha')">SHA-256</button><button class="sm" onclick="kit('ts')">时间戳</button>
-          <button class="sm pri" onclick="kit('pw')">强密码</button>
+          <button class="sm" onclick="kit('sha')">SHA-256</button><button class="sm" onclick="kit('ts')" data-i18n="k_ts">时间戳</button>
+          <button class="sm pri" onclick="kit('pw')" data-i18n="k_pw">强密码</button>
         </div>
         <div class="row" style="align-items:stretch">
-          <div class="col"><textarea id="kIn" rows="8" placeholder="输入内容…"></textarea></div>
-          <div class="col"><textarea id="kOut" rows="8" readonly placeholder="输出结果…"></textarea></div>
+          <div class="col"><textarea id="kIn" rows="8" data-i18n-ph="k_in_ph" placeholder="输入内容…"></textarea></div>
+          <div class="col"><textarea id="kOut" rows="8" readonly data-i18n-ph="k_out_ph" placeholder="输出结果…"></textarea></div>
         </div>
       </div>
     </section>
@@ -377,25 +387,143 @@ pre.term{background:#090b10;color:#e2e8f0;border:1px solid var(--bd);border-radi
 
 <div id="edBg" class="ov hidden" onclick="if(event.target===this)$('edBg').classList.add('hidden')">
   <div class="ed-box">
-    <div class="row" style="justify-content:space-between;margin-bottom:12px"><strong class="mono" id="edTitle"></strong><div class="row"><button class="pri sm" onclick="saveEd()">保存</button><button class="sm" onclick="$('edBg').classList.add('hidden')">关闭</button></div></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px"><strong class="mono" id="edTitle"></strong><div class="row"><button class="pri sm" onclick="saveEd()" data-i18n="save">保存</button><button class="sm" onclick="$('edBg').classList.add('hidden')" data-i18n="close">关闭</button></div></div>
     <textarea id="edText" rows="16" spellcheck="false"></textarea>
   </div>
 </div>
-<div id="cmdBg" class="ov hidden" onclick="if(event.target===this)closeCmd()"><div id="cmdBox"><input id="cmdIn" placeholder="跳转面板或执行操作…" oninput="renderCmd()" onkeydown="cmdKey(event)"><div id="cmdList"></div></div></div>
-<div id="busyBg" class="ov hidden"><div class="busy-card"><div class="spin"></div><div id="busyTxt" style="font-weight:600">正在切换…</div></div></div>
+<div id="cmdBg" class="ov hidden" onclick="if(event.target===this)closeCmd()"><div id="cmdBox"><input id="cmdIn" data-i18n-ph="cmd_ph" placeholder="跳转面板或执行操作…" oninput="renderCmd()" onkeydown="cmdKey(event)"><div id="cmdList"></div></div></div>
+<div id="busyBg" class="ov hidden"><div class="busy-card"><div class="spin"></div><div id="busyTxt" style="font-weight:600" data-i18n="switching">正在切换…</div></div></div>
 
 <script>
 const $=id=>document.getElementById(id);
 const fmt=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
 const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(m,err){const d=document.createElement('div');d.className='toast'+(err?' err':'');d.textContent=m;$('toastBox').appendChild(d);setTimeout(()=>d.remove(),err?4500:2400)}
+
+/* --- Bilingual i18n (zh / en) --- */
+const I18N={
+  zh:{
+    login_sub:'输入管理员密码解锁控制台',admin_pw:'管理员密码',unlock:'解锁控制台',
+    view_sys:'查看系统详情',cmd_palette:'命令面板',quick_search:'快速搜索',switch_theme:'切换主题',switch_lang:'Switch to English',logout:'退出',
+    container_mem:'容器内存',nano_mem:'NanoOS 内存',disk_free:'可用磁盘',uptime:'运行时间',
+    sec_c:'常驻工作区',sec_c_sub:'C 原生 · 0ms 直达',sec_g:'扩展引擎',sec_g_sub:'按需唤醒 · 闲置自动休眠',
+    link_status:'公开状态页 ↗',link_site:'静态博客 ↗',link_search:'快速搜索 (⌘K)',
+    back:'返回',sys_h:'系统',tab_procs:'进程',tab_mem:'内存细项',tab_logs:'日志',
+    memory:'内存',cpu_load:'CPU · 负载',disk_net:'磁盘 · 流量',filter_proc:'筛选进程或 PID…',refresh:'刷新',col_cmd:'命令行',
+    files_h:'文件',upload:'上传',new_dir:'+ 目录',new_file:'+ 文件',root_dir:'根',col_name:'名称',col_size:'大小',
+    shell_h:'终端',sh_overview:'概览',sh_size:'体积',clear:'清屏',dir_ph:'目录',sh_cmd_ph:'输入命令回车执行（↑↓ 历史）',run:'运行',
+    pub_h:'短链与博客',tab_sl:'短链接',tab_blog:'静态博客',sl_code_ph:'短码（可选）',ttl_0:'永久',ttl_1h:'1 小时',ttl_24h:'24 小时',ttl_7d:'7 天',
+    create:'创建',col_sl:'短链',col_target:'目标',slug_ph:'文章 slug',publish:'发布',visit_site:'访问站点 ↗',
+    net_h:'网络与工具',tab_probe:'TCP 探针',tab_kit:'编解码',host_ph:'域名或 IP',probe:'探测',
+    k_b64e:'Base64 编',k_b64d:'Base64 解',k_urle:'URL 编',k_urld:'URL 解',k_ts:'时间戳',k_pw:'强密码',
+    k_in_ph:'输入内容…',k_out_ph:'输出结果…',save:'保存',close:'关闭',cmd_ph:'跳转面板或执行操作…',switching:'正在切换…',
+    limit_pfx:'上限 ',unlimited:'无上限',limit_unset:'未设上限',host_pfx:'整机 ',self_rss:'自身常驻 RSS',
+    cg_hard:'cgroup 硬顶',cfg_sys_mem:'配置上限 / 系统总内存',unset_short:'未设',core_rss:'常驻核心 RSS',oom_lbl:'内核 OOM / Kill',
+    sl_247:'24×7 短链',sl_unit:' 条',kill_btn:'结束',kill_cfm:'终止 PID {pid}？',sig_sent:'已发送信号',empty_log:'(空)',
+    parent_dir:'.. 返回上级',download:'下载',edit:'编辑',rename:'改名',del:'删',dir_empty:'目录为空',
+    uploading:'上传 {n}…',upload_fail:'上传失败',uploaded:'已上传 {n}',
+    prompt_dir:'新建目录名：',prompt_file:'新建文件名：',prompt_ren:'重命名为：',confirm_del:'删除 {p}？',saved:'已保存',deleted:'已删除',
+    copied:'已复制',copy_prompt:'复制链接：',copy:'复制',no_sl:'暂无短链',sl_created:'短链已创建',
+    need_slug:'请填写 slug',published:'已发布 {s}',blog_home:'← 首页',blog_posts:'文章',
+    probing:'探测中…',reachable:'连通',failed:'失败',err_pfx:'错误: ',
+    waking:'正在唤醒 {m}…',wake_timeout:'等待引擎就绪超时，请检查 nano-full 与内存上限后重试',
+    cmd_home:'总览',cmd_resident:'常驻',cmd_ext:'扩展',cmd_theme:'切换主题',cmd_appearance:'外观',cmd_lang:'切换语言 (EN / 中文)',cmd_lang_b:'语言',
+    bad_pw:'密码错误',net_err:'网络异常',loading:'加载中…',
+    m_sys:'系统监控',m_sys_d:'进程与日志',m_files:'文件管理',m_files_d:'零拷贝传输',m_shell:'极速终端',m_shell_d:'直连沙箱',
+    m_publish:'短链博客',m_publish_d:'短链与站点',m_net:'网络工具',m_net_d:'TCP 探针',
+    m_tasks:'定时任务',m_tasks_d:'Cron 调度与订阅拉库',m_media:'媒体下载',m_media_d:'多站解析与流式搬运',
+    m_vault:'密码库',m_vault_d:'AES-GCM 保险柜与 TOTP',m_ops:'运维监控',m_ops_d:'存活探针 / DDNS / 隧道',
+    m_studio:'内容插件',m_studio_d:'RSS / 图片压缩 / Bot',m_full:'全功能工作台',m_full_d:'20+ 模块一站式同屏'
+  },
+  en:{
+    login_sub:'Enter administrator password to unlock',admin_pw:'Admin Password',unlock:'Unlock Console',
+    view_sys:'View system details',cmd_palette:'Command Palette',quick_search:'Quick Search',switch_theme:'Toggle Theme',switch_lang:'Switch to 中文',logout:'Sign Out',
+    container_mem:'Container RAM',nano_mem:'NanoOS RAM',disk_free:'Free Disk',uptime:'Uptime',
+    sec_c:'Resident Workspaces',sec_c_sub:'Native C · 0ms instant',sec_g:'Extension Engines',sec_g_sub:'On-demand wake · auto-sleep on idle',
+    link_status:'Status Page ↗',link_site:'Static Blog ↗',link_search:'Quick Search (⌘K)',
+    back:'Back',sys_h:'System',tab_procs:'Processes',tab_mem:'Memory',tab_logs:'Logs',
+    memory:'Memory',cpu_load:'CPU · Load',disk_net:'Disk · Network',filter_proc:'Filter process or PID…',refresh:'Refresh',col_cmd:'Command',
+    files_h:'Files',upload:'Upload',new_dir:'+ Folder',new_file:'+ File',root_dir:'Root',col_name:'Name',col_size:'Size',
+    shell_h:'Terminal',sh_overview:'System Info',sh_size:'Binaries',clear:'Clear',dir_ph:'Directory',sh_cmd_ph:'Enter command and press Enter (↑↓ history)',run:'Run',
+    pub_h:'Shortlinks & Blog',tab_sl:'Shortlinks',tab_blog:'Static Blog',sl_code_ph:'Code (optional)',ttl_0:'Never',ttl_1h:'1 hour',ttl_24h:'24 hours',ttl_7d:'7 days',
+    create:'Create',col_sl:'Shortlink',col_target:'Target',slug_ph:'Post slug',publish:'Publish',visit_site:'Open Site ↗',
+    net_h:'Network & Utilities',tab_probe:'TCP Probe',tab_kit:'Codec Kit',host_ph:'Domain or IP',probe:'Probe',
+    k_b64e:'Base64 Enc',k_b64d:'Base64 Dec',k_urle:'URL Enc',k_urld:'URL Dec',k_ts:'Timestamp',k_pw:'Password',
+    k_in_ph:'Input…',k_out_ph:'Output…',save:'Save',close:'Close',cmd_ph:'Jump to workspace or action…',switching:'Switching…',
+    limit_pfx:'Limit ',unlimited:'Unlimited',limit_unset:'No limit',host_pfx:'Host ',self_rss:'Resident RSS',
+    cg_hard:'cgroup Hard Cap',cfg_sys_mem:'Configured Cap / Host RAM',unset_short:'Unset',core_rss:'Core RSS',oom_lbl:'Kernel OOM / Kill',
+    sl_247:'24×7 Shortlinks',sl_unit:'',kill_btn:'Kill',kill_cfm:'Terminate PID {pid}?',sig_sent:'Signal sent',empty_log:'(empty)',
+    parent_dir:'.. Parent directory',download:'Download',edit:'Edit',rename:'Rename',del:'Del',dir_empty:'Directory is empty',
+    uploading:'Uploading {n}…',upload_fail:'Upload failed',uploaded:'Uploaded {n}',
+    prompt_dir:'New folder name:',prompt_file:'New file name:',prompt_ren:'Rename to:',confirm_del:'Delete {p}?',saved:'Saved',deleted:'Deleted',
+    copied:'Copied',copy_prompt:'Copy link:',copy:'Copy',no_sl:'No shortlinks yet',sl_created:'Shortlink created',
+    need_slug:'Please enter a slug',published:'Published {s}',blog_home:'← Home',blog_posts:'Posts',
+    probing:'Probing…',reachable:'Reachable',failed:'Failed',err_pfx:'Error: ',
+    waking:'Waking {m}…',wake_timeout:'Timed out waiting for engine; check nano-full and memory limit',
+    cmd_home:'Overview',cmd_resident:'Native C',cmd_ext:'Go Engine',cmd_theme:'Toggle Theme',cmd_appearance:'Theme',cmd_lang:'Switch Language (中文 / EN)',cmd_lang_b:'Language',
+    bad_pw:'Incorrect password',net_err:'Network error',loading:'Loading…',
+    m_sys:'System',m_sys_d:'Processes & logs',m_files:'Files',m_files_d:'Zero-copy transfer',m_shell:'Terminal',m_shell_d:'Native sandbox',
+    m_publish:'Links & Blog',m_publish_d:'Shortlinks & site',m_net:'Network',m_net_d:'TCP probe & tools',
+    m_tasks:'Scheduler',m_tasks_d:'Cron jobs & repo sync',m_media:'Media Engine',m_media_d:'Multi-site parser & cloud push',
+    m_vault:'Vault',m_vault_d:'AES-GCM vault & TOTP',m_ops:'Ops & Net',m_ops_d:'Uptime / DDNS / Tunnels',
+    m_studio:'Studio',m_studio_d:'RSS / Image / Bot',m_full:'Full Workspace',m_full_d:'All 20+ modules in one screen'
+  }
+};
+function getCookie(n){const m=document.cookie.match(new RegExp('(?:^|;\\s*)'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''}
+function detectLang(){
+  const q=new URLSearchParams(location.search).get('lang');
+  if(q==='en'||q==='zh')return q;
+  const ck=getCookie('nano_lang');
+  if(ck==='en'||ck==='zh')return ck;
+  try{const ls=localStorage.getItem('nano_lang');if(ls==='en'||ls==='zh')return ls}catch(_){}
+  try{if(window.NanoAndroid&&window.NanoAndroid.getLang){const al=window.NanoAndroid.getLang();if(al==='en'||al==='zh')return al}}catch(_){}
+  return /^zh/i.test(navigator.language||'')?'zh':'en';
+}
+let curLang=detectLang();
+let curView='home';
+function t(k,vars){
+  let s=(I18N[curLang]&&I18N[curLang][k])||I18N.zh[k]||k;
+  if(vars)for(const p in vars)s=s.replace('{'+p+'}',vars[p]);
+  return s;
+}
+function applyLang(){
+  document.documentElement.lang=curLang==='en'?'en':'zh-CN';
+  document.querySelectorAll('[data-i18n]').forEach(n=>{n.textContent=t(n.dataset.i18n)});
+  document.querySelectorAll('[data-i18n-ph]').forEach(n=>{n.placeholder=t(n.dataset.i18nPh)});
+  document.querySelectorAll('[data-i18n-title]').forEach(n=>{n.title=t(n.dataset.i18nTitle)});
+  document.querySelectorAll('[data-i18n-aria]').forEach(n=>{n.setAttribute('aria-label',t(n.dataset.i18nAria))});
+  document.querySelectorAll('.lang-btn').forEach(b=>{b.textContent=curLang==='en'?'中文':'EN'});
+  renderDock();
+  rebuildCmds();
+  const titleMap={home:'',sys:t('m_sys'),files:t('m_files'),shell:t('m_shell'),publish:t('m_publish'),net:t('m_net')};
+  if($('crumb'))$('crumb').textContent=titleMap[curView]?' / '+titleMap[curView]:'';
+  if($('logPre')&&($('logPre').textContent==='加载中…'||$('logPre').textContent==='Loading…'||$('logPre').textContent==='...'))$('logPre').textContent=t('loading');
+}
+function setLang(l,syncServer){
+  curLang=l==='en'?'en':'zh';
+  try{localStorage.setItem('nano_lang',curLang)}catch(_){}
+  document.cookie='nano_lang='+curLang+';path=/;max-age=31536000;SameSite=Lax';
+  try{if(window.NanoAndroid&&window.NanoAndroid.setLang)window.NanoAndroid.setLang(curLang)}catch(_){}
+  applyLang();
+  if(syncServer!==false){
+    fetch('/api/lang',{method:'POST',headers:{'Content-Type':'application/json','X-Nano-Lang':curLang},body:JSON.stringify({lang:curLang})}).catch(()=>{});
+  }
+  if(!$('app').classList.contains('hidden')){
+    poll(true).catch(()=>{});
+    if(curView==='sys')renderProcs();
+    if(curView==='files')goDir(curDir).catch(()=>{});
+    if(curView==='publish')loadSL().catch(()=>{});
+  }
+}
+function toggleLang(){setLang(curLang==='en'?'zh':'en',true)}
+
 const SUN_IC='<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
 const MOON_IC='<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
 function isLight(){return document.documentElement.dataset.theme==='light'}
 function syncTheme(){
   const l=isLight();
   if($('metaTheme'))$('metaTheme').content=l?'#eef2f7':'#07080d';
-  const tb=$('thBtn');if(tb){const s=tb.querySelector('svg');if(s)s.innerHTML=l?MOON_IC:SUN_IC}
+  document.querySelectorAll('.th-svg').forEach(s=>{s.innerHTML=l?MOON_IC:SUN_IC});
   try{if(window.NanoAndroid&&window.NanoAndroid.setTheme)window.NanoAndroid.setTheme(l?'light':'dark')}catch(_){}
 }
 function applyTheme(t){document.documentElement.dataset.theme=t;syncTheme()}
@@ -404,21 +532,13 @@ function toggleTheme(){const nxt=isLight()?'dark':'light';localStorage.setItem('
 try{if(window.NanoAndroid&&window.NanoAndroid.onUiReady)window.NanoAndroid.onUiReady()}catch(_){}
 
 const C_MODS=[
-  {key:'sys',name:'系统监控',desc:'进程与日志',c:'#10b981'},
-  {key:'files',name:'文件管理',desc:'零拷贝传输',c:'#f59e0b'},
-  {key:'shell',name:'极速终端',desc:'直连沙箱',c:'#06b6d4'},
-  {key:'publish',name:'短链博客',desc:'短链与站点',c:'#8b5cf6'},
-  {key:'net',name:'网络工具',desc:'TCP 探针',c:'#f43f5e'}
+  {key:'sys',c:'#10b981'},{key:'files',c:'#f59e0b'},{key:'shell',c:'#06b6d4'},{key:'publish',c:'#8b5cf6'},{key:'net',c:'#f43f5e'}
 ];
 const G_MODS=[
-  {key:'tasks',name:'定时任务',desc:'Cron 调度与订阅拉库',c:'#0ea5e9'},
-  {key:'media',name:'媒体下载',desc:'多站解析与流式搬运',c:'#ec4899'},
-  {key:'vault',name:'密码库',desc:'AES-GCM 保险柜与 TOTP',c:'#14b8a6'},
-  {key:'ops',name:'运维监控',desc:'存活探针 / DDNS / 隧道',c:'#3b82f6'},
-  {key:'studio',name:'内容插件',desc:'RSS / 图片压缩 / Bot',c:'#6366f1'},
-  {key:'full',name:'全功能工作台',desc:'20+ 模块一站式同屏',c:'#eab308'}
+  {key:'tasks',c:'#0ea5e9'},{key:'media',c:'#ec4899'},{key:'vault',c:'#14b8a6'},{key:'ops',c:'#3b82f6'},{key:'studio',c:'#6366f1'},{key:'full',c:'#eab308'}
 ];
-const TITLES={home:'',sys:'系统监控',files:'文件管理',shell:'极速终端',publish:'短链博客',net:'网络工具'};
+const modName=k=>t('m_'+k);
+const modDesc=k=>t('m_'+k+'_d');
 const IC={
   sys:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',files:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   shell:'<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
@@ -434,6 +554,7 @@ const ic=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 
 function fetchT(p,o,ms){
   const opts=Object.assign({},o||{});
+  opts.headers=Object.assign({'X-Nano-Lang':curLang},opts.headers||{});
   if(typeof AbortController==='undefined')return fetch(p,opts);
   const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),ms||5000);
   opts.signal=ac.signal;
@@ -461,16 +582,18 @@ function renderDock(){
   $('dockC').classList.toggle('hidden',!cList.length);
   $('lblG').classList.toggle('hidden',!gList.length);
   $('dockG').classList.toggle('hidden',!gList.length);
-  $('dockC').innerHTML=cList.map(m=>`<button class="tile" style="--c:${m.c}" onclick="nav('${m.key}')"><div class="ic">${ic(m.key)}</div><span class="t-name">${m.name}</span><span class="t-desc">${m.desc}</span></button>`).join('');
-  $('dockG').innerHTML=gList.map(m=>`<button class="app-card" style="--c:${m.c}" onclick="launchGo('${m.key}')"><div class="ic">${ic(m.key)}</div><div class="app-meta"><span class="t-name">${m.name}</span><span class="t-desc">${m.desc}</span></div><span class="app-go">↗</span></button>`).join('');
+  $('dockC').innerHTML=cList.map(m=>`<button class="tile" style="--c:${m.c}" onclick="nav('${m.key}')"><div class="ic">${ic(m.key)}</div><span class="t-name">${esc(modName(m.key))}</span><span class="t-desc">${esc(modDesc(m.key))}</span></button>`).join('');
+  $('dockG').innerHTML=gList.map(m=>`<button class="app-card" style="--c:${m.c}" onclick="launchGo('${m.key}')"><div class="ic">${ic(m.key)}</div><div class="app-meta"><span class="t-name">${esc(modName(m.key))}</span><span class="t-desc">${esc(modDesc(m.key))}</span></div><span class="app-go">↗</span></button>`).join('');
 }
 
 function nav(v){
   if(v!=='home'&&!isModOn(v))return;
+  curView=v;
   location.hash=v==='home'?'':'#'+v;
   document.querySelectorAll('.view').forEach(x=>x.classList.add('hidden'));
   ($('v-'+v)||$('v-home')).classList.remove('hidden');
-  $('crumb').textContent=TITLES[v]?' / '+TITLES[v]:'';
+  const titleMap={home:'',sys:t('m_sys'),files:t('m_files'),shell:t('m_shell'),publish:t('m_publish'),net:t('m_net')};
+  $('crumb').textContent=titleMap[v]?' / '+titleMap[v]:'';
   if(v==='sys')loadProcs();
   if(v==='files')goDir(curDir);
   if(v==='publish'){loadSL();loadSite();renderPrev()}
@@ -489,7 +612,7 @@ async function launchGo(mod){
   if(switching)return;
   switching=true;
   const startTs=Date.now();
-  $('busyTxt').textContent='正在唤醒 '+mod+'…';$('busyBg').classList.remove('hidden');
+  $('busyTxt').textContent=t('waking',{m:mod});$('busyBg').classList.remove('hidden');
   try{
     try{
       await api('/api/hub/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({module:mod})},6000);
@@ -505,10 +628,10 @@ async function launchGo(mod){
     while(Date.now()<deadline){
       if(await checkGoReady(mod)){location.replace('/');return}
       const sec=Math.floor((Date.now()-startTs)/1000);
-      if(sec>=3)$('busyTxt').textContent='正在唤醒 '+mod+'… ('+sec+'s)';
+      if(sec>=3)$('busyTxt').textContent=t('waking',{m:mod})+' ('+sec+'s)';
       await new Promise(r=>setTimeout(r,180));
     }
-    throw new Error('等待引擎就绪超时，请检查 nano-full 与内存上限后重试');
+    throw new Error(t('wake_timeout'));
   }catch(e){switching=false;$('busyBg').classList.add('hidden');if(e.message!=='UNAUTH')toast(e.message,true)}
 }
 
@@ -547,18 +670,18 @@ async function poll(force){
     const cpu=(m.cpu_x10/10).toFixed(1);
     if(isCg){
       const pct=maxB>0?Math.min(100,curB/maxB*100):0;
-      $('tMem').textContent=fmt(curB);$('hScope').textContent='容器内存';$('sMemLabel').textContent='容器内存';
-      $('hMem').textContent=fmt(curB);$('hMax').textContent=maxB>0?('上限 '+fmt(maxB)):'无上限';$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
+      $('tMem').textContent=fmt(curB);$('hScope').textContent=t('container_mem');$('sMemLabel').textContent=t('container_mem');
+      $('hMem').textContent=fmt(curB);$('hMax').textContent=maxB>0?(t('limit_pfx')+fmt(maxB)):t('unlimited');$('hBar').style.width=Math.max(2,pct).toFixed(1)+'%';
       memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
       $('sMem').textContent=fmt(curB);$('sRss').textContent='C RSS '+fmt(rssB)+' · '+pct.toFixed(1)+'%';$('sBar').style.width=Math.max(2,pct).toFixed(1)+'%';
     }else{
       const pct=maxB>0?Math.min(100,curB/maxB*100):0;
       const rssPct=Math.min(100,rssB/limB*100);
-      const limTxt=cfgMB>0?('上限 '+cfgMB+' MiB'):'未设上限';
-      $('tMem').textContent=fmt(rssB);$('hScope').textContent=limTxt;$('sMemLabel').textContent='NanoOS 内存';
-      $('hMem').textContent=fmt(rssB);$('hMax').textContent=maxB>0?('整机 '+fmt(curB)+' / '+fmt(maxB)):'自身常驻 RSS';$('hBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
+      const limTxt=cfgMB>0?(t('limit_pfx')+cfgMB+' MiB'):t('limit_unset');
+      $('tMem').textContent=fmt(rssB);$('hScope').textContent=limTxt;$('sMemLabel').textContent=t('nano_mem');
+      $('hMem').textContent=fmt(rssB);$('hMax').textContent=maxB>0?(t('host_pfx')+fmt(curB)+' / '+fmt(maxB)):t('self_rss');$('hBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
       memHist.push(pct);if(memHist.length>28)memHist.shift();drawSpark();
-      $('sMem').textContent=fmt(rssB);$('sRss').textContent=maxB>0?(limTxt+' · 整机 '+fmt(curB)+' / '+fmt(maxB)):limTxt;$('sBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
+      $('sMem').textContent=fmt(rssB);$('sRss').textContent=maxB>0?(limTxt+' · '+t('host_pfx')+fmt(curB)+' / '+fmt(maxB)):limTxt;$('sBar').style.width=Math.max(2,rssPct).toFixed(1)+'%';
     }
     $('hCpu').textContent=cpu+'%';$('hDisk').textContent=fmt(m.disk_free);$('hUp').textContent=Math.floor(m.sys_uptime/3600)+'h';
     $('hSite').classList.toggle('hidden',!st.site_ready);
@@ -574,10 +697,10 @@ async function poll(force){
     const stackBase=isCg?(maxB||segSum||1):(segSum||1);
     $('mStack').innerHTML=segs.map(([k,v,c])=>`<i style="width:${(v>0?Math.max(1.5,Math.min(100,v/stackBase*100)):0).toFixed(2)}%;background:${c}"></i>`).join('');
     $('mPills').innerHTML=segs.map(([k,v,c])=>`<span class="pill num"><i style="background:${c}"></i>${k} <b>${fmt(v)}</b></span>`).join('');
-    $('mDetail').innerHTML=`<div class="kv-row"><span>${isCg?'cgroup 硬顶':'配置上限 / 系统总内存'}</span><b class="num">${isCg?(maxB>0?fmt(maxB):'无上限'):((m.mem_limit_mb>0?m.mem_limit_mb+' MiB':'未设')+' / '+(maxB>0?fmt(maxB):'-'))}</b></div>
-      <div class="kv-row"><span>常驻核心 RSS</span><b class="num">${fmt(rssB)}</b></div>
-      <div class="kv-row"><span>内核 OOM / Kill</span><b class="num">${m.ev_oom||0} / ${m.ev_oom_kill||0}</b></div>
-      <div class="kv-row"><span>24×7 短链</span><b class="num">${st.shortlink_count||0} 条</b></div>`;
+    $('mDetail').innerHTML=`<div class="kv-row"><span>${isCg?t('cg_hard'):t('cfg_sys_mem')}</span><b class="num">${isCg?(maxB>0?fmt(maxB):t('unlimited')):((m.mem_limit_mb>0?m.mem_limit_mb+' MiB':t('unset_short'))+' / '+(maxB>0?fmt(maxB):'-'))}</b></div>
+      <div class="kv-row"><span>${t('core_rss')}</span><b class="num">${fmt(rssB)}</b></div>
+      <div class="kv-row"><span>${t('oom_lbl')}</span><b class="num">${m.ev_oom||0} / ${m.ev_oom_kill||0}</b></div>
+      <div class="kv-row"><span>${t('sl_247')}</span><b class="num">${st.shortlink_count||0}${t('sl_unit')}</b></div>`;
   }finally{pollBusy=false}
 }
 
@@ -590,29 +713,29 @@ async function loadProcs(){const d=await api('/api/sys/procs');procsCache=(d.pro
 function renderProcs(){
   const q=($('pFilter').value||'').toLowerCase();
   const list=procsCache.filter(p=>!q||String(p.pid).includes(q)||(p.cmd||'').toLowerCase().includes(q));
-  $('pBody').innerHTML=list.map(p=>`<tr><td class="num" style="color:var(--mu)">${p.pid}</td><td class="num"><b>${fmt(p.rss)}</b></td><td class="mono" style="max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.cmd)}</td><td style="text-align:right">${p.pid>1?`<button class="dng" onclick="killP(${p.pid},15)">结束</button>`:''}</td></tr>`).join('');
+  $('pBody').innerHTML=list.map(p=>`<tr><td class="num" style="color:var(--mu)">${p.pid}</td><td class="num"><b>${fmt(p.rss)}</b></td><td class="mono" style="max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.cmd)}</td><td style="text-align:right">${p.pid>1?`<button class="dng" onclick="killP(${p.pid},15)">${esc(t('kill_btn'))}</button>`:''}</td></tr>`).join('');
 }
-async function killP(pid,sig){if(!confirm(`终止 PID ${pid}？`))return;await api('/api/sys/kill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pid,sig})});toast('已发送信号');loadProcs()}
-async function loadLog(){const d=await api('/api/sys/logs?file=nano');$('logPre').textContent=d.text||'(空)'}
+async function killP(pid,sig){if(!confirm(t('kill_cfm',{pid})))return;await api('/api/sys/kill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pid,sig})});toast(t('sig_sent'));loadProcs()}
+async function loadLog(){const d=await api('/api/sys/logs?file=nano');$('logPre').textContent=d.text||t('empty_log')}
 
 let curDir='',edPath='';
 async function goDir(dir){
   curDir=dir||'';$('curPath').textContent='/'+curDir;
   const d=await api('/api/fm/list?dir='+encodeURIComponent(curDir));
   const items=(d.items||[]).sort((a,b)=>(b.is_dir-a.is_dir)||a.name.localeCompare(b.name));
-  $('fmBody').innerHTML=(curDir?`<tr><td colspan="3"><a href="javascript:void(0)" onclick="goDir('${curDir.includes('/')?curDir.slice(0,curDir.lastIndexOf('/')):''}')">.. 返回上级</a></td></tr>`:'')+items.map(it=>`<tr>
+  $('fmBody').innerHTML=(curDir?`<tr><td colspan="3"><a href="javascript:void(0)" onclick="goDir('${curDir.includes('/')?curDir.slice(0,curDir.lastIndexOf('/')):''}')">${esc(t('parent_dir'))}</a></td></tr>`:'')+items.map(it=>`<tr>
     <td class="mono">${it.is_dir?`<a href="javascript:void(0)" onclick="goDir('${esc(it.path)}')"><b>${esc(it.name)}/</b></a>`:esc(it.name)}</td>
     <td class="num" style="color:var(--mu)">${it.is_dir?'-':fmt(it.size)}</td>
-    <td style="text-align:right"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${it.is_dir?'':`<a class="btn sm" href="/api/fm/download?path=${encodeURIComponent(it.path)}">下载</a>`}${!it.is_dir&&it.size<=262144?`<button class="sm" onclick="openEd('${esc(it.path)}')">编辑</button>`:''}<button class="sm" onclick="renItem('${esc(it.path)}')">改名</button><button class="dng" onclick="rmItem('${esc(it.path)}')">删</button></div></td>
-  </tr>`).join('')||'<tr><td colspan="3" style="text-align:center;color:var(--mu);padding:24px">目录为空</td></tr>';
+    <td style="text-align:right"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${it.is_dir?'':`<a class="btn sm" href="/api/fm/download?path=${encodeURIComponent(it.path)}">${esc(t('download'))}</a>`}${!it.is_dir&&it.size<=262144?`<button class="sm" onclick="openEd('${esc(it.path)}')">${esc(t('edit'))}</button>`:''}<button class="sm" onclick="renItem('${esc(it.path)}')">${esc(t('rename'))}</button><button class="dng" onclick="rmItem('${esc(it.path)}')">${esc(t('del'))}</button></div></td>
+  </tr>`).join('')||`<tr><td colspan="3" style="text-align:center;color:var(--mu);padding:24px">${esc(t('dir_empty'))}</td></tr>`;
 }
-async function uploadFiles(files){for(const f of files){$('upStat').textContent='上传 '+f.name+'…';const r=await fetch('/api/fm/upload?path='+encodeURIComponent((curDir?curDir+'/':'')+f.name),{method:'POST',body:f});if(!r.ok){toast('上传失败',true);break}$('upStat').textContent='已上传 '+f.name}goDir(curDir)}
-async function mkDir(){const n=prompt('新建目录名：');if(!n)return;await api('/api/fm/mkdir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:(curDir?curDir+'/':'')+n})});goDir(curDir)}
-function newText(){const n=prompt('新建文件名：');if(!n)return;edPath=(curDir?curDir+'/':'')+n;$('edTitle').textContent=edPath;$('edText').value='';$('edBg').classList.remove('hidden')}
+async function uploadFiles(files){for(const f of files){$('upStat').textContent=t('uploading',{n:f.name});const r=await fetch('/api/fm/upload?path='+encodeURIComponent((curDir?curDir+'/':'')+f.name),{method:'POST',headers:{'X-Nano-Lang':curLang},body:f});if(!r.ok){toast(t('upload_fail'),true);break}$('upStat').textContent=t('uploaded',{n:f.name})}goDir(curDir)}
+async function mkDir(){const n=prompt(t('prompt_dir'));if(!n)return;await api('/api/fm/mkdir',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:(curDir?curDir+'/':'')+n})});goDir(curDir)}
+function newText(){const n=prompt(t('prompt_file'));if(!n)return;edPath=(curDir?curDir+'/':'')+n;$('edTitle').textContent=edPath;$('edText').value='';$('edBg').classList.remove('hidden')}
 async function openEd(p){const d=await api('/api/fm/read?path='+encodeURIComponent(p));edPath=p;$('edTitle').textContent=p;$('edText').value=d.content||'';$('edBg').classList.remove('hidden')}
-async function saveEd(){await api('/api/fm/write',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:edPath,content:$('edText').value})});$('edBg').classList.add('hidden');toast('已保存');goDir(curDir)}
-async function renItem(p){const to=prompt('重命名为：',p);if(!to||to===p)return;await api('/api/fm/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:p,to})});goDir(curDir)}
-async function rmItem(p){if(!confirm('删除 '+p+'？'))return;await api('/api/fm/rm?path='+encodeURIComponent(p),{method:'DELETE'});toast('已删除');goDir(curDir)}
+async function saveEd(){await api('/api/fm/write',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:edPath,content:$('edText').value})});$('edBg').classList.add('hidden');toast(t('saved'));goDir(curDir)}
+async function renItem(p){const to=prompt(t('prompt_ren'),p);if(!to||to===p)return;await api('/api/fm/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:p,to})});goDir(curDir)}
+async function rmItem(p){if(!confirm(t('confirm_del',{p})))return;await api('/api/fm/rm?path='+encodeURIComponent(p),{method:'DELETE'});toast(t('deleted'));goDir(curDir)}
 const dz=$('dz');dz.ondragover=e=>e.preventDefault();dz.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files.length)uploadFiles(e.dataTransfer.files)};
 
 let shHist=[],shIdx=0;
@@ -627,9 +750,9 @@ async function runSh(){
   $('shBtn').disabled=false;o.scrollTop=o.scrollHeight;
 }
 
-function cpTxt(t){try{navigator.clipboard.writeText(t);toast('已复制')}catch(_){prompt('复制链接：',t)}}
-async function loadSL(){const d=await api('/api/pub/shortlinks');$('slBody').innerHTML=(d.links||[]).map(l=>`<tr><td><a href="/s/${esc(l.code)}" target="_blank" class="mono">/s/${esc(l.code)}</a></td><td style="max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)">${esc(l.url)}</td><td style="text-align:right"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="sm" onclick="cpTxt(location.origin+'/s/${esc(l.code)}')">复制</button><button class="dng" onclick="delSL('${esc(l.code)}')">删</button></div></td></tr>`).join('')||'<tr><td colspan="3" style="text-align:center;color:var(--mu);padding:20px">暂无短链</td></tr>'}
-async function addSL(){try{await api('/api/pub/shortlinks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('slUrl').value,code:$('slCode').value,ttl_sec:Number($('slTTL').value)})});$('slUrl').value='';$('slCode').value='';toast('短链已创建');loadSL()}catch(e){toast(e.message,true)}}
+function cpTxt(tVal){try{navigator.clipboard.writeText(tVal);toast(t('copied'))}catch(_){prompt(t('copy_prompt'),tVal)}}
+async function loadSL(){const d=await api('/api/pub/shortlinks');$('slBody').innerHTML=(d.links||[]).map(l=>`<tr><td><a href="/s/${esc(l.code)}" target="_blank" class="mono">/s/${esc(l.code)}</a></td><td style="max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)">${esc(l.url)}</td><td style="text-align:right"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button class="sm" onclick="cpTxt(location.origin+'/s/${esc(l.code)}')">${esc(t('copy'))}</button><button class="dng" onclick="delSL('${esc(l.code)}')">${esc(t('del'))}</button></div></td></tr>`).join('')||`<tr><td colspan="3" style="text-align:center;color:var(--mu);padding:20px">${esc(t('no_sl'))}</td></tr>`}
+async function addSL(){try{await api('/api/pub/shortlinks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('slUrl').value,code:$('slCode').value,ttl_sec:Number($('slTTL').value)})});$('slUrl').value='';$('slCode').value='';toast(t('sl_created'));loadSL()}catch(e){toast(e.message,true)}}
 async function delSL(c){await api('/api/pub/shortlinks?code='+encodeURIComponent(c),{method:'DELETE'});loadSL()}
 function md2html(md){let h=esc(md);h=h.replace(/```[\s\S]*?```/g,m=>'<pre><code>'+m.replace(/^```[^\n]*\n?|```$/g,'')+'</code></pre>');h=h.replace(/^### (.+)$/gm,'<h3>$1</h3>').replace(/^## (.+)$/gm,'<h2>$1</h2>').replace(/^# (.+)$/gm,'<h1>$1</h1>');h=h.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank">$1</a>');return h.replace(/\n\n/g,'<br><br>')}
 function renderPrev(){$('mdPrev').innerHTML=md2html($('mdIn').value)}
@@ -638,20 +761,20 @@ async function loadSite(){const d=await api('/api/pub/site');posts=d.posts||[];$
 async function openPost(s){const d=await api('/api/pub/site/read?slug='+encodeURIComponent(s));$('slug').value=d.slug;$('mdIn').value=d.body||'';renderPrev()}
 const bCss='body{margin:0;background:#07080d;color:#f3f5f9;font:15px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.w{max-width:720px;margin:0 auto;padding:44px 20px}a{color:#38bdf8}pre{background:#10121a;border:1px solid rgba(255,255,255,.08);padding:14px;border-radius:12px;overflow:auto}code{background:#171b27;padding:2px 6px;border-radius:5px}';
 async function pubPost(){
-  const s=$('slug').value.trim();if(!s)return toast('请填写 slug',true);
-  const md=$('mdIn').value,body=md2html(md);
-  const page=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(s)}</title><style>${bCss}</style><div class="w"><p><a href="/site/">← 首页</a></p>${body}</div>`;
+  const s=$('slug').value.trim();if(!s)return toast(t('need_slug'),true);
+  const md=$('mdIn').value,body=md2html(md),hl=curLang==='en'?'en':'zh-CN';
+  const page=`<!doctype html><html lang="${hl}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(s)}</title><style>${bCss}</style><div class="w"><p><a href="/site/">${esc(t('blog_home'))}</a></p>${body}</div></html>`;
   const slugs=[...new Set([s,...posts.map(p=>p.slug)])];
-  const idx=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NanoOS</title><style>${bCss}</style><div class="w"><h1>文章</h1><ul>${slugs.map(x=>`<li><a href="/site/${esc(x)}.html">${esc(x)}</a></li>`).join('')}</ul></div>`;
+  const idx=`<!doctype html><html lang="${hl}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NanoOS</title><style>${bCss}</style><div class="w"><h1>${esc(t('blog_posts'))}</h1><ul>${slugs.map(x=>`<li><a href="/site/${esc(x)}.html">${esc(x)}</a></li>`).join('')}</ul></div></html>`;
   await api('/api/pub/site/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({slug:s,md,html:page,index_html:idx})});
-  toast('已发布 '+s);loadSite();
+  toast(t('published',{s}));loadSite();
 }
 
 async function runProbe(){
-  $('prRes').innerHTML='<span class="pill">探测中…</span>';
+  $('prRes').innerHTML=`<span class="pill">${esc(t('probing'))}</span>`;
   try{
     const d=await api('/api/c/probe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({host:$('prHost').value.trim(),port:Number($('prPort').value)||443,timeout_ms:3000})});
-    $('prRes').innerHTML=`<span class="pill"><i style="background:${d.ok?'var(--em)':'var(--ros)'}"></i>${d.ok?'连通':'失败'}</span>`
+    $('prRes').innerHTML=`<span class="pill"><i style="background:${d.ok?'var(--em)':'var(--ros)'}"></i>${esc(d.ok?t('reachable'):t('failed'))}</span>`
       +(d.ip?`<span class="pill mono">${esc(d.ip)}</span>`:'')
       +`<span class="pill num">DNS <b>${d.dns_ms}ms</b></span><span class="pill num">TCP <b>${d.tcp_ms}ms</b></span>`
       +(d.error?`<span class="pill" style="color:var(--ros)">${esc(d.error)}</span>`:'');
@@ -669,19 +792,19 @@ async function kit(op){
     else if(op==='sha'){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));$('kOut').value=[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
     else if(op==='ts'){const n=Number(v.trim());$('kOut').value=n?new Date(n>1e12?n:n*1000).toISOString()+'\n'+new Date(n>1e12?n:n*1000).toLocaleString():Math.floor(Date.now()/1000)+'\n'+new Date().toISOString()}
     else if(op==='pw'){const a='abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*',u=new Uint8Array(24);crypto.getRandomValues(u);$('kOut').value=[...u].map(x=>a[x%a.length]).join('')}
-  }catch(e){$('kOut').value='错误: '+e.message}
+  }catch(e){$('kOut').value=t('err_pfx')+e.message}
 }
 
 let CMDS=[];
 function rebuildCmds(){
   CMDS=[
-    {t:'总览',k:'home',fn:()=>nav('home'),b:''},
-    ...C_MODS.filter(m=>isModOn(m.key)).map(m=>({t:m.name,k:m.key+' '+m.desc,fn:()=>nav(m.key),b:'常驻'})),
-    ...G_MODS.filter(m=>isModOn(m.key)).map(m=>({t:m.name,k:m.key+' '+m.desc,fn:()=>launchGo(m.key),b:'扩展'})),
-    {t:'切换主题',k:'theme dark light',fn:toggleTheme,b:'外观'}
+    {t:t('cmd_home'),k:'home overview',fn:()=>nav('home'),b:''},
+    ...C_MODS.filter(m=>isModOn(m.key)).map(m=>({t:modName(m.key),k:(m.key+' '+modDesc(m.key)).toLowerCase(),fn:()=>nav(m.key),b:t('cmd_resident')})),
+    ...G_MODS.filter(m=>isModOn(m.key)).map(m=>({t:modName(m.key),k:(m.key+' '+modDesc(m.key)).toLowerCase(),fn:()=>launchGo(m.key),b:t('cmd_ext')})),
+    {t:t('cmd_theme'),k:'theme dark light',fn:toggleTheme,b:t('cmd_appearance')},
+    {t:t('cmd_lang'),k:'language english chinese zh en',fn:toggleLang,b:t('cmd_lang_b')}
   ];
 }
-rebuildCmds();
 let cmdIdx=0,cmdFiltered=[];
 function openCmd(){$('cmdBg').classList.remove('hidden');$('cmdIn').value='';cmdIdx=0;renderCmd();setTimeout(()=>$('cmdIn').focus(),20)}
 function closeCmd(){$('cmdBg').classList.add('hidden')}
@@ -689,7 +812,7 @@ function renderCmd(){
   const q=($('cmdIn').value||'').toLowerCase();
   cmdFiltered=CMDS.filter(c=>!q||c.t.toLowerCase().includes(q)||c.k.includes(q));
   if(cmdIdx>=cmdFiltered.length)cmdIdx=0;
-  $('cmdList').innerHTML=cmdFiltered.map((c,i)=>`<button class="ci ${i===cmdIdx?'sel':''}" onclick="runCmdIdx(${i})"><span>${esc(c.t)}</span><span style="font-size:12px;color:var(--mu)">${c.b}</span></button>`).join('');
+  $('cmdList').innerHTML=cmdFiltered.map((c,i)=>`<button class="ci ${i===cmdIdx?'sel':''}" onclick="runCmdIdx(${i})"><span>${esc(c.t)}</span><span style="font-size:12px;color:var(--mu)">${esc(c.b)}</span></button>`).join('');
 }
 function runCmdIdx(i){const c=cmdFiltered[i];closeCmd();if(c)c.fn()}
 function cmdKey(e){
@@ -700,11 +823,11 @@ function cmdKey(e){
 }
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('cmdBg').classList.contains('hidden')?openCmd():closeCmd()}else if(e.key==='Escape')$('edBg').classList.add('hidden')});
 
-renderDock();
+applyLang();
 $('lbtn').onclick=async()=>{
   $('lerr').textContent='';$('lbtn').disabled=true;
-  try{const r=await fetchT('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('pw').value})},10000),d=await r.json().catch(()=>({}));if(r.ok&&d.ok){$('pw').value='';await boot()}else $('lerr').textContent=d.error||'密码错误'}
-  catch(e){$('lerr').textContent='网络异常'}finally{$('lbtn').disabled=false}
+  try{const r=await fetchT('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('pw').value})},10000),d=await r.json().catch(()=>({}));if(r.ok&&d.ok){$('pw').value='';await boot()}else $('lerr').textContent=d.error||t('bad_pw')}
+  catch(e){$('lerr').textContent=t('net_err')}finally{$('lbtn').disabled=false}
 };
 $('pw').onkeydown=e=>{if(e.key==='Enter')$('lbtn').click()};
 async function boot(){await poll(true);const h=(location.hash||'').replace('#','');if(h&&$('v-'+h))nav(h)}

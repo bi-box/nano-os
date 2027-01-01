@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"nano/internal/i18n"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -210,16 +211,22 @@ func Build(dataDir string) (*BuildStats, error) {
 		return os.Rename(tmp, p)
 	}
 
+	lang := i18n.ServerLang(dataDir)
+	en := i18n.IsEN(lang)
+	if en && cfg.Subtitle == "运行在 64 MiB 极限机器上的零拷贝静态站点" {
+		cfg.Subtitle = "Zero-copy static blog running on a 64 MiB machine"
+	}
 	// Render each post.
+	backLbl := i18n.Pick(lang, "← 返回文章列表", "← Back to posts")
 	for _, meta := range posts {
 		full, err := ReadPost(dataDir, meta.Slug)
 		if err != nil {
 			continue
 		}
 		bodyHTML := RenderMarkdown(full.Body)
-		page := renderPageHTML(cfg, full.Title, fmt.Sprintf(
-			`<div class="nav"><a href="/site/">← 返回文章列表</a><span>%s</span></div><article class="post">%s</article>`,
-			time.Unix(full.UpdatedAt, 0).Format("2006-01-02 15:04"), bodyHTML))
+		page := renderPageHTML(lang, cfg, full.Title, fmt.Sprintf(
+			`<div class="nav"><a href="/site/">%s</a><span>%s</span></div><article class="post">%s</article>`,
+			backLbl, time.Unix(full.UpdatedAt, 0).Format("2006-01-02 15:04"), bodyHTML))
 		if err := writePage(full.Slug+".html", page); err != nil {
 			return nil, err
 		}
@@ -228,7 +235,11 @@ func Build(dataDir string) (*BuildStats, error) {
 	// Render index.html.
 	var listHTML strings.Builder
 	if len(posts) == 0 {
-		listHTML.WriteString(`<div class="empty">还没有文章。在 NanoEngine 面板「静态博客」新建 Markdown 文章并点击构建发布。</div>`)
+		if en {
+			listHTML.WriteString(`<div class="empty">No posts yet. Create a Markdown post in NanoOS → Static Blog and click Build &amp; Publish.</div>`)
+		} else {
+			listHTML.WriteString(`<div class="empty">还没有文章。在 NanoEngine 面板「静态博客」新建 Markdown 文章并点击构建发布。</div>`)
+		}
 	} else {
 		for _, p := range posts {
 			fmt.Fprintf(&listHTML,
@@ -237,7 +248,7 @@ func Build(dataDir string) (*BuildStats, error) {
 				time.Unix(p.UpdatedAt, 0).Format("2006-01-02"))
 		}
 	}
-	index := renderPageHTML(cfg, cfg.Title, listHTML.String())
+	index := renderPageHTML(lang, cfg, cfg.Title, listHTML.String())
 	if err := writePage("index.html", index); err != nil {
 		return nil, err
 	}
@@ -264,9 +275,9 @@ func Build(dataDir string) (*BuildStats, error) {
 
 const siteCSS = `:root{--bg:#09090b;--card:#111114;--bd:rgba(255,255,255,.08);--bd2:rgba(255,255,255,.16);--tx:#f4f4f6;--mu:#8e909c;--ac:#3b82f6}@media(prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#ffffff;--bd:rgba(9,9,11,.08);--bd2:rgba(9,9,11,.18);--tx:#09090b;--mu:#5c5f6b;--ac:#2563eb}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.75 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}.wrap{max-width:760px;margin:0 auto;padding:36px 18px 68px}header{margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid var(--bd)}header h1{margin:0 0 6px;font-size:26px;font-weight:700;letter-spacing:-.03em}header p{margin:0;color:var(--mu);font-size:14px}.card{display:block;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:18px 20px;margin-bottom:12px;transition:transform .16s cubic-bezier(.22,1,.36,1),border-color .16s cubic-bezier(.22,1,.36,1)}.card:hover{transform:translateY(-2px);border-color:var(--bd2)}.card h2{margin:0 0 6px;font-size:17px;letter-spacing:-.015em}.card p{margin:0 0 8px;color:var(--mu);font-size:14px}.meta{font-size:13px;color:var(--mu);font-variant-numeric:tabular-nums}.nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;font-size:13.5px;color:var(--mu)}.nav a{color:var(--ac);text-decoration:none}.post h1,.post h2,.post h3{margin-top:1.45em;line-height:1.35;letter-spacing:-.02em}.post pre{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px;overflow-x:auto;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.post code{background:var(--card);border:1px solid var(--bd);padding:2px 6px;border-radius:6px;font:13px ui-monospace,Menlo,Consolas,monospace}.post pre code{background:none;border:0;padding:0}.post blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--ac);color:var(--mu);background:var(--card);border-radius:0 10px 10px 0}.post a{color:var(--ac)}.post hr{border:0;border-top:1px solid var(--bd);margin:24px 0}.empty{text-align:center;color:var(--mu);padding:42px;border:1px dashed var(--bd2);border-radius:16px}footer{margin-top:44px;font-size:13px;color:var(--mu);text-align:center}`
 
-func renderPageHTML(cfg Config, pageTitle, inner string) string {
-	return fmt.Sprintf(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body><div class="wrap"><header><h1>%s</h1><p>%s</p></header>%s<footer>Powered by NanoEngine · 24×7 Zero-Copy C Static Host · <a href="/site/rss.xml" style="color:var(--ac)">RSS</a></footer></div></body></html>`,
-		html.EscapeString(pageTitle), siteCSS, html.EscapeString(cfg.Title), html.EscapeString(cfg.Subtitle), inner)
+func renderPageHTML(lang string, cfg Config, pageTitle, inner string) string {
+	return fmt.Sprintf(`<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body><div class="wrap"><header><h1>%s</h1><p>%s</p></header>%s<footer>Powered by NanoEngine · 24×7 Zero-Copy C Static Host · <a href="/site/rss.xml" style="color:var(--ac)">RSS</a></footer></div></body></html>`,
+		i18n.Pick(lang, "zh-CN", "en"), html.EscapeString(pageTitle), siteCSS, html.EscapeString(cfg.Title), html.EscapeString(cfg.Subtitle), inner)
 }
 
 var (

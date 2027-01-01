@@ -826,6 +826,8 @@ static int parse_req_head(int fd, char *head, size_t got, req_t *r,
     header_value(head, "Host", r->host, sizeof r->host);
     header_value(head, "Origin", r->origin, sizeof r->origin);
     header_value(head, "Cookie", r->cookie, sizeof r->cookie);
+    header_value(head, "Accept-Language", r->accept_lang, sizeof r->accept_lang);
+    header_value(head, "X-Nano-Lang", r->req_lang, sizeof r->req_lang);
     header_value(head, "If-None-Match", r->if_none_match, sizeof r->if_none_match);
     char ae[128], conn[64];
     header_value(head, "Accept-Encoding", ae, sizeof ae);
@@ -1256,10 +1258,82 @@ static void restore_exec_listen_fd(void) {
     }
 }
 
+int g_req_en = 0;
+
+static int parse_lang_code(const char *s) {
+    if (!s || !*s) return -1;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    if (strncasecmp(s, "en", 2) == 0 && (s[2] == '\0' || s[2] == '-' || s[2] == '_' || s[2] == ';' || s[2] == ',' || s[2] == '\n' || s[2] == '\r')) return 1;
+    if (strncasecmp(s, "zh", 2) == 0 && (s[2] == '\0' || s[2] == '-' || s[2] == '_' || s[2] == ';' || s[2] == ',' || s[2] == '\n' || s[2] == '\r')) return 0;
+    return -1;
+}
+
+static int accept_lang_pref(const char *hdr) {
+    if (!hdr || !*hdr) return -1;
+    while (*hdr == ' ' || *hdr == '\t') hdr++;
+    if (!*hdr || *hdr == '*') return -1;
+    if (strncasecmp(hdr, "zh", 2) == 0) return 0;
+    return 1;
+}
+
+static int read_server_lang_pref(char out[16]) {
+    if (out) out[0] = '\0';
+    char p[512], buf[32] = "";
+    snprintf(p, sizeof p, "%s/lang", g_data);
+    if (read_file(p, buf, sizeof buf) > 0) {
+        int v = parse_lang_code(buf);
+        if (v >= 0) {
+            if (out) snprintf(out, 16, "%s", v ? "en" : "zh");
+            return v;
+        }
+    }
+    const char *env = getenv("NANO_LANG");
+    int v = parse_lang_code(env);
+    if (v >= 0) {
+        if (out) snprintf(out, 16, "%s", v ? "en" : "zh");
+        return v;
+    }
+    return -1;
+}
+
+static void save_server_lang(const char *val) {
+    char p[512], tmp[528];
+    snprintf(p, sizeof p, "%s/lang", g_data);
+    int v = parse_lang_code(val);
+    if (v < 0) {
+        unlink(p);
+        return;
+    }
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    int ofd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (ofd < 0) return;
+    const char *txt = v ? "en\n" : "zh\n";
+    (void)write_all(ofd, txt, 3);
+    close(ofd);
+    (void)rename(tmp, p);
+}
+
+static int resolve_req_en(const req_t *r) {
+    char q[16] = "";
+    if (query_param(r->query, "lang", q, sizeof q) > 0) {
+        int v = parse_lang_code(q);
+        if (v >= 0) return v;
+    }
+    int v = parse_lang_code(r->req_lang);
+    if (v >= 0) return v;
+    v = parse_lang_code(cookie_val(r->cookie, "nano_lang"));
+    if (v >= 0) return v;
+    v = read_server_lang_pref(NULL);
+    if (v >= 0) return v;
+    v = accept_lang_pref(r->accept_lang);
+    if (v >= 0) return v;
+    return 0;
+}
+
 void exec_module(int fd, const char *key) {
-    if (!key || !*key) { send_err(fd, 400, "未知模块"); return; }
+    if (!key || !*key) { send_err(fd, 400, L("未知模块", "Unknown module")); return; }
     if (strcmp(key, "hub") != 0 && !module_enabled(key)) {
-        send_err(fd, 403, "该模块未安装，请运行 nano-menu 添加");
+        send_err(fd, 403, L("该模块未安装，请运行 nano-menu 添加", "Module not installed; run nano-menu to add it"));
         return;
     }
     if (strcmp(g_role, "hub") == 0 &&
@@ -1274,7 +1348,10 @@ void exec_module(int fd, const char *key) {
     const char *bin = resolve_module_bin(key, &pass_mode);
     if (!bin) {
         char emsg[200];
-        snprintf(emsg, sizeof emsg, "未找到扩展引擎 %s/nano-full，请运行 nos menu 安装 Go 模块", g_bin_dir);
+        snprintf(emsg, sizeof emsg,
+            L("未找到扩展引擎 %s/nano-full，请运行 nos menu 安装 Go 模块",
+              "Extension engine %s/nano-full not found; run nos menu to install Go modules"),
+            g_bin_dir);
         send_err(fd, 404, emsg);
         return;
     }
@@ -1453,7 +1530,7 @@ static int compute_poll_timeout_ms(int burst_left) {
 }
 
 static const char C_FALLBACK_HTML[] =
-    "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>NanoOS C Core</title></head>"
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>NanoOS C Core</title></head>"
     "<body style=\"background:#07070a;color:#f5f5f7;font:14px sans-serif;padding:32px\">"
     "<h2>NanoOS C Core " NANO_VERSION "</h2><p>Please open in a modern browser (Accept-Encoding: gzip) or login via POST /api/login.</p>"
     "<!-- loginWrap --></body></html>";
@@ -1499,6 +1576,7 @@ static int handle_client_req(int fd, const struct sockaddr_storage *ca,
     g_cur_ka = (prc == 0 && r.keep_alive) ? 1 : 0;
     if (prc == 0) {
         g_last_activity = time(NULL);
+        g_req_en = resolve_req_en(&r);
         format_peer_ip(ca, r.ip);
         int is_get = strcmp(r.method, "GET") == 0;
         int is_head = strcmp(r.method, "HEAD") == 0;
@@ -1538,18 +1616,43 @@ static int handle_client_req(int fd, const struct sockaddr_storage *ca,
         } else {
             int pub_api = strcmp(r.path, "/api/health") == 0 ||
                           strcmp(r.path, "/api/login") == 0 ||
-                          strcmp(r.path, "/api/logout") == 0;
+                          strcmp(r.path, "/api/logout") == 0 ||
+                          strcmp(r.path, "/api/lang") == 0;
             if (!pub_api && !valid_token(cookie_val(r.cookie, "nano_sess"))) {
-                send_err(fd, 401, "未登录或会话已过期");
+                send_err(fd, 401, L("未登录或会话已过期", "Not logged in or session expired"));
             } else if (!csrf_ok(&r)) {
                 send_err(fd, 403, "cross-origin request rejected");
             } else if (is_get && strcmp(r.path, "/api/health") == 0) {
                 char hb[160];
                 snprintf(hb, sizeof hb, "{\"mode\":\"%s\",\"engine\":\"nano-c\",\"ok\":true,\"version\":\"" NANO_VERSION "\"}", g_role);
                 send_json(fd, 200, hb, NULL);
+            } else if (is_get && strcmp(r.path, "/api/lang") == 0) {
+                char setting[16] = "";
+                (void)read_server_lang_pref(setting);
+                char lb[128];
+                snprintf(lb, sizeof lb, "{\"ok\":true,\"lang\":\"%s\",\"setting\":\"%s\"}", g_req_en ? "en" : "zh", setting);
+                send_json(fd, 200, lb, NULL);
+            } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/lang") == 0) {
+                char lv[16] = "";
+                (void)json_field(r.body, "lang", lv, sizeof lv);
+                int v = parse_lang_code(lv);
+                char extra[160];
+                if (v >= 0) {
+                    snprintf(extra, sizeof extra, "Set-Cookie: nano_lang=%s; Path=/; Max-Age=31536000; SameSite=Lax\r\n", v ? "en" : "zh");
+                    g_req_en = v;
+                } else {
+                    snprintf(extra, sizeof extra, "Set-Cookie: nano_lang=; Path=/; Max-Age=-1; SameSite=Lax\r\n");
+                }
+                if (valid_token(cookie_val(r.cookie, "nano_sess"))) {
+                    save_server_lang(lv);
+                }
+                char lb[128];
+                snprintf(lb, sizeof lb, "{\"ok\":true,\"lang\":\"%s\",\"setting\":\"%s\"}",
+                    g_req_en ? "en" : "zh", v >= 0 ? (v ? "en" : "zh") : "");
+                send_json(fd, 200, lb, extra);
             } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/login") == 0) {
                 if (!allow_attempt(r.ip)) {
-                    send_err(fd, 429, "尝试次数过多");
+                    send_err(fd, 429, L("尝试次数过多", "Too many attempts"));
                 } else {
                     char pw[257] = "";
                     (void)json_field(r.body, "password", pw, sizeof pw);
@@ -1557,7 +1660,7 @@ static int handle_client_req(int fd, const struct sockaddr_storage *ca,
                     pbkdf2_sha256((const uint8_t *)pw, strlen(pw), g_auth.salt, 16, g_auth.iter, 32, h);
                     memset(pw, 0, sizeof pw);
                     if (!ct_equal(h, g_auth.hash, 32)) {
-                        send_err(fd, 401, "密码错误");
+                        send_err(fd, 401, L("密码错误", "Incorrect password"));
                     } else {
                         clear_attempts(r.ip);
                         char tok[128], extra[256];

@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"nano/internal/i18n"
 )
 
 type Config struct {
@@ -183,6 +185,10 @@ func (b *Bot) call(ctx context.Context, token, method string, form url.Values, o
 	return nil
 }
 
+func (b *Bot) lang() string {
+	return i18n.ServerLang(b.dataDir)
+}
+
 func (b *Bot) sendMessage(ctx context.Context, token, chatID, text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -190,7 +196,7 @@ func (b *Bot) sendMessage(ctx context.Context, token, chatID, text string) {
 	}
 	runes := []rune(text)
 	if len(runes) > 3500 {
-		text = string(runes[:3500]) + "\n...(截断)"
+		text = string(runes[:3500]) + i18n.Pick(b.lang(), "\n...(截断)", "\n...(truncated)")
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -303,8 +309,9 @@ func (b *Bot) handleUpdate(ctx context.Context, token, ownerChatID string, u tgU
 	if at := strings.IndexByte(firstCmd, '@'); at > 0 && strings.HasPrefix(firstCmd, "/") {
 		firstCmd = firstCmd[:at]
 	}
+	lang := b.lang()
 	if firstCmd == "/id" {
-		b.sendMessage(ctx, token, chatID, "你的 Chat ID："+chatID)
+		b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "你的 Chat ID：", "Your Chat ID: ")+chatID)
 		return
 	}
 	if chatID != ownerChatID {
@@ -320,7 +327,15 @@ func (b *Bot) handleUpdate(ctx context.Context, token, ownerChatID string, u tgU
 
 	switch cmd {
 	case "/start", "/help":
-		b.sendMessage(ctx, token, chatID, helpText())
+		b.sendMessage(ctx, token, chatID, helpText(lang))
+	case "/lang":
+		target := i18n.Normalize(args)
+		if target == "" {
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "用法：/lang en 或 /lang zh", "Usage: /lang en or /lang zh"))
+			return
+		}
+		_ = i18n.SaveFile(b.dataDir, target)
+		b.sendMessage(ctx, token, chatID, i18n.Pick(target, "已切换系统语言为简体中文", "System language switched to English"))
 	case "/status":
 		b.sendMessage(ctx, token, chatID, b.backend.StatusText())
 	case "/tasks":
@@ -329,48 +344,56 @@ func (b *Bot) handleUpdate(ctx context.Context, token, ownerChatID string, u tgU
 		b.sendMessage(ctx, token, chatID, b.backend.RunsText())
 	case "/run":
 		if args == "" {
-			b.sendMessage(ctx, token, chatID, "用法：/run <任务名称或ID>")
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "用法：/run <任务名称或ID>", "Usage: /run <task_name_or_id>"))
 			return
 		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		runID, err := b.backend.TriggerTask(cctx, args)
 		cancel()
 		if err != nil {
-			b.sendMessage(ctx, token, chatID, "触发失败："+err.Error())
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "触发失败：", "Trigger failed: ")+i18n.Translate(lang, err.Error()))
 		} else {
-			b.sendMessage(ctx, token, chatID, fmt.Sprintf("已触发任务 %s\n运行 ID：%s\n用 /runs 查看进度", args, runID))
+			if i18n.IsEN(lang) {
+				b.sendMessage(ctx, token, chatID, fmt.Sprintf("Triggered task %s\nRun ID: %s\nUse /runs to check progress", args, runID))
+			} else {
+				b.sendMessage(ctx, token, chatID, fmt.Sprintf("已触发任务 %s\n运行 ID：%s\n用 /runs 查看进度", args, runID))
+			}
 		}
 	case "/stop":
 		if args == "" {
-			b.sendMessage(ctx, token, chatID, "用法：/stop <运行ID>")
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "用法：/stop <运行ID>", "Usage: /stop <run_id>"))
 			return
 		}
 		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		err := b.backend.StopRun(cctx, args)
 		cancel()
 		if err != nil {
-			b.sendMessage(ctx, token, chatID, "停止失败："+err.Error())
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "停止失败：", "Stop failed: ")+i18n.Translate(lang, err.Error()))
 		} else {
-			b.sendMessage(ctx, token, chatID, "已发送停止指令："+args)
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "已发送停止指令：", "Stop signal sent: ")+args)
 		}
 	case "/dl":
 		if args == "" {
-			b.sendMessage(ctx, token, chatID, "用法：/dl <B站/YouTube/直链 URL>\n解析清晰度后可执行 /save <URL> <选项ID> 后台下载")
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang,
+				"用法：/dl <B站/YouTube/直链 URL>\n解析清晰度后可执行 /save <URL> <选项ID> 后台下载",
+				"Usage: /dl <Bilibili/YouTube/direct URL>\nInspect formats, then run /save <URL> <option_id> to download in background"))
 			return
 		}
-		b.sendMessage(ctx, token, chatID, "正在解析，请稍候...")
+		b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "正在解析，请稍候...", "Parsing media URL, please wait..."))
 		cctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 		out, err := b.backend.ParseVideo(cctx, args)
 		cancel()
 		if err != nil {
-			b.sendMessage(ctx, token, chatID, "解析失败："+err.Error())
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "解析失败：", "Parse failed: ")+i18n.Translate(lang, err.Error()))
 		} else {
 			b.sendMessage(ctx, token, chatID, out)
 		}
 	case "/save":
 		fields := strings.Fields(args)
 		if len(fields) == 0 {
-			b.sendMessage(ctx, token, chatID, "用法：/save <URL> [选项ID，默认自动合并最佳清晰度]\n先用 /dl <URL> 查看可选选项 ID")
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang,
+				"用法：/save <URL> [选项ID，默认自动合并最佳清晰度]\n先用 /dl <URL> 查看可选选项 ID",
+				"Usage: /save <URL> [option_id, default best mux]\nRun /dl <URL> first to list option IDs"))
 			return
 		}
 		optID := ""
@@ -381,12 +404,16 @@ func (b *Bot) handleUpdate(ctx context.Context, token, ownerChatID string, u tgU
 		runID, err := b.backend.SaveVideo(cctx, fields[0], optID)
 		cancel()
 		if err != nil {
-			b.sendMessage(ctx, token, chatID, "下载触发失败："+err.Error())
+			b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "下载触发失败：", "Download failed: ")+i18n.Translate(lang, err.Error()))
 		} else {
-			b.sendMessage(ctx, token, chatID, fmt.Sprintf("已开始后台落盘下载：\n%s\n选项：%s\n运行 ID：%s\n用 /runs 查看进度", fields[0], nonEmpty(optID, "默认合并"), runID))
+			if i18n.IsEN(lang) {
+				b.sendMessage(ctx, token, chatID, fmt.Sprintf("Background download started:\n%s\nOption: %s\nRun ID: %s\nUse /runs to check progress", fields[0], nonEmpty(optID, "best mux"), runID))
+			} else {
+				b.sendMessage(ctx, token, chatID, fmt.Sprintf("已开始后台落盘下载：\n%s\n选项：%s\n运行 ID：%s\n用 /runs 查看进度", fields[0], nonEmpty(optID, "默认合并"), runID))
+			}
 		}
 	default:
-		b.sendMessage(ctx, token, chatID, "未知指令 "+cmd+"\n\n"+helpText())
+		b.sendMessage(ctx, token, chatID, i18n.Pick(lang, "未知指令 ", "Unknown command ")+cmd+"\n\n"+helpText(lang))
 	}
 }
 
@@ -397,7 +424,18 @@ func nonEmpty(s, def string) string {
 	return s
 }
 
-func helpText() string {
+func helpText(lang string) string {
+	if i18n.IsEN(lang) {
+		return "NanoEngine Remote Control (Owner Chat ID only)\n\n" +
+			"/status — Memory / disk / task status\n" +
+			"/tasks — List scheduled tasks\n" +
+			"/runs — Recent runs & status\n" +
+			"/run <name or ID> — Run a task now\n" +
+			"/stop <run_id> — Stop a running job\n" +
+			"/dl <video URL> — Parse video/direct download formats\n" +
+			"/save <URL> [option_id] — Download to server in background\n" +
+			"/lang <en|zh> — Switch system language"
+	}
 	return "NanoEngine 遥控端（仅限你的 Chat ID 可用）\n\n" +
 		"/status — 整机内存/磁盘/任务状态\n" +
 		"/tasks — 列出定时任务\n" +
@@ -405,5 +443,6 @@ func helpText() string {
 		"/run <任务名或ID> — 立即运行一个任务\n" +
 		"/stop <运行ID> — 停止正在运行的任务\n" +
 		"/dl <视频URL> — 解析 B站/YouTube/直链清晰度\n" +
-		"/save <URL> [选项ID] — 后台落盘下载到小鸡"
+		"/save <URL> [选项ID] — 后台落盘下载到小鸡\n" +
+		"/lang <en|zh> — 切换系统语言"
 }

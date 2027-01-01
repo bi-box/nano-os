@@ -66,9 +66,9 @@ static void handle_pub_sl_list(int fd) {
 static void handle_pub_sl_upsert(int fd, const req_t *r) {
     char code[64] = "", url[2048] = "";
     (void)json_field(r->body, "code", code, sizeof code);
-    if (json_field(r->body, "url", url, sizeof url) <= 0) { send_err(fd, 400, "缺少目标 URL"); return; }
+    if (json_field(r->body, "url", url, sizeof url) <= 0) { send_err(fd, 400, L("缺少目标 URL", "Missing target URL")); return; }
     if ((strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) || strpbrk(url, "\r\n\t") != NULL) {
-        send_err(fd, 400, "URL 必须以 http(s):// 开头且不含控制字符");
+        send_err(fd, 400, L("URL 必须以 http(s):// 开头且不含控制字符", "URL must start with http(s):// and contain no control characters"));
         return;
     }
     if (!code[0]) {
@@ -77,7 +77,7 @@ static void handle_pub_sl_upsert(int fd, const req_t *r) {
         for (int i = 0; i < 6; i++) { seed = seed * 1103515245u + 12345u; code[i] = alpha[(seed >> 16) % (sizeof(alpha) - 1)]; }
         code[6] = '\0';
     } else if (!valid_slug_or_code(code, 48)) {
-        send_err(fd, 400, "短码仅允许字母、数字、-、_");
+        send_err(fd, 400, L("短码仅允许字母、数字、-、_", "Short code allows only letters, digits, '-', '_'"));
         return;
     }
     int ttl = json_int_field(r->body, "ttl_sec");
@@ -90,7 +90,7 @@ static void handle_pub_sl_upsert(int fd, const req_t *r) {
     int on = old ? read_file(path, old, 65536) : -1;
 
     int ofd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (ofd < 0) { free(old); send_err(fd, 500, "写入失败"); return; }
+    if (ofd < 0) { free(old); send_err(fd, 500, L("写入失败", "Write failed")); return; }
     char line[2200];
     int ln = snprintf(line, sizeof line, "%s\t%s\t%lld\n", code, url, (long long)exp);
     (void)write_all(ofd, line, (size_t)ln);
@@ -121,7 +121,7 @@ static void handle_pub_sl_upsert(int fd, const req_t *r) {
 static void handle_pub_sl_del(int fd, const req_t *r) {
     char code[64] = "";
     (void)query_param(r->query, "code", code, sizeof code);
-    if (!valid_slug_or_code(code, 48)) { send_err(fd, 400, "无效短码"); return; }
+    if (!valid_slug_or_code(code, 48)) { send_err(fd, 400, L("无效短码", "Invalid short code")); return; }
     char path[512], tmp[528];
     snprintf(path, sizeof path, "%s/shortlinks.tsv", g_data);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -188,13 +188,13 @@ static void handle_pub_site_list(int fd) {
 static void handle_pub_site_read(int fd, const req_t *r) {
     char slug[80] = "";
     (void)query_param(r->query, "slug", slug, sizeof slug);
-    if (!valid_slug_or_code(slug, 64)) { send_err(fd, 400, "无效 slug"); return; }
+    if (!valid_slug_or_code(slug, 64)) { send_err(fd, 400, L("无效 slug", "Invalid slug")); return; }
     char p[512];
     snprintf(p, sizeof p, "%s/site_src/%s.md", g_data, slug);
     char *raw = malloc(131072), *esc = malloc(262144);
     if (!raw || !esc) { free(raw); free(esc); send_err(fd, 500, "oom"); return; }
     int n = read_file(p, raw, 131072);
-    if (n < 0) { free(raw); free(esc); send_err(fd, 404, "文章不存在"); return; }
+    if (n < 0) { free(raw); free(esc); send_err(fd, 404, L("文章不存在", "Post not found")); return; }
     size_t el = json_escape(raw, esc, 262144);
     char *out = malloc(el + 128);
     if (out) {
@@ -220,7 +220,7 @@ static void write_atomic_str(const char *path, const char *data, size_t len, mod
 static void handle_pub_site_publish(int fd, const req_t *r) {
     char slug[80] = "";
     if (json_field(r->body, "slug", slug, sizeof slug) <= 0 || !valid_slug_or_code(slug, 64)) {
-        send_err(fd, 400, "slug 仅允许字母、数字、-、_");
+        send_err(fd, 400, L("slug 仅允许字母、数字、-、_", "Slug allows only letters, digits, '-', '_'"));
         return;
     }
     char *md = malloc(MAX_BODY);
@@ -256,7 +256,7 @@ static void handle_pub_site_publish(int fd, const req_t *r) {
 static void handle_pub_site_rm(int fd, const req_t *r) {
     char slug[80] = "";
     (void)query_param(r->query, "slug", slug, sizeof slug);
-    if (!valid_slug_or_code(slug, 64)) { send_err(fd, 400, "无效 slug"); return; }
+    if (!valid_slug_or_code(slug, 64)) { send_err(fd, 400, L("无效 slug", "Invalid slug")); return; }
     char p[512];
     snprintf(p, sizeof p, "%s/site_src/%s.md", g_data, slug);
     unlink(p);

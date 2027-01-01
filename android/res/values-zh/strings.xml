@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NanoOS</string>
+    <string name="btn_password">密码</string>
+    <string name="btn_lan">局域网</string>
+    <string name="btn_exit">退出</string>
+    <string name="btn_retry_start">重试启动</string>
+    <string name="splash_starting">正在启动本地核心…</string>
+    <string name="splash_retrying">正在重试启动…</string>
+    <string name="splash_timeout">本地服务启动超时，请点击重试</string>
+    <string name="toast_pw_copied">已复制管理员密码</string>
+    <string name="toast_lan_copied">已复制访问地址: %1$s</string>
+    <string name="toast_dl_queued">已加入系统下载队列: %1$s</string>
+    <string name="toast_dl_failed">拉起系统下载失败，尝试改用外部浏览器: %1$s</string>
+    <string name="dl_desc">NanoOS 媒体/文件下载</string>
+    <string name="notif_channel_name">NanoOS 后台服务</string>
+    <string name="notif_channel_desc">保持 NanoOS 本地面板与视频下载服务在后台运行</string>
+    <string name="notif_title">NanoOS 控制台</string>
+    <string name="notif_running">运行中 · http://127.0.0.1:%1$d</string>
+    <string name="notif_stop">停止服务</string>
+    <string name="err_core_missing">未找到核心引擎: %1$s</string>
+</resources>

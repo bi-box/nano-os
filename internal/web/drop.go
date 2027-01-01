@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"nano/internal/drop"
+	"nano/internal/i18n"
 )
 
 type dropHolder struct {
@@ -176,7 +177,7 @@ func (s *Server) handleDropDownload(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(err.Error(), "一次性") {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusGone)
-			_, _ = w.Write([]byte("该一次性链接已被下载使用。\n"))
+			_, _ = w.Write([]byte(i18n.Pick(s.reqLang(r), "该一次性链接已被下载使用。\n", "This one-time download link has already been used.\n")))
 			return
 		}
 		http.NotFound(w, r)

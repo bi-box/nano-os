@@ -25,6 +25,7 @@ import (
 
 	"nano/internal/auth"
 	"nano/internal/core"
+	"nano/internal/i18n"
 	"nano/internal/runner"
 	"nano/internal/sysmon"
 	"nano/internal/tunnel"
@@ -51,6 +52,26 @@ var modules = []moduleInfo{
 	{"ops", "go", "运维监控与网络", "Uptime / DDNS / TCP追踪·端口矩阵·WHOIS / 测速 / S3备份 / 隧道·终端", "nano-mod-ops"},
 	{"studio", "go", "RSS·图片·插件", "流式 RSS 阅读器 / YCbCr 低内存图片工坊 / Webhook / 外部插件 / TG Bot", "nano-mod-studio"},
 	{"full", "go", "全功能超级面板", "单进程共享运行时 · 全部 20+ 纳米模块同屏一站式运行", "nano-full"},
+}
+
+var modulesEN = []moduleInfo{
+	{"sys", "c", "System Monitor", "⚡ C Core (~140 KiB) · CPU / cgroup metrics / process killer / live logs", "nano-c-sys"},
+	{"files", "c", "Zero-Copy Files", "⚡ C Core (~150 KiB) · sendfile download / 64K streaming upload / editor", "nano-c-files"},
+	{"publish", "c", "Shortlinks & Blog", "⚡ C Core (~140 KiB) · 24×7 shortlinks / static blog / dev utilities", "nano-c-publish"},
+	{"tasks", "go", "Task Scheduler", "5/6-field Cron / script sandbox / repo sync / env vars / live logs", "nano-mod-tasks"},
+	{"media", "go", "Media & Cloud Push", "Bilibili / YouTube / HLS(AES-128) live stream & WebDAV / S3 zero-disk push", "nano-mod-media"},
+	{"vault", "go", "Password Vault", "Isolated AES-256-GCM vault / zero-alloc TOTP / burn-after-read pastes", "nano-mod-vault"},
+	{"ops", "go", "Ops & Network", "Uptime / DDNS / TCP trace · port matrix · WHOIS / speedtest / S3 / tunnel", "nano-mod-ops"},
+	{"studio", "go", "RSS · Image · Plugins", "Streaming RSS / YCbCr image optimizer / Webhooks / plugins / TG Bot", "nano-mod-studio"},
+	{"full", "go", "Full Workspace", "Single shared process · all 20+ nano modules in one workspace", "nano-full"},
+}
+
+func (h *hub) reqLang(r *http.Request) string {
+	return i18n.FromRequest(r, h.dir, "")
+}
+
+func (h *hub) writeErr(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	h.writeJSON(w, code, map[string]string{"error": i18n.Translate(h.reqLang(r), msg)})
 }
 
 type hub struct {
@@ -159,6 +180,28 @@ func (h *hub) routes() http.Handler {
 		h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": core.Version, "mode": "hub"})
 	})
 	mux.HandleFunc("POST /api/login", h.handleLogin)
+	mux.HandleFunc("GET /api/lang", func(w http.ResponseWriter, r *http.Request) {
+		h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lang": h.reqLang(r), "setting": i18n.ServerLang(h.dir)})
+	})
+	mux.HandleFunc("POST /api/lang", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Lang string `json:"lang"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil {
+			h.writeErr(w, r, http.StatusBadRequest, "请求格式错误")
+			return
+		}
+		lang := i18n.Normalize(in.Lang)
+		i18n.SetCookie(w, r, lang)
+		if h.auth.ValidToken(cookieOf(r), time.Now()) {
+			_ = i18n.SaveFile(h.dir, lang)
+		}
+		eff := lang
+		if eff == "" {
+			eff = h.reqLang(r)
+		}
+		h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lang": eff, "setting": lang})
+	})
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
 		h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -197,9 +240,9 @@ func (h *hub) routes() http.Handler {
 			}
 		}()
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/health" {
+		if strings.HasPrefix(p, "/api/") && p != "/api/login" && p != "/api/health" && p != "/api/lang" {
 			if !h.auth.ValidToken(cookieOf(r), time.Now()) {
-				h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录或会话已过期"})
+				h.writeErr(w, r, http.StatusUnauthorized, "未登录或会话已过期")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
@@ -228,18 +271,18 @@ func (h *hub) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := auth.ClientIP(r.RemoteAddr)
 	if ok, retry := h.auth.AllowAttempt(ip); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
-		h.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "尝试次数过多"})
+		h.writeErr(w, r, http.StatusTooManyRequests, "尝试次数过多")
 		return
 	}
 	var in struct {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		h.writeErr(w, r, http.StatusBadRequest, "请求格式错误")
 		return
 	}
 	if !h.auth.VerifyPassword(in.Password) {
-		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": auth.ErrBadCredentials.Error()})
+		h.writeErr(w, r, http.StatusUnauthorized, auth.ErrBadCredentials.Error())
 		return
 	}
 	h.auth.ClearAttempts(ip)
@@ -259,10 +302,16 @@ func (h *hub) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
+	lang := h.reqLang(r)
+	mods := modules
+	if i18n.IsEN(lang) {
+		mods = modulesEN
+	}
 	h.writeJSON(w, http.StatusOK, map[string]any{
 		"version":          core.Version,
 		"uptime_sec":       core.UptimeSec(),
-		"modules":          modules,
+		"lang":             lang,
+		"modules":          mods,
 		"active":           "",
 		"idle_sec":         h.idleSec,
 		"mem_scope":        mo.Scope,
@@ -279,12 +328,12 @@ func (h *hub) handleStart(w http.ResponseWriter, r *http.Request) {
 		Module string `json:"module"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		h.writeErr(w, r, http.StatusBadRequest, "请求格式错误")
 		return
 	}
 	bin, ok := h.binFor(in.Module)
 	if !ok {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未知模块: " + in.Module})
+		h.writeErr(w, r, http.StatusBadRequest, "未知模块: "+in.Module)
 		return
 	}
 	selfBin, _ := os.Executable()

@@ -57,10 +57,10 @@ static void handle_fm_list(int fd, const req_t *r) {
     char dir_rel[256] = "";
     (void)query_param(r->query, "dir", dir_rel, sizeof dir_rel);
     char full[512];
-    if (resolve_safe_path(dir_rel, full) != 0) { send_err(fd, 400, "非法路径"); return; }
+    if (resolve_safe_path(dir_rel, full) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
 
     DIR *d = opendir(full);
-    if (!d) { send_err(fd, 404, "目录不存在"); return; }
+    if (!d) { send_err(fd, 404, L("目录不存在", "Directory not found")); return; }
 
     struct statvfs sv;
     uint64_t disk_total = 0, disk_free = 0;
@@ -113,14 +113,14 @@ static void handle_fm_download(int fd, const req_t *r) {
     char rel[256] = "";
     (void)query_param(r->query, "path", rel, sizeof rel);
     char full[512];
-    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法路径"); return; }
+    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
     const char *base = strrchr(rel, '/');
     base = base ? base + 1 : rel;
     char inline_v[8] = "";
     (void)query_param(r->query, "inline", inline_v, sizeof inline_v);
     if (serve_file_zerocopy(fd, full, strcmp(r->method, "HEAD") == 0, "no-store",
                             strcmp(inline_v, "1") == 0 ? NULL : base) != 0) {
-        send_err(fd, 404, "文件不存在");
+        send_err(fd, 404, L("文件不存在", "File not found"));
     }
 }
 
@@ -128,14 +128,14 @@ static void handle_fm_upload(int fd, const req_t *r) {
     char rel[256] = "";
     (void)query_param(r->query, "path", rel, sizeof rel);
     char full[512];
-    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法上传路径"); return; }
-    if (r->content_length <= 0) { send_err(fd, 400, "缺少 Content-Length"); return; }
+    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法上传路径", "Invalid upload path")); return; }
+    if (r->content_length <= 0) { send_err(fd, 400, L("缺少 Content-Length", "Missing Content-Length")); return; }
 
     struct statvfs sv;
     if (statvfs(g_data, &sv) == 0) {
         uint64_t avail = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
         if (avail < MIN_FREE_BYTES + (uint64_t)r->content_length) {
-            send_err(fd, 413, "磁盘余量不足（须保留 128 MiB 安全水位）");
+            send_err(fd, 413, L("磁盘余量不足（须保留 128 MiB 安全水位）", "Insufficient disk space (128 MiB safety reserve required)"));
             return;
         }
     }
@@ -146,7 +146,7 @@ static void handle_fm_upload(int fd, const req_t *r) {
     char tmp[540];
     snprintf(tmp, sizeof tmp, "%s.nano_up", full);
     int ofd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (ofd < 0) { send_err(fd, 400, "无法创建目标文件（请先确认目录存在）"); return; }
+    if (ofd < 0) { send_err(fd, 400, L("无法创建目标文件（请先确认目录存在）", "Failed to create target file (ensure directory exists)")); return; }
 
     int64_t written = 0, want = r->content_length;
     int err = 0;
@@ -177,12 +177,12 @@ static void handle_fm_upload(int fd, const req_t *r) {
 
     if (err || written != want) {
         unlink(tmp);
-        send_err(fd, 400, "上传中断或写入失败");
+        send_err(fd, 400, L("上传中断或写入失败", "Upload interrupted or write failed"));
         return;
     }
     if (rename(tmp, full) != 0) {
         unlink(tmp);
-        send_err(fd, 500, "保存文件失败");
+        send_err(fd, 500, L("保存文件失败", "Failed to save file"));
         return;
     }
     char out[256];
@@ -194,13 +194,13 @@ static void handle_fm_read(int fd, const req_t *r) {
     char rel[256] = "";
     (void)query_param(r->query, "path", rel, sizeof rel);
     char full[512];
-    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法路径"); return; }
+    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
     int ffd = open(full, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (ffd < 0) { send_err(fd, 404, "文件不存在"); return; }
+    if (ffd < 0) { send_err(fd, 404, L("文件不存在", "File not found")); return; }
     struct stat st;
     if (fstat(ffd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size > 262144) {
         close(ffd);
-        send_err(fd, 400, "仅支持在线编辑 ≤ 256 KiB 的文本文件");
+        send_err(fd, 400, L("仅支持在线编辑 ≤ 256 KiB 的文本文件", "Online editor supports text files up to 256 KiB only"));
         return;
     }
     char *raw = malloc((size_t)st.st_size + 1);
@@ -224,43 +224,43 @@ static void handle_fm_read(int fd, const req_t *r) {
 
 static void handle_fm_write(int fd, const req_t *r) {
     char rel[256] = "";
-    if (json_field(r->body, "path", rel, sizeof rel) <= 0) { send_err(fd, 400, "缺少 path"); return; }
+    if (json_field(r->body, "path", rel, sizeof rel) <= 0) { send_err(fd, 400, L("缺少 path", "Missing path")); return; }
     char full[512];
-    if (resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法或受保护路径"); return; }
+    if (resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法或受保护路径", "Invalid or protected path")); return; }
     char *content = malloc(MAX_BODY);
     if (!content) { send_err(fd, 500, "oom"); return; }
     int n = json_field(r->body, "content", content, MAX_BODY);
-    if (n < 0) { free(content); send_err(fd, 400, "缺少 content"); return; }
+    if (n < 0) { free(content); send_err(fd, 400, L("缺少 content", "Missing content")); return; }
     char tmp[540];
     snprintf(tmp, sizeof tmp, "%s.tmp", full);
     int ofd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (ofd < 0) { free(content); send_err(fd, 400, "写入失败"); return; }
+    if (ofd < 0) { free(content); send_err(fd, 400, L("写入失败", "Write failed")); return; }
     int werr = write_all(ofd, content, (size_t)n);
     (void)fdatasync(ofd);
     close(ofd);
     free(content);
-    if (werr != 0 || rename(tmp, full) != 0) { unlink(tmp); send_err(fd, 500, "保存失败"); return; }
+    if (werr != 0 || rename(tmp, full) != 0) { unlink(tmp); send_err(fd, 500, L("保存失败", "Save failed")); return; }
     send_json(fd, 200, "{\"ok\":true}", NULL);
 }
 
 static void handle_fm_mkdir(int fd, const req_t *r) {
     char rel[256] = "";
-    if (json_field(r->body, "path", rel, sizeof rel) <= 0) { send_err(fd, 400, "缺少 path"); return; }
+    if (json_field(r->body, "path", rel, sizeof rel) <= 0) { send_err(fd, 400, L("缺少 path", "Missing path")); return; }
     char full[512];
-    if (resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法路径"); return; }
-    if (mkdir(full, 0755) != 0 && errno != EEXIST) { send_err(fd, 400, "建目录失败"); return; }
+    if (resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
+    if (mkdir(full, 0755) != 0 && errno != EEXIST) { send_err(fd, 400, L("建目录失败", "Failed to create directory")); return; }
     send_json(fd, 200, "{\"ok\":true}", NULL);
 }
 
 static void handle_fm_rename(int fd, const req_t *r) {
     char src[256] = "", dst[256] = "";
     if (json_field(r->body, "from", src, sizeof src) <= 0 || json_field(r->body, "to", dst, sizeof dst) <= 0) {
-        send_err(fd, 400, "缺少 from/to");
+        send_err(fd, 400, L("缺少 from/to", "Missing from/to"));
         return;
     }
     char f1[512], f2[512];
-    if (resolve_safe_path(src, f1) != 0 || resolve_safe_path(dst, f2) != 0) { send_err(fd, 400, "非法路径"); return; }
-    if (rename(f1, f2) != 0) { send_err(fd, 400, "重命名失败"); return; }
+    if (resolve_safe_path(src, f1) != 0 || resolve_safe_path(dst, f2) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
+    if (rename(f1, f2) != 0) { send_err(fd, 400, L("重命名失败", "Rename failed")); return; }
     send_json(fd, 200, "{\"ok\":true}", NULL);
 }
 
@@ -268,11 +268,11 @@ static void handle_fm_rm(int fd, const req_t *r) {
     char rel[256] = "";
     (void)query_param(r->query, "path", rel, sizeof rel);
     char full[512];
-    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, "非法路径"); return; }
+    if (!rel[0] || resolve_safe_path(rel, full) != 0) { send_err(fd, 400, L("非法路径", "Invalid path")); return; }
     struct stat st;
-    if (lstat(full, &st) != 0) { send_err(fd, 404, "不存在"); return; }
+    if (lstat(full, &st) != 0) { send_err(fd, 404, L("不存在", "Not found")); return; }
     int rc = S_ISDIR(st.st_mode) ? rmdir(full) : unlink(full);
-    if (rc != 0) { send_err(fd, 400, "删除失败（目录须为空）"); return; }
+    if (rc != 0) { send_err(fd, 400, L("删除失败（目录须为空）", "Delete failed (directory must be empty)")); return; }
     send_json(fd, 200, "{\"ok\":true}", NULL);
 }
 

@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"nano/internal/i18n"
 	"nano/internal/notify"
 	"nano/internal/tools"
 )
@@ -471,13 +472,21 @@ func (m *Manager) checkTarget(ctx context.Context, t *Target, manual bool) {
 	}
 	st.LastMsg = msg
 
+	en := i18n.IsEN(i18n.ServerLang(m.dataDir))
 	if res.OK {
 		st.Fails = 0
 		st.DownSince = 0
 		st.Status = "up"
 		if prev == "down" {
-			body := fmt.Sprintf("监控项: %s\n地址: %s\n最新响应: %s\n恢复时间: %s", t.Name, t.URL, res.Message, now.Format("2006-01-02 15:04:05"))
-			alerts = append(alerts, m.makeAlertLocked(t, "✅ 恢复在线: "+t.Name, body))
+			var title, body string
+			if en {
+				title = "✅ Back Online: " + t.Name
+				body = fmt.Sprintf("Monitor: %s\nTarget: %s\nResponse: %s\nRecovered: %s", t.Name, t.URL, res.Message, now.Format("2006-01-02 15:04:05"))
+			} else {
+				title = "✅ 恢复在线: " + t.Name
+				body = fmt.Sprintf("监控项: %s\n地址: %s\n最新响应: %s\n恢复时间: %s", t.Name, t.URL, res.Message, now.Format("2006-01-02 15:04:05"))
+			}
+			alerts = append(alerts, m.makeAlertLocked(t, title, body))
 		}
 	} else {
 		st.Fails++
@@ -486,8 +495,15 @@ func (m *Manager) checkTarget(ctx context.Context, t *Target, manual bool) {
 			if st.DownSince == 0 {
 				st.DownSince = nowUnix - int64(t.FailThreshold-1)*int64(t.IntervalSec)
 			}
-			body := fmt.Sprintf("监控项: %s\n地址: %s\n原因: %s\n连续失败: %d 次\n告警时间: %s", t.Name, t.URL, res.Message, st.Fails, now.Format("2006-01-02 15:04:05"))
-			alerts = append(alerts, m.makeAlertLocked(t, "🔴 服务异常 DOWN: "+t.Name, body))
+			var title, body string
+			if en {
+				title = "🔴 Service DOWN: " + t.Name
+				body = fmt.Sprintf("Monitor: %s\nTarget: %s\nReason: %s\nConsecutive fails: %d\nAlert time: %s", t.Name, t.URL, res.Message, st.Fails, now.Format("2006-01-02 15:04:05"))
+			} else {
+				title = "🔴 服务异常 DOWN: " + t.Name
+				body = fmt.Sprintf("监控项: %s\n地址: %s\n原因: %s\n连续失败: %d 次\n告警时间: %s", t.Name, t.URL, res.Message, st.Fails, now.Format("2006-01-02 15:04:05"))
+			}
+			alerts = append(alerts, m.makeAlertLocked(t, title, body))
 		} else if prev != "down" {
 			// Below debounce threshold: record failure in history as not-OK but keep overall status.
 			if prev == "unknown" && st.Fails == 1 {
@@ -512,8 +528,15 @@ func (m *Manager) checkTarget(ctx context.Context, t *Target, manual bool) {
 	// TLS certificate expiry warning (at most once per 24h per target).
 	if res.TLSExpiry != "" && t.CertWarnDays >= 0 && res.TLSDaysLeft <= t.CertWarnDays && nowUnix-st.LastCertWarn >= historyWindowS {
 		st.LastCertWarn = nowUnix
-		body := fmt.Sprintf("监控项: %s\n地址: %s\n证书到期日: %s（剩余 %d 天）\n请及时续期证书。", t.Name, t.URL, res.TLSExpiry, res.TLSDaysLeft)
-		alerts = append(alerts, m.makeAlertLocked(t, "🔐 证书即将到期: "+t.Name, body))
+		var title, body string
+		if en {
+			title = "🔐 TLS Certificate Expiring: " + t.Name
+			body = fmt.Sprintf("Monitor: %s\nTarget: %s\nExpires: %s (%d days left)\nPlease renew the certificate soon.", t.Name, t.URL, res.TLSExpiry, res.TLSDaysLeft)
+		} else {
+			title = "🔐 证书即将到期: " + t.Name
+			body = fmt.Sprintf("监控项: %s\n地址: %s\n证书到期日: %s（剩余 %d 天）\n请及时续期证书。", t.Name, t.URL, res.TLSExpiry, res.TLSDaysLeft)
+		}
+		alerts = append(alerts, m.makeAlertLocked(t, title, body))
 	}
 
 	// Save to disk ONLY on state transition (or manual check on transition); routine
@@ -581,56 +604,91 @@ func (m *Manager) PublicSnapshot() []PublicEntry {
 	return out
 }
 
-// RenderStatusHTML renders the public status page with strings.Builder +
-// html.EscapeString (autoescape every dynamic string), avoiding html/template
-// which adds ~2.1 MB of parser machinery to the static binary.
+// RenderStatusHTML renders the public status page in default language (zh).
 func RenderStatusHTML(w http.ResponseWriter, items []PublicEntry) {
+	RenderStatusHTMLWithLang(w, items, i18n.ZH)
+}
+
+// RenderStatusHTMLWithLang renders the public status page in English or Chinese
+// with a built-in language toggle, using strings.Builder + html.EscapeString.
+func RenderStatusHTMLWithLang(w http.ResponseWriter, items []PublicEntry, lang string) {
+	en := i18n.IsEN(lang)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	var b strings.Builder
-	b.Grow(1024 + len(items)*420)
+	b.Grow(1400 + len(items)*440)
+	htmlLang := i18n.Pick(lang, "zh-CN", "en")
+	title := i18n.Pick(lang, "服务运行状态 · NanoOS", "Service Status · NanoOS")
+	heading := i18n.Pick(lang, "服务运行状态", "Service Status")
+	sub := i18n.Pick(lang, "每 60 秒自动刷新 · 统计窗口：近 24 小时", "Auto-refreshes every 60s · Window: last 24 hours")
+	nextLang := i18n.Pick(lang, "en", "zh")
+	switchLbl := i18n.Pick(lang, "EN", "中文")
 	b.WriteString(`<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="refresh" content="60"><title>服务运行状态 · NanoOS</title>
+<html lang="` + htmlLang + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="refresh" content="60"><title>` + title + `</title>
 <style>
 :root{--bg:#09090b;--card:#111114;--bd:rgba(255,255,255,.08);--tx:#f4f4f6;--mu:#8e909c;--ok:#10b981;--err:#f43f5e;--warn:#f59e0b}
 @media(prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#ffffff;--bd:rgba(9,9,11,.08);--tx:#09090b;--mu:#5c5f6b;--ok:#059669;--err:#e11d48;--warn:#d97706}}
 *{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;background:var(--bg);color:var(--tx);margin:0;padding:32px 16px 56px;-webkit-font-smoothing:antialiased}
-.wrap{max-width:740px;margin:0 auto}h1{font-size:24px;font-weight:700;letter-spacing:-.03em;margin:0 0 6px}.sub{color:var(--mu);font-size:13.5px;margin-bottom:24px}
+.wrap{max-width:740px;margin:0 auto}.hd{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:24px;font-weight:700;letter-spacing:-.03em;margin:0 0 6px}.sub{color:var(--mu);font-size:13.5px;margin-bottom:24px}
+.lang{padding:5px 12px;border-radius:999px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font-size:12.5px;font-weight:600;text-decoration:none}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:16px 20px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
 .name{font-weight:620;font-size:15px}.meta{font-size:13px;color:var(--mu);margin-top:4px;font-variant-numeric:tabular-nums}
 .badge{padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid transparent}
 .up{background:rgba(16,185,129,.12);color:var(--ok);border-color:rgba(16,185,129,.26)}.down{background:rgba(244,63,94,.12);color:var(--err);border-color:rgba(244,63,94,.26)}.unknown{background:rgba(245,158,11,.12);color:var(--warn);border-color:rgba(245,158,11,.26)}
 .foot{font-size:13px;color:var(--mu);margin-top:28px;text-align:center}
 </style></head><body><div class="wrap">
-<h1>服务运行状态</h1><div class="sub">每 60 秒自动刷新 · 统计窗口：近 24 小时</div>
+<div class="hd"><h1>` + heading + `</h1><a class="lang" href="?lang=` + nextLang + `" onclick="document.cookie='nano_lang=` + nextLang + `;path=/;max-age=31536000;SameSite=Lax';try{localStorage.setItem('nano_lang','` + nextLang + `')}catch(e){}">` + switchLbl + `</a></div><div class="sub">` + sub + `</div>
 `)
 	if len(items) == 0 {
-		b.WriteString(`<div class="card">当前没有公开监控项。</div>`)
+		if en {
+			b.WriteString(`<div class="card">No public monitors configured.</div>`)
+		} else {
+			b.WriteString(`<div class="card">当前没有公开监控项。</div>`)
+		}
 	}
 	for _, it := range items {
 		cls := "unknown"
-		label := "待检测"
+		label := i18n.Pick(lang, "待检测", "Pending")
 		if it.Status == "up" {
-			cls, label = "up", "运行正常"
+			cls, label = "up", i18n.Pick(lang, "运行正常", "Operational")
 		} else if it.Status == "down" {
-			cls, label = "down", "服务异常"
+			cls, label = "down", i18n.Pick(lang, "服务异常", "Down")
 		}
 		b.WriteString(`<div class="card"><div><div class="name">`)
 		b.WriteString(html.EscapeString(it.Name))
-		b.WriteString(`</div><div class="meta">延迟 `)
+		if en {
+			b.WriteString(`</div><div class="meta">Latency `)
+		} else {
+			b.WriteString(`</div><div class="meta">延迟 `)
+		}
 		b.WriteString(strconv.FormatInt(it.LastMS, 10))
 		b.WriteString(` ms`)
 		if it.TLSDaysLeft > 0 {
-			b.WriteString(` · TLS 证书剩余 `)
-			b.WriteString(strconv.Itoa(it.TLSDaysLeft))
-			b.WriteString(` 天`)
+			if en {
+				b.WriteString(` · TLS `)
+				b.WriteString(strconv.Itoa(it.TLSDaysLeft))
+				b.WriteString(`d left`)
+			} else {
+				b.WriteString(` · TLS 证书剩余 `)
+				b.WriteString(strconv.Itoa(it.TLSDaysLeft))
+				b.WriteString(` 天`)
+			}
 		}
-		b.WriteString(` · 24h 可用率 `)
+		if en {
+			b.WriteString(` · 24h Uptime `)
+		} else {
+			b.WriteString(` · 24h 可用率 `)
+		}
 		b.WriteString(strconv.FormatFloat(it.Uptime24h, 'f', 2, 64))
 		b.WriteString(`%</div></div><span class="badge ` + cls + `">` + label + `</span></div>`)
 	}
-	b.WriteString(`<div class="foot">Powered by NanoEngine · 轻量零依赖监控</div>
+	if en {
+		b.WriteString(`<div class="foot">Powered by NanoEngine · Lightweight Zero-Dependency Monitoring</div>`)
+	} else {
+		b.WriteString(`<div class="foot">Powered by NanoEngine · 轻量零依赖监控</div>`)
+	}
+	b.WriteString(`
 </div></body></html>`)
 	_, _ = io.WriteString(w, b.String())
 }

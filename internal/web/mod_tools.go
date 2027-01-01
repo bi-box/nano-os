@@ -7,6 +7,7 @@ import (
 	"io"
 	"nano/internal/core"
 	"nano/internal/ddns"
+	"nano/internal/i18n"
 	"nano/internal/monitor"
 	"nano/internal/s3"
 	"nano/internal/store"
@@ -64,12 +65,19 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 
 // --- Public tunnel & Web Terminal ---
 
+func localizeTunnelStatus(lang string, st tunnel.Status) tunnel.Status {
+	if i18n.IsEN(lang) && st.LastError != "" {
+		st.LastError = i18n.Translate(lang, st.LastError)
+	}
+	return st
+}
+
 func (s *Server) handleTunnelStatus(w http.ResponseWriter, r *http.Request) {
 	if s.tun == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "running": false})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.tun.Status())
+	writeJSON(w, http.StatusOK, localizeTunnelStatus(s.reqLang(r), s.tun.Status()))
 }
 
 func (s *Server) handleTunnelStart(w http.ResponseWriter, r *http.Request) {
@@ -86,13 +94,13 @@ func (s *Server) handleTunnelStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.tun.Status())
+	writeJSON(w, http.StatusOK, localizeTunnelStatus(s.reqLang(r), s.tun.Status()))
 }
 
 func (s *Server) handleTunnelStop(w http.ResponseWriter, r *http.Request) {
 	if s.tun != nil {
 		s.tun.Stop()
-		writeJSON(w, http.StatusOK, s.tun.Status())
+		writeJSON(w, http.StatusOK, localizeTunnelStatus(s.reqLang(r), s.tun.Status()))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "running": false})

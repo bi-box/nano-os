@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"nano/internal/i18n"
 	"nano/internal/netdiag"
 )
 
@@ -32,6 +33,7 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求体无效: "+err.Error())
 		return
 	}
+	lang := s.reqLang(r)
 	switch strings.ToLower(strings.TrimSpace(in.Kind)) {
 	case "trace":
 		if in.Port == 0 {
@@ -41,6 +43,12 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if i18n.IsEN(lang) {
+			res.Note = i18n.Translate(lang, res.Note)
+			for i := range res.Hops {
+				res.Hops[i].Note = i18n.Translate(lang, res.Hops[i].Note)
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "trace", "result": res})
 	case "ports":
@@ -59,6 +67,9 @@ func (s *Server) handleDiag(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if i18n.IsEN(lang) {
+			res.Note = i18n.Translate(lang, res.Note)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"kind": "whois", "result": res})
 	default:

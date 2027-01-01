@@ -13,6 +13,7 @@ import (
 
 	"nano/internal/core"
 	"nano/internal/cron"
+	"nano/internal/i18n"
 	"nano/internal/notify"
 	"nano/internal/runner"
 	"nano/internal/store"
@@ -975,8 +976,17 @@ func (s *Service) maybeNotify(run *store.Run, settings store.Settings, res runne
 	s.notifyLast[key] = now
 	s.mu.Unlock()
 
+	lang := settings.Lang
+	if lang == "" {
+		lang = i18n.ServerLang(s.store.Dir())
+	}
 	title := fmt.Sprintf("[Nano] %s: %s", res.Status, run.TaskName)
-	body := fmt.Sprintf("状态: %s (exit=%d)\n耗时: %d ms  峰值RSS: %d MiB\n触发方式: %s\n%s", res.Status, res.ExitCode, durMS, res.PeakRSSKB/1024, run.Trigger, res.Message)
+	var body string
+	if i18n.IsEN(lang) {
+		body = fmt.Sprintf("Status: %s (exit=%d)\nDuration: %d ms  Peak RSS: %d MiB\nTrigger: %s\n%s", res.Status, res.ExitCode, durMS, res.PeakRSSKB/1024, run.Trigger, i18n.Translate(lang, res.Message))
+	} else {
+		body = fmt.Sprintf("状态: %s (exit=%d)\n耗时: %d ms  峰值RSS: %d MiB\n触发方式: %s\n%s", res.Status, res.ExitCode, durMS, res.PeakRSSKB/1024, run.Trigger, res.Message)
+	}
 	target := settings.NotifyURL
 	s.startTracked(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)

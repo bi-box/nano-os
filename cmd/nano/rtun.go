@@ -15,6 +15,33 @@ import (
 )
 
 func printRtunHelp() {
+	if cliIsEN() {
+		fmt.Print(`nano rtun — Pure-Go encrypted reverse tunnel (replaces frpc / ssh -R; single binary for server & client)
+
+Usage:
+  rtun keygen [--data <dir>] [--out <file>] [--print]
+      Generate a 32-byte shared secret token (default <data>/rtun.key, mode 0600); --print prints the full token
+
+  rtun server [--control :7443] [--public :8080] [--data <dir>] [--token-file <file>]
+              [--max-streams 32]
+      Run on a public VPS: --control accepts tunnel clients, --public exposes forwarded traffic
+      Token source: NANO_RTUN_TOKEN env or <data>/rtun.key (never passed via argv)
+
+  rtun client --server <host:port> [--target 127.0.0.1:80] [--data <dir>] [--token-file <file>]
+              [--max-streams 32]
+      Run behind NAT/IPv6-only host: connects to server --control and forwards public traffic to --target
+
+Security: Mutual HMAC-SHA256 challenge-response handshake + per-session AES-256-GCM encrypted frames.
+
+Examples:
+  # Public VPS (server)
+  nano rtun keygen --out /etc/nano/rtun.key
+  nano rtun server --control :7443 --public :8080 --token-file /etc/nano/rtun.key
+  # Private host (client, exposes local :80 to VPS :8080)
+  nano rtun client --server vps.example.com:7443 --target 127.0.0.1:80 --token-file /etc/nano/rtun.key
+`)
+		return
+	}
 	fmt.Print(`nano rtun — 纯 Go 反向隧道（替代 frpc / ssh -R，服务端 + 客户端同一二进制）
 
 用法:
@@ -60,7 +87,7 @@ func cmdRtun(args []string) {
 	case "help", "--help", "-h":
 		printRtunHelp()
 	default:
-		fmt.Fprintf(os.Stderr, "nano rtun: 未知子命令 %q\n\n", sub)
+		fmt.Fprintf(os.Stderr, tr("nano rtun: 未知子命令 %q\n\n", "nano rtun: unknown subcommand %q\n\n"), sub)
 		printRtunHelp()
 		os.Exit(2)
 	}
@@ -80,9 +107,9 @@ func rtunLoadToken(dataDir, tokenFile string) ([]byte, error) {
 func rtunCmdKeygen(args []string) {
 	fs := flag.NewFlagSet("rtun keygen", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	out := fs.String("out", "", "令牌输出文件（默认 <data>/rtun.key）")
-	print := fs.Bool("print", false, "同时打印完整令牌")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	out := fs.String("out", "", tr("令牌输出文件（默认 <data>/rtun.key）", "token output file (default <data>/rtun.key)"))
+	print := fs.Bool("print", false, tr("同时打印完整令牌", "also print full token"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -95,32 +122,32 @@ func rtunCmdKeygen(args []string) {
 		path = filepath.Join(*dataDir, "rtun.key")
 	}
 	if err := rtun.WriteTokenFile(path, tok); err != nil {
-		fatal("rtun keygen: 写入 %s 失败: %v", path, err)
+		fatal(tr("rtun keygen: 写入 %s 失败: %v", "rtun keygen: write %s failed: %v"), path, err)
 	}
 	parsed, _ := rtun.ParseToken(tok)
-	fmt.Printf("已生成 rtun 共享令牌（0600）: %s\n", path)
-	fmt.Printf("令牌指纹: %s\n", rtun.RedactToken(parsed))
+	fmt.Printf(tr("已生成 rtun 共享令牌（0600）: %s\n", "Generated rtun shared token (0600): %s\n"), path)
+	fmt.Printf(tr("令牌指纹: %s\n", "Token fingerprint: %s\n"), rtun.RedactToken(parsed))
 	if *print {
-		fmt.Printf("完整令牌（仅显示这一次，请复制到对端同路径 rtun.key）: %s\n", tok)
+		fmt.Printf(tr("完整令牌（仅显示这一次，请复制到对端同路径 rtun.key）: %s\n", "Full token (shown once; copy to peer rtun.key): %s\n"), tok)
 	} else {
-		fmt.Println("提示: 把该文件复制到服务端/客户端相同位置，或加 --print 打印完整令牌（注意不要留在聊天记录/日志里）")
+		fmt.Println(tr("提示: 把该文件复制到服务端/客户端相同位置，或加 --print 打印完整令牌（注意不要留在聊天记录/日志里）", "Tip: copy this file to the peer server/client or pass --print to display it once."))
 	}
 }
 
 func rtunCmdServer(args []string) {
 	fs := flag.NewFlagSet("rtun server", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	control := fs.String("control", ":7443", "控制端口监听地址")
-	public := fs.String("public", ":8080", "公网入口监听地址")
-	tokenFile := fs.String("token-file", "", "共享令牌文件（默认 <data>/rtun.key）")
-	maxStreams := fs.Int("max-streams", rtun.DefaultMaxStreams, "最大并发转发连接数")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	control := fs.String("control", ":7443", tr("控制端口监听地址", "control listen address"))
+	public := fs.String("public", ":8080", tr("公网入口监听地址", "public listen address"))
+	tokenFile := fs.String("token-file", "", tr("共享令牌文件（默认 <data>/rtun.key）", "shared token file (default <data>/rtun.key)"))
+	maxStreams := fs.Int("max-streams", rtun.DefaultMaxStreams, tr("最大并发转发连接数", "max concurrent forwarded streams"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	tok, err := rtunLoadToken(*dataDir, *tokenFile)
 	if err != nil {
-		fatal("rtun server: 读取令牌失败: %v（先运行 nano rtun keygen --out <文件> 或设置 NANO_RTUN_TOKEN）", err)
+		fatal(tr("rtun server: 读取令牌失败: %v（先运行 nano rtun keygen --out <文件> 或设置 NANO_RTUN_TOKEN）", "rtun server: failed to load token: %v (run nano rtun keygen or set NANO_RTUN_TOKEN)"), err)
 	}
 	srv := &rtun.Server{
 		Token:       tok,
@@ -133,7 +160,7 @@ func rtunCmdServer(args []string) {
 	if err := srv.Listen(); err != nil {
 		fatal("rtun server: %v", err)
 	}
-	fmt.Printf("rtun server 已启动: 控制 %s | 公网 %s | 最大并发 %d | AES-256-GCM 加密 + HMAC 认证 | 令牌 %s\n",
+	fmt.Printf(tr("rtun server 已启动: 控制 %s | 公网 %s | 最大并发 %d | AES-256-GCM 加密 + HMAC 认证 | 令牌 %s\n", "rtun server started: control %s | public %s | max_streams %d | AES-256-GCM + HMAC | token %s\n"),
 		srv.ControlListenAddr(), srv.PublicListenAddr(), *maxStreams, rtun.RedactToken(tok))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -145,20 +172,20 @@ func rtunCmdServer(args []string) {
 func rtunCmdClient(args []string) {
 	fs := flag.NewFlagSet("rtun client", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	serverAddr := fs.String("server", "", "隧道服务端控制地址 host:port（必填）")
-	target := fs.String("target", "127.0.0.1:80", "本地目标地址（服务端公网连接转发到这里）")
-	tokenFile := fs.String("token-file", "", "共享令牌文件（默认 <data>/rtun.key）")
-	maxStreams := fs.Int("max-streams", rtun.DefaultMaxStreams, "最大并发转发连接数")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	serverAddr := fs.String("server", "", tr("隧道服务端控制地址 host:port（必填）", "tunnel server control address host:port (required)"))
+	target := fs.String("target", "127.0.0.1:80", tr("本地目标地址（服务端公网连接转发到这里）", "local target address"))
+	tokenFile := fs.String("token-file", "", tr("共享令牌文件（默认 <data>/rtun.key）", "shared token file (default <data>/rtun.key)"))
+	maxStreams := fs.Int("max-streams", rtun.DefaultMaxStreams, tr("最大并发转发连接数", "max concurrent forwarded streams"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	if *serverAddr == "" {
-		fatal("rtun client: 必须提供 --server host:port")
+		fatal("%s", tr("rtun client: 必须提供 --server host:port", "rtun client: --server host:port is required"))
 	}
 	tok, err := rtunLoadToken(*dataDir, *tokenFile)
 	if err != nil {
-		fatal("rtun client: 读取令牌失败: %v（先运行 nano rtun keygen --out <文件> 或设置 NANO_RTUN_TOKEN）", err)
+		fatal(tr("rtun client: 读取令牌失败: %v（先运行 nano rtun keygen --out <文件> 或设置 NANO_RTUN_TOKEN）", "rtun client: failed to load token: %v (run nano rtun keygen or set NANO_RTUN_TOKEN)"), err)
 	}
 	cl := &rtun.Client{
 		ServerAddr: *serverAddr,
@@ -168,7 +195,7 @@ func rtunCmdClient(args []string) {
 	}
 	lg := log.New(os.Stderr, "[rtun-cli] ", log.LstdFlags)
 	cl.Logf = lg.Printf
-	fmt.Printf("rtun client 启动: 服务端 %s → 本地目标 %s（最大并发 %d，令牌 %s）\n",
+	fmt.Printf(tr("rtun client 启动: 服务端 %s → 本地目标 %s（最大并发 %d，令牌 %s）\n", "rtun client started: server %s -> target %s (max_streams %d, token %s)\n"),
 		*serverAddr, *target, *maxStreams, rtun.RedactToken(tok))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

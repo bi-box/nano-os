@@ -13,6 +13,7 @@ import (
 
 	"nano/internal/core"
 	"nano/internal/dl"
+	"nano/internal/i18n"
 	"nano/internal/s3"
 )
 
@@ -182,10 +183,15 @@ func (s *Server) handleDLPush(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListPushJobs(w http.ResponseWriter, r *http.Request) {
+	lang := s.reqLang(r)
 	pushJobsState.mu.Lock()
 	out := make([]pushJob, 0, len(pushJobsState.jobs))
 	for _, j := range pushJobsState.jobs {
-		out = append(out, *j)
+		cp := *j
+		if i18n.IsEN(lang) && cp.Error != "" {
+			cp.Error = i18n.Translate(lang, cp.Error)
+		}
+		out = append(out, cp)
 	}
 	pushJobsState.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt > out[j].StartedAt })

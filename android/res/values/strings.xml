@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NanoOS</string>
+    <string name="btn_password">Password</string>
+    <string name="btn_lan">LAN</string>
+    <string name="btn_exit">Exit</string>
+    <string name="btn_retry_start">Retry</string>
+    <string name="splash_starting">Starting local core…</string>
+    <string name="splash_retrying">Retrying startup…</string>
+    <string name="splash_timeout">Local service timed out. Tap Retry.</string>
+    <string name="toast_pw_copied">Admin password copied</string>
+    <string name="toast_lan_copied">Copied access URL: %1$s</string>
+    <string name="toast_dl_queued">Added to system downloads: %1$s</string>
+    <string name="toast_dl_failed">System download failed, opening in browser: %1$s</string>
+    <string name="dl_desc">NanoOS Media / File Download</string>
+    <string name="notif_channel_name">NanoOS Background Service</string>
+    <string name="notif_channel_desc">Keeps the local NanoOS console and media service running</string>
+    <string name="notif_title">NanoOS Console</string>
+    <string name="notif_running">Running · http://127.0.0.1:%1$d</string>
+    <string name="notif_stop">Stop Service</string>
+    <string name="err_core_missing">Core engine not found: %1$s</string>
 </resources>

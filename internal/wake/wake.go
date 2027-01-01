@@ -20,6 +20,7 @@ import (
 	"nano/internal/core"
 	"nano/internal/cron"
 	"nano/internal/ddns"
+	"nano/internal/i18n"
 	"nano/internal/monitor"
 	"nano/internal/runner"
 	"nano/internal/store"
@@ -201,7 +202,7 @@ func Refresh(dataDir string) int64 {
 	return nxt
 }
 
-// RenderStatusHTML writes a self-contained dark/light static HTML status page to
+// RenderStatusHTML writes a self-contained dark/light bilingual static HTML status page to
 // <data>/status.html so the C hub can serve GET /status via sendfile() 24x7 with 0 Go RAM.
 func RenderStatusHTML(dataDir string) error {
 	m, err := monitor.Open(dataDir, nil)
@@ -209,35 +210,53 @@ func RenderStatusHTML(dataDir string) error {
 		return err
 	}
 	items := m.PublicSnapshot()
+	srvLang := i18n.ServerLang(dataDir)
+	en := i18n.IsEN(srvLang)
+	nowStr := time.Now().Format("2006-01-02 15:04:05 MST")
 	var sb strings.Builder
-	sb.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="refresh" content="60"><title>NanoOS · NanoEngine 服务状态</title><style>`)
+	sb.WriteString(`<!doctype html><html lang="` + i18n.Pick(srvLang, "zh-CN", "en") + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="refresh" content="60"><title>` + i18n.Pick(srvLang, "NanoOS · 服务运行状态", "NanoOS · Service Status") + `</title><style>`)
 	sb.WriteString(`:root{--bg:#09090b;--card:#111114;--bd:rgba(255,255,255,.08);--tx:#f4f4f6;--mu:#8e909c;--ok:#10b981;--err:#f43f5e}@media(prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#ffffff;--bd:rgba(9,9,11,.08);--tx:#09090b;--mu:#5c5f6b;--ok:#059669;--err:#e11d48}}`)
-	sb.WriteString(`*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}.w{max-width:740px;margin:0 auto;padding:32px 16px 56px}h1{margin:0 0 6px;font-size:24px;font-weight:700;letter-spacing:-.03em}.sub{color:var(--mu);font-size:13.5px;margin-bottom:24px}.item{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:15px 18px;margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.dot{width:9px;height:9px;border-radius:50%;background:var(--mu)}.dot.up{background:var(--ok)}.dot.down{background:var(--err)}.nm{font-weight:620;font-size:15px}.meta{margin-left:auto;color:var(--mu);font-size:13px;font-variant-numeric:tabular-nums}.empty{color:var(--mu);text-align:center;padding:36px;border:1px dashed var(--bd);border-radius:16px}</style></head><body><div class="w">`)
-	sb.WriteString(`<h1>NanoOS · 服务运行状态</h1>`)
-	fmt.Fprintf(&sb, `<div class="sub">更新时间：%s · 由 Nano Core C 零拷贝直出</div>`, time.Now().Format("2006-01-02 15:04:05 MST"))
+	sb.WriteString(`*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}.w{max-width:740px;margin:0 auto;padding:32px 16px 56px}.hd{display:flex;align-items:center;justify-content:space-between;gap:12px}h1{margin:0 0 6px;font-size:24px;font-weight:700;letter-spacing:-.03em}.lang{padding:5px 12px;border-radius:999px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:600 12.5px/1.2 inherit;cursor:pointer}.sub{color:var(--mu);font-size:13.5px;margin-bottom:24px}.item{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:15px 18px;margin-bottom:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.dot{width:9px;height:9px;border-radius:50%;background:var(--mu)}.dot.up{background:var(--ok)}.dot.down{background:var(--err)}.nm{font-weight:620;font-size:15px}.meta{margin-left:auto;color:var(--mu);font-size:13px;font-variant-numeric:tabular-nums}.empty{color:var(--mu);text-align:center;padding:36px;border:1px dashed var(--bd);border-radius:16px}</style></head><body><div class="w">`)
+	sb.WriteString(`<div class="hd"><h1 data-zh="NanoOS · 服务运行状态" data-en="NanoOS · Service Status">` + i18n.Pick(srvLang, "NanoOS · 服务运行状态", "NanoOS · Service Status") + `</h1><button class="lang" id="langBtn" type="button" onclick="toggleLang()">` + i18n.Pick(srvLang, "EN", "中文") + `</button></div>`)
+	fmt.Fprintf(&sb, `<div class="sub" data-zh="更新时间：%s · 由 NanoEngine C 核心零拷贝直出" data-en="Updated: %s · Zero-copy static page by NanoEngine C Core">%s</div>`,
+		nowStr, nowStr, i18n.Pick(srvLang, "更新时间："+nowStr+" · 由 NanoEngine C 核心零拷贝直出", "Updated: "+nowStr+" · Zero-copy static page by NanoEngine C Core"))
 	if len(items) == 0 {
-		sb.WriteString(`<div class="empty">当前没有公开监控项。在面板「Uptime 监控」勾选公开后自动同步。</div>`)
+		sb.WriteString(`<div class="empty" data-zh="当前没有公开监控项。在面板「存活监控」勾选公开后自动同步。" data-en="No public monitors configured. Enable Public on any target in Uptime Monitor to publish here.">` +
+			i18n.Pick(srvLang, "当前没有公开监控项。在面板「存活监控」勾选公开后自动同步。", "No public monitors configured. Enable Public on any target in Uptime Monitor to publish here.") + `</div>`)
 	} else {
 		for _, it := range items {
 			cls := ""
-			st := "待检测"
+			stZH, stEN := "待检测", "Pending"
 			switch it.Status {
 			case "up":
 				cls = "up"
-				st = "正常"
+				stZH, stEN = "正常", "Up"
 			case "down":
 				cls = "down"
-				st = "异常"
+				stZH, stEN = "异常", "Down"
 			}
-			tlsNote := ""
+			tlsZH, tlsEN := "", ""
 			if it.TLSDaysLeft > 0 {
-				tlsNote = fmt.Sprintf(" · TLS 剩 %d 天", it.TLSDaysLeft)
+				tlsZH = fmt.Sprintf(" · TLS 剩 %d 天", it.TLSDaysLeft)
+				tlsEN = fmt.Sprintf(" · TLS %dd left", it.TLSDaysLeft)
 			}
-			fmt.Fprintf(&sb, `<div class="item"><span class="dot %s"></span><div class="nm">%s</div><div class="meta">%s · %dms · 24h %.2f%%%s</div></div>`,
-				cls, html.EscapeString(it.Name), st, it.LastMS, it.Uptime24h, tlsNote)
+			metaZH := fmt.Sprintf("%s · %dms · 24h %.2f%%%s", stZH, it.LastMS, it.Uptime24h, tlsZH)
+			metaEN := fmt.Sprintf("%s · %dms · 24h %.2f%%%s", stEN, it.LastMS, it.Uptime24h, tlsEN)
+			metaCur := metaZH
+			if en {
+				metaCur = metaEN
+			}
+			fmt.Fprintf(&sb, `<div class="item"><span class="dot %s"></span><div class="nm">%s</div><div class="meta" data-zh="%s" data-en="%s">%s</div></div>`,
+				cls, html.EscapeString(it.Name), html.EscapeString(metaZH), html.EscapeString(metaEN), html.EscapeString(metaCur))
 		}
 	}
-	sb.WriteString(`</div></body></html>`)
+	sb.WriteString(`</div><script>
+function getLang(){var q=new URLSearchParams(location.search).get('lang');if(q==='en'||q==='zh')return q;var m=document.cookie.match(/(?:^|;\s*)nano_lang=(en|zh)/);if(m)return m[1];try{var s=localStorage.getItem('nano_lang');if(s==='en'||s==='zh')return s}catch(e){}return /^zh/i.test(navigator.language||'')?'zh':'en';}
+var curLang=getLang();
+function applyLang(l){curLang=l;document.documentElement.lang=l==='en'?'en':'zh-CN';document.title=l==='en'?'NanoOS · Service Status':'NanoOS · 服务运行状态';document.querySelectorAll('[data-zh]').forEach(function(n){n.textContent=l==='en'?n.dataset.en:n.dataset.zh});var b=document.getElementById('langBtn');if(b)b.textContent=l==='en'?'中文':'EN';}
+function toggleLang(){var n=curLang==='en'?'zh':'en';document.cookie='nano_lang='+n+';path=/;max-age=31536000;SameSite=Lax';try{localStorage.setItem('nano_lang',n)}catch(e){}applyLang(n);}
+applyLang(curLang);
+</script></body></html>`)
 	p := filepath.Join(dataDir, statusHTMLFile)
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, []byte(sb.String()), 0o644); err != nil {

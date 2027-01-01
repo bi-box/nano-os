@@ -116,13 +116,14 @@ static void handle_metrics(int fd) {
     json_escape(enabled_modules_str(), em_esc, sizeof em_esc);
     char out[2560];
     snprintf(out, sizeof out,
-        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"enabled_modules\":\"%s\",\"shortlink_count\":%d,\"site_ready\":%s,"
+        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"lang\":\"%s\",\"enabled_modules\":\"%s\",\"shortlink_count\":%d,\"site_ready\":%s,"
         "\"mem_scope\":\"%s\",\"mem_limit_mb\":%lld,\"self_rss\":%lld,\"cpu_x10\":%d,"
         "\"cgroup_cur\":%lld,\"cgroup_max\":%lld,\"cgroup_high\":%lld,"
         "\"anon\":%lld,\"file\":%lld,\"dirty\":%lld,\"shmem\":%lld,\"slab\":%lld,"
         "\"ev_high\":%lld,\"ev_max\":%lld,\"ev_oom\":%lld,\"ev_oom_kill\":%lld,"
         "\"disk_total\":%llu,\"disk_free\":%llu,\"net_rx\":%llu,\"net_tx\":%llu,"
         "\"load\":\"%s\",\"sys_uptime\":%lld,\"panel_uptime\":%lld,\"self_pid\":%d}",
+        g_req_en ? "en" : "zh",
         em_esc, count_shortlinks(), site_is_ready() ? "true" : "false",
         is_cg ? "cgroup" : "system", (long long)read_mem_limit_mb(),
         (long long)self_rss_bytes(), read_cpu_pct_x10(),
@@ -218,11 +219,11 @@ static void handle_kill(int fd, const req_t *r) {
     int sig = json_int_field(r->body, "sig");
     if (sig != SIGKILL) sig = SIGTERM;
     if (pid <= 1 || pid == (int)getpid()) {
-        send_err(fd, 400, "拒绝终止 PID 1 或当前面板进程");
+        send_err(fd, 400, L("拒绝终止 PID 1 或当前面板进程", "Refusing to terminate PID 1 or current panel process"));
         return;
     }
     if (kill((pid_t)pid, sig) != 0) {
-        send_err(fd, 400, "发送信号失败（进程可能已退出）");
+        send_err(fd, 400, L("发送信号失败（进程可能已退出）", "Failed to send signal (process may have exited)"));
         return;
     }
     send_json(fd, 200, "{\"ok\":true}", NULL);
@@ -237,11 +238,11 @@ static void handle_log_tail(int fd, const req_t *r) {
     } else if (safe_rel_path(which) && !strchr(which, '/')) {
         snprintf(path, sizeof path, "%s/logs/%s", g_data, which);
     } else {
-        send_err(fd, 400, "非法日志文件名");
+        send_err(fd, 400, L("非法日志文件名", "Invalid log filename"));
         return;
     }
     int lfd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (lfd < 0) { send_json(fd, 200, "{\"text\":\"(日志文件不存在或为空)\"}", NULL); return; }
+    if (lfd < 0) { send_json(fd, 200, L("{\"text\":\"(日志文件不存在或为空)\"}", "{\"text\":\"(log file does not exist or is empty)\"}"), NULL); return; }
     struct stat st;
     if (fstat(lfd, &st) < 0 || !S_ISREG(st.st_mode)) { close(lfd); send_err(fd, 404, "not file"); return; }
     off_t want = 16384;

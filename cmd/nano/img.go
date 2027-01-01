@@ -11,6 +11,30 @@ import (
 )
 
 func printImgHelp() {
+	if cliIsEN() {
+		fmt.Print(`nano img — Ultra-lightweight batch image compressor & thumbnailer (pure Go stdlib, 64 MiB safe)
+
+Usage:
+  img info <files...> [--json]
+      Read headers only (format / dimensions / pixels / EXIF orientation / file size)
+
+  img resize <in> <out> [--width N] [--height N] [--max N] [--exact] [--upscale]
+             [--quality 85] [--format jpeg|png] [--strip-exif] [--png-fast]
+             [--max-pixels N] [--mem-limit-mb 36] [--json]
+      Proportionally scale to fit bounding box (--max N = N×N box; --exact forces exact size)
+
+  img compress <in> <out> [--quality 85] [--strip-exif] [--format jpeg|png] [--json]
+      Re-encode at original dimensions (--strip-exif removes metadata & auto-orients pixels)
+
+  img thumb <in> <out> --size N [--quality 85] [--format jpeg|png] [--strip-exif] [--json]
+      Generate thumbnail with max edge N (equivalent to resize --max N)
+
+  img batch <in-dir> --out-dir <dir> [--max N] [--width N] [--height N]
+            [--quality 85] [--format jpeg|png] [--strip-exif] [--recursive] [--json]
+      Sequentially process .jpg/.jpeg/.png/.gif in a directory (1 image in memory at a time)
+`)
+		return
+	}
 	fmt.Print(`nano img — 超轻批量图片压缩 / 缩略图（纯 Go 标准库，64 MiB 机器安全）
 
 用法:
@@ -53,18 +77,18 @@ type imgFlags struct {
 }
 
 func (f *imgFlags) bind(fs *flag.FlagSet) {
-	fs.IntVar(&f.width, "width", 0, "边界框宽度（像素）")
-	fs.IntVar(&f.height, "height", 0, "边界框高度（像素）")
-	fs.IntVar(&f.max, "max", 0, "正方形边界框边长（同时限制宽高）")
-	fs.BoolVar(&f.exact, "exact", false, "配合 --width/--height 强制精确尺寸（可变形）")
-	fs.BoolVar(&f.upscale, "upscale", false, "允许放大小图")
-	fs.IntVar(&f.quality, "quality", 85, "JPEG 质量 1..100")
-	fs.BoolVar(&f.stripExif, "strip-exif", false, "不保留 EXIF（强制把像素摆正）")
-	fs.BoolVar(&f.pngFast, "png-fast", false, "PNG 使用 BestSpeed 压缩（更快、文件略大）")
-	fs.Int64Var(&f.maxPixels, "max-pixels", 0, "输入像素上限覆盖（0=按格式默认；硬上限 JPEG 16MP/PNG 8MP）")
-	fs.IntVar(&f.memLimitMB, "mem-limit-mb", img.MemLimitMB, "进程内存预算 MiB（RSS 超过该值+8MiB 立即自退）")
-	fs.StringVar(&f.format, "format", "", "输出格式覆盖 jpeg|png（默认按输出扩展名）")
-	fs.BoolVar(&f.jsonOut, "json", false, "输出 JSON")
+	fs.IntVar(&f.width, "width", 0, tr("边界框宽度（像素）", "bounding box width (px)"))
+	fs.IntVar(&f.height, "height", 0, tr("边界框高度（像素）", "bounding box height (px)"))
+	fs.IntVar(&f.max, "max", 0, tr("正方形边界框边长（同时限制宽高）", "square max edge (px)"))
+	fs.BoolVar(&f.exact, "exact", false, tr("配合 --width/--height 强制精确尺寸（可变形）", "force exact dimensions with --width/--height"))
+	fs.BoolVar(&f.upscale, "upscale", false, tr("允许放大小图", "allow upscaling smaller images"))
+	fs.IntVar(&f.quality, "quality", 85, tr("JPEG 质量 1..100", "JPEG quality 1..100"))
+	fs.BoolVar(&f.stripExif, "strip-exif", false, tr("不保留 EXIF（强制把像素摆正）", "strip EXIF and auto-orient pixels"))
+	fs.BoolVar(&f.pngFast, "png-fast", false, tr("PNG 使用 BestSpeed 压缩（更快、文件略大）", "use fast PNG compression"))
+	fs.Int64Var(&f.maxPixels, "max-pixels", 0, tr("输入像素上限覆盖（0=按格式默认；硬上限 JPEG 16MP/PNG 8MP）", "max input pixels override"))
+	fs.IntVar(&f.memLimitMB, "mem-limit-mb", img.MemLimitMB, tr("进程内存预算 MiB（RSS 超过该值+8MiB 立即自退）", "memory budget MiB"))
+	fs.StringVar(&f.format, "format", "", tr("输出格式覆盖 jpeg|png（默认按输出扩展名）", "output format jpeg|png"))
+	fs.BoolVar(&f.jsonOut, "json", false, tr("输出 JSON", "output JSON"))
 }
 
 func (f *imgFlags) options() img.Options {
@@ -144,7 +168,7 @@ func cmdImg(args []string) {
 	case "help", "--help", "-h":
 		printImgHelp()
 	default:
-		fmt.Fprintf(os.Stderr, "nano img: 未知子命令 %q\n\n", sub)
+		fmt.Fprintf(os.Stderr, tr("nano img: 未知子命令 %q\n\n", "nano img: unknown subcommand %q\n\n"), sub)
 		printImgHelp()
 		os.Exit(2)
 	}
@@ -168,7 +192,7 @@ func imgMP(pixels int64) string {
 func imgInfoLine(i img.Info) string {
 	s := fmt.Sprintf("%s: %s %dx%d (%s)", i.Path, strings.ToUpper(i.Format), i.Width, i.Height, imgMP(i.Pixels))
 	if i.Orientation != 1 {
-		s += fmt.Sprintf(", EXIF 方向=%d → 显示 %dx%d", i.Orientation, i.UprightWidth, i.UprightHeight)
+		s += fmt.Sprintf(tr(", EXIF 方向=%d → 显示 %dx%d", ", EXIF orient=%d -> display %dx%d"), i.Orientation, i.UprightWidth, i.UprightHeight)
 	}
 	s += fmt.Sprintf(", %d B (%s)", i.Size, imgHumanBytes(i.Size))
 	return s
@@ -181,12 +205,12 @@ func imgResultLine(r img.Result, dstPath string) string {
 	}
 	tags := ""
 	if r.Rotated {
-		tags += " [已按 EXIF 摆正]"
+		tags += tr(" [已按 EXIF 摆正]", " [auto-oriented]")
 	}
 	if r.KeptExif {
-		tags += " [保留 EXIF]"
+		tags += tr(" [保留 EXIF]", " [EXIF kept]")
 	}
-	return fmt.Sprintf("%s → %s | %dx%d (%s) → %dx%d (%s) | %d B (%s) → %d B (%s, %+.1f%%) | %d ms | 峰值 RSS %.1f MB%s",
+	return fmt.Sprintf(tr("%s → %s | %dx%d (%s) → %dx%d (%s) | %d B (%s) → %d B (%s, %+.1f%%) | %d ms | 峰值 RSS %.1f MB%s", "%s -> %s | %dx%d (%s) -> %dx%d (%s) | %d B (%s) -> %d B (%s, %+.1f%%) | %d ms | peak RSS %.1f MB%s"),
 		r.Src.Path, dstPath,
 		r.Src.UprightWidth, r.Src.UprightHeight, imgMP(r.Src.Pixels),
 		r.Dst.Width, r.Dst.Height, imgMP(r.Dst.Pixels),
@@ -197,20 +221,20 @@ func imgResultLine(r img.Result, dstPath string) string {
 func imgCmdInfo(args []string) {
 	fs := flag.NewFlagSet("img info", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	jsonOut := fs.Bool("json", false, "输出 JSON")
+	jsonOut := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	if err := fs.Parse(imgPermuteArgs(fs, args)); err != nil {
 		os.Exit(2)
 	}
 	files := fs.Args()
 	if len(files) == 0 {
-		fatal("img info: 至少提供一个图片文件")
+		fatal("%s", tr("img info: 至少提供一个图片文件", "img info: at least one image file is required"))
 	}
 	infos := make([]img.Info, 0, len(files))
 	failed := false
 	for _, p := range files {
 		info, err := img.Probe(p)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", p, err)
+			fmt.Fprintf(os.Stderr, "%s: %s\n", p, trErr(err))
 			failed = true
 			continue
 		}
@@ -233,29 +257,29 @@ func imgCmdResize(args []string, thumb bool) {
 	fs.SetOutput(os.Stderr)
 	var f imgFlags
 	f.bind(fs)
-	size := fs.Int("size", 0, "缩略图最长边（仅 thumb 使用）")
+	size := fs.Int("size", 0, tr("缩略图最长边（仅 thumb 使用）", "thumbnail max edge (thumb only)"))
 	if err := fs.Parse(imgPermuteArgs(fs, args)); err != nil {
 		os.Exit(2)
 	}
 	pos := fs.Args()
 	if len(pos) != 2 {
-		fatal("img resize: 需要 <输入> <输出> 两个路径")
+		fatal("%s", tr("img resize: 需要 <输入> <输出> 两个路径", "img resize: requires <input> <output> paths"))
 	}
 	if thumb {
 		if *size > 0 {
 			f.max = *size
 		}
 		if f.max <= 0 && f.width <= 0 && f.height <= 0 {
-			fatal("img thumb: 必须指定 --size N")
+			fatal("%s", tr("img thumb: 必须指定 --size N", "img thumb: --size N is required"))
 		}
 	} else if f.max <= 0 && f.width <= 0 && f.height <= 0 {
-		fatal("img resize: 至少指定 --max / --width / --height 之一（只重编码请用 img compress）")
+		fatal("%s", tr("img resize: 至少指定 --max / --width / --height 之一（只重编码请用 img compress）", "img resize: specify at least one of --max / --width / --height (use img compress to re-encode only)"))
 	}
 	guard := img.StartMemGuard(f.memLimitMB)
 	defer guard()
 	res, err := img.Process(pos[0], pos[1], f.options())
 	if err != nil {
-		fatal("img: %v", err)
+		fatal("img: %s", trErr(err))
 	}
 	if f.jsonOut {
 		b, _ := json.MarshalIndent(res, "", "  ")
@@ -275,16 +299,16 @@ func imgCmdCompress(args []string) {
 	}
 	pos := fs.Args()
 	if len(pos) != 2 {
-		fatal("img compress: 需要 <输入> <输出> 两个路径")
+		fatal("%s", tr("img compress: 需要 <输入> <输出> 两个路径", "img compress: requires <input> <output> paths"))
 	}
 	if f.max > 0 || f.width > 0 || f.height > 0 {
-		fatal("img compress: 不接受缩放参数（请用 img resize）")
+		fatal("%s", tr("img compress: 不接受缩放参数（请用 img resize）", "img compress: resize flags not accepted (use img resize)"))
 	}
 	guard := img.StartMemGuard(f.memLimitMB)
 	defer guard()
 	res, err := img.Process(pos[0], pos[1], f.options())
 	if err != nil {
-		fatal("img: %v", err)
+		fatal("img: %s", trErr(err))
 	}
 	if f.jsonOut {
 		b, _ := json.MarshalIndent(res, "", "  ")
@@ -299,23 +323,23 @@ func imgCmdBatch(args []string) {
 	fs.SetOutput(os.Stderr)
 	var f imgFlags
 	f.bind(fs)
-	outDir := fs.String("out-dir", "", "输出目录（必填）")
-	recursive := fs.Bool("recursive", false, "递归子目录")
+	outDir := fs.String("out-dir", "", tr("输出目录（必填）", "output directory (required)"))
+	recursive := fs.Bool("recursive", false, tr("递归子目录", "recurse subdirectories"))
 	if err := fs.Parse(imgPermuteArgs(fs, args)); err != nil {
 		os.Exit(2)
 	}
 	pos := fs.Args()
 	if len(pos) != 1 {
-		fatal("img batch: 需要 <输入目录> 一个参数")
+		fatal("%s", tr("img batch: 需要 <输入目录> 一个参数", "img batch: requires one <input-dir> argument"))
 	}
 	if *outDir == "" {
-		fatal("img batch: 必须指定 --out-dir")
+		fatal("%s", tr("img batch: 必须指定 --out-dir", "img batch: --out-dir is required"))
 	}
 	guard := img.StartMemGuard(f.memLimitMB)
 	defer guard()
 	sum, err := img.Batch(pos[0], *outDir, f.options(), *recursive)
 	if err != nil {
-		fatal("img batch: %v", err)
+		fatal("img batch: %s", trErr(err))
 	}
 	if f.jsonOut {
 		b, _ := json.MarshalIndent(sum, "", "  ")
@@ -325,10 +349,10 @@ func imgCmdBatch(args []string) {
 			if it.OK {
 				fmt.Println("  ✓ " + imgResultLine(it.Result, it.Dst))
 			} else {
-				fmt.Printf("  ✗ %s: %s\n", it.Src, it.Error)
+				fmt.Printf("  ✗ %s: %s\n", it.Src, trMsg(it.Error))
 			}
 		}
-		fmt.Printf("批量完成: %d 张，成功 %d，失败 %d | 总输入 %s → 总输出 %s | %d ms | 峰值 RSS %.1f MB\n",
+		fmt.Printf(tr("批量完成: %d 张，成功 %d，失败 %d | 总输入 %s → 总输出 %s | %d ms | 峰值 RSS %.1f MB\n", "Batch done: %d image(s), %d ok, %d failed | %s -> %s | %d ms | peak RSS %.1f MB\n"),
 			sum.Total, sum.OK, sum.Failed, imgHumanBytes(sum.SrcBytes), imgHumanBytes(sum.DstBytes),
 			sum.ElapsedMS, float64(sum.PeakRSSKB)/1024)
 	}

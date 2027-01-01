@@ -133,7 +133,7 @@ func (s *Server) handlePublicStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "monitor unavailable")
 		return
 	}
-	monitor.RenderStatusHTML(w, m.PublicSnapshot())
+	monitor.RenderStatusHTMLWithLang(w, m.PublicSnapshot(), s.reqLang(r))
 }
 
 func (s *Server) handlePublicStatusJSON(w http.ResponseWriter, r *http.Request) {

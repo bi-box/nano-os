@@ -76,11 +76,32 @@ public class MainActivity extends Activity {
     private TextView splashStatus;
     private LinearLayout splashErrorActions;
     private TextView barStatusText;
+    private Button btnBarPassword;
+    private Button btnBarLan;
+    private Button btnBarExit;
+    private Button btnSplashRetry;
+    private Button btnSplashExit;
 
     private Handler mainHandler;
     private ValueCallback<Uri[]> filePathCallback;
     private boolean pageLoaded = false;
     private boolean uiTookOverChrome = false;
+
+    private String str(int resId) {
+        return NanoService.localizedResources(this).getString(resId);
+    }
+
+    private String str(int resId, Object... args) {
+        return NanoService.localizedResources(this).getString(resId, args);
+    }
+
+    private void refreshLocalizedChrome() {
+        if (btnBarPassword != null) btnBarPassword.setText(str(R.string.btn_password));
+        if (btnBarLan != null) btnBarLan.setText(str(R.string.btn_lan));
+        if (btnBarExit != null) btnBarExit.setText(str(R.string.btn_exit));
+        if (btnSplashRetry != null) btnSplashRetry.setText(str(R.string.btn_retry_start));
+        if (btnSplashExit != null) btnSplashExit.setText(str(R.string.btn_exit));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -122,24 +143,27 @@ public class MainActivity extends Activity {
         barStatusText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         fallbackBar.addView(barStatusText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        fallbackBar.addView(makePillButton("密码", false, new View.OnClickListener() {
+        btnBarPassword = makePillButton(str(R.string.btn_password), false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doCopyPassword();
             }
-        }));
-        fallbackBar.addView(makePillButton("局域网", false, new View.OnClickListener() {
+        });
+        fallbackBar.addView(btnBarPassword);
+        btnBarLan = makePillButton(str(R.string.btn_lan), false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doCopyLanUrl();
             }
-        }));
-        fallbackBar.addView(makePillButton("退出", true, new View.OnClickListener() {
+        });
+        fallbackBar.addView(btnBarLan);
+        btnBarExit = makePillButton(str(R.string.btn_exit), true, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doStopAndExit();
             }
-        }));
+        });
+        fallbackBar.addView(btnBarExit);
 
         fallbackDivider = new View(this);
         fallbackDivider.setBackgroundColor(COLOR_DARK_BORDER);
@@ -257,7 +281,7 @@ public class MainActivity extends Activity {
         wrap.addView(title, titleLp);
 
         splashStatus = new TextView(this);
-        splashStatus.setText("正在启动本地核心…");
+        splashStatus.setText(str(R.string.splash_starting));
         splashStatus.setTextColor(COLOR_MUTED);
         splashStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         splashStatus.setGravity(Gravity.CENTER);
@@ -280,23 +304,25 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         actLp.topMargin = dp(18);
 
-        splashErrorActions.addView(makePillButton("重试启动", false, new View.OnClickListener() {
+        btnSplashRetry = makePillButton(str(R.string.btn_retry_start), false, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                splashStatus.setText("正在重试启动…");
+                splashStatus.setText(str(R.string.splash_retrying));
                 splashStatus.setTextColor(COLOR_MUTED);
                 splashSpinner.setVisibility(View.VISIBLE);
                 splashErrorActions.setVisibility(View.GONE);
                 startNanoService();
                 waitUntilReadyAndLoad();
             }
-        }));
-        splashErrorActions.addView(makePillButton("退出", true, new View.OnClickListener() {
+        });
+        splashErrorActions.addView(btnSplashRetry);
+        btnSplashExit = makePillButton(str(R.string.btn_exit), true, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 doStopAndExit();
             }
-        }));
+        });
+        splashErrorActions.addView(btnSplashExit);
         wrap.addView(splashErrorActions, actLp);
         return wrap;
     }
@@ -433,6 +459,24 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getLang() {
+            return NanoService.effectiveLang(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setLang(final String lang) {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isLocalOrigin()) return;
+                    NanoService.setSavedLang(MainActivity.this, lang);
+                    refreshLocalizedChrome();
+                    NanoService.refreshNotificationLang();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void copyPassword() {
             mainHandler.post(new Runnable() {
                 @Override
@@ -481,14 +525,14 @@ public class MainActivity extends Activity {
             pw = NanoService.loadOrCreatePassword(new File(getFilesDir(), "data"));
         }
         copyToClipboard("NanoOS Password", pw);
-        Toast.makeText(MainActivity.this, "已复制管理员密码", Toast.LENGTH_SHORT).show();
+        Toast.makeText(MainActivity.this, str(R.string.toast_pw_copied), Toast.LENGTH_SHORT).show();
     }
 
     private void doCopyLanUrl() {
         String ip = getLanIPv4();
         String addr = (ip != null ? "http://" + ip : "http://127.0.0.1") + ":" + NanoService.PORT;
         copyToClipboard("NanoOS URL", addr);
-        Toast.makeText(MainActivity.this, "已复制访问地址: " + addr, Toast.LENGTH_SHORT).show();
+        Toast.makeText(MainActivity.this, str(R.string.toast_lan_copied, addr), Toast.LENGTH_SHORT).show();
     }
 
     private void doStopAndExit() {
@@ -543,7 +587,7 @@ public class MainActivity extends Activity {
                         splashSpinner.setVisibility(View.GONE);
                         splashErrorActions.setVisibility(View.VISIBLE);
                         splashStatus.setTextColor(COLOR_DANGER);
-                        splashStatus.setText(err != null && !err.isEmpty() ? err : "本地服务启动超时，请点击重试");
+                        splashStatus.setText(err != null && !err.isEmpty() ? err : str(R.string.splash_timeout));
                     }
                 });
             }
@@ -584,7 +628,7 @@ public class MainActivity extends Activity {
                 req.setMimeType(mimeType);
             }
             req.setTitle(filename);
-            req.setDescription("NanoOS 媒体/文件下载");
+            req.setDescription(str(R.string.dl_desc));
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             if (Build.VERSION.SDK_INT >= 29) {
                 req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
@@ -595,10 +639,10 @@ public class MainActivity extends Activity {
             DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             if (dm != null) {
                 dm.enqueue(req);
-                Toast.makeText(this, "已加入系统下载队列: " + filename, Toast.LENGTH_LONG).show();
+                Toast.makeText(this, str(R.string.toast_dl_queued, filename), Toast.LENGTH_LONG).show();
             }
         } catch (Throwable t) {
-            Toast.makeText(this, "拉起系统下载失败，尝试改用外部浏览器: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, str(R.string.toast_dl_failed, String.valueOf(t.getMessage())), Toast.LENGTH_LONG).show();
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (Throwable ignored) {}

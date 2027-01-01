@@ -19,6 +19,7 @@ import (
 	"nano/internal/core"
 	"nano/internal/ddns"
 	"nano/internal/dl"
+	"nano/internal/i18n"
 	"nano/internal/monitor"
 	"nano/internal/runner"
 	"nano/internal/s3"
@@ -35,9 +36,96 @@ import (
 	_ "time/tzdata"
 )
 
+var cliLang = i18n.ZH
+
+func cliIsEN() bool         { return i18n.IsEN(cliLang) }
+func tr(zh, en string) string { return i18n.Pick(cliLang, zh, en) }
+func trMsg(s string) string { return i18n.Translate(cliLang, s) }
+func trErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return i18n.Translate(cliLang, err.Error())
+}
+
+func extractGlobalLang(args []string) (string, []string) {
+	var out []string
+	var lang string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if a == "--lang" && i+1 < len(args) {
+			lang = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--lang=") {
+			lang = strings.TrimPrefix(a, "--lang=")
+			continue
+		}
+		out = append(out, a)
+	}
+	return lang, out
+}
+
+func initCLILang(override string, args []string) {
+	dataDir := envOr("NANO_DATA_DIR", "./data")
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--data" && i+1 < len(args) {
+			dataDir = args[i+1]
+			break
+		}
+		if strings.HasPrefix(args[i], "--data=") {
+			dataDir = strings.TrimPrefix(args[i], "--data=")
+			break
+		}
+	}
+	cliLang = i18n.CLILang(override, dataDir)
+}
+
+func cmdLang(args []string) {
+	fs := flag.NewFlagSet("lang", flag.ExitOnError)
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "data directory")
+	norm := normalizeFlagsFirst(args, map[string]bool{"data": true})
+	fs.Parse(norm)
+	absData, err := filepath.Abs(*dataDir)
+	if err != nil {
+		fatal("data dir: %v", err)
+	}
+	if fs.NArg() == 0 {
+		cur := i18n.ServerLang(absData)
+		if cur == "" {
+			cur = "auto"
+		}
+		fmt.Printf("%s: %s (effective: %s)\n", tr("当前系统语言", "Current system language"), cur, cliLang)
+		fmt.Println(tr("用法: nano lang <en|zh|auto> [--data <目录>]", "Usage: nano lang <en|zh|auto> [--data <dir>]"))
+		return
+	}
+	raw := strings.ToLower(strings.TrimSpace(fs.Arg(0)))
+	target := i18n.Normalize(raw)
+	if target == "" && raw != "auto" && raw != "default" {
+		fatal("%s", tr("无效语言，请使用 en、zh 或 auto", "Invalid language; use en, zh, or auto"))
+	}
+	if err := i18n.SaveFile(absData, target); err != nil {
+		fatal("save lang: %v", err)
+	}
+	if target != "" {
+		cliLang = target
+	}
+	if target == "" {
+		fmt.Printf("%s (%s/lang)\n", tr("已重置系统语言为自动检测", "System language reset to auto"), absData)
+	} else {
+		fmt.Printf("%s: %s (%s/lang)\n", tr("已切换系统语言", "System language updated"), target, absData)
+	}
+}
+
 func main() {
 	core.InitAndroidDNS()
-	args := os.Args[1:]
+	langFlag, args := extractGlobalLang(os.Args[1:])
+	initCLILang(langFlag, args)
 	// Multicall convenience: symlink binary as `nanod` or `nanodl` if desired.
 	cmd := "help"
 	if len(args) > 0 {
@@ -48,6 +136,8 @@ func main() {
 	switch cmd {
 	case "serve", "server", "daemon":
 		cmdServe(args)
+	case "lang", "language":
+		cmdLang(args)
 	case "dl", "download":
 		cmdDL(args)
 	case "sub-sync":
@@ -91,19 +181,62 @@ func main() {
 	case "help", "--help", "-h":
 		printHelp()
 	default:
-		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n\n", cmd)
+		fmt.Fprintf(os.Stderr, tr("未知子命令 %q\n\n", "unknown subcommand %q\n\n"), cmd)
 		printHelp()
 		os.Exit(2)
 	}
 }
 
 func printHelp() {
+	if cliIsEN() {
+		fmt.Printf(`NanoEngine %s — Single-binary all-in-one server toolkit built for 1 vCPU / 64 MiB machines
+
+Usage: nano [--lang en|zh] <subcommand> [flags]
+
+Server & Management:
+  serve [--addr :80] [--data ./data]    Start Web panel + Cron scheduler (env: NANO_LISTEN / NANO_DATA_DIR / NANO_ADMIN_PASSWORD / NANO_LANG)
+  lang [en|zh|auto] [--data ./data]     Show or switch system-wide server language (shared by Web, C Core, CLI, Bot, and status page)
+  api <METHOD> </api/path> [JSON]       Call the local running panel API (auto-authenticates via env or /etc/nano.env)
+  sys                                   Show current memory (cgroup / RSS), disk, and Go runtime metrics
+
+Media & Downloads:
+  dl <URL> --info                       Parse Bilibili / YouTube / Douyin / Instagram / X / direct URL and list formats
+  dl <URL> -o <dir_or_file>             Download to disk (resumable .part + free-disk guard; best avc1+AAC mux by default)
+      [--opt <id>] [--filename <name>] [--min-free-mb N]
+  dl <URL> --stream [--opt <id>]        Stream media directly to stdout (e.g. nano dl URL --stream --opt mux:137 > out.mp4)
+  sub-sync --url <URL> --dest <dir>     Sync GitHub repo zip / zip URL / single script into destination directory
+
+Built-in Utilities:
+  speed [--sec 4]                       Cloudflare download/upload bandwidth test
+  probe <https://... | host:port | host> HTTP / TLS cert expiry / TCP / DNS probe
+  diag <trace|ports|whois> ...          Network diagnostics: TCP TTL trace / port matrix / WHOIS expiry
+  rss <add|list|fetch|items|read|rm|digest>  Lightweight streaming RSS/Atom reader & digest
+  rtun <keygen|server|client>           Pure-Go encrypted reverse tunnel (replaces frpc / ssh -R)
+  img <info|resize|thumb|compress|batch> Low-RAM image optimizer (direct YCbCr JPEG resampling + RSS guard)
+  monitor --once [--data <dir>]         Run one uptime/TLS check pass and print results (auto-runs in serve)
+  ddns [--once | --ip] [--data <dir>]   DDNS updater for Cloudflare / Aliyun DNS (--ip prints public IPv4/IPv6)
+  vault <init|list|add|get|rm|passwd|otp|status>  AES-256-GCM password vault + TOTP generator (<data>/vault.json 0600)
+  s <add|list|rm> [--data <dir>]        24x7 shortlink manager
+  site <build|list> [--data <dir>]      Zero-copy Markdown static blog builder
+
+Object Storage Backup (S3 / Cloudflare R2 / Backblaze B2):
+  backup --endpoint <URL> --bucket <name> [--key <key>] [--data <dir>]
+         Reads NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY / NANO_S3_REGION; set NANO_S3_ENCRYPT_KEY for AES-256-GCM E2EE
+  decrypt-backup --in <backup.tar.gz.enc> --out <dir>
+         Decrypt and verify an encrypted backup (passphrase via NANO_S3_ENCRYPT_KEY)
+
+Internal Sandbox Entrypoint (invoked by daemon):
+  __run --fsize-mb N --cpu-sec N -- <command...>
+`, core.Version)
+		return
+	}
 	fmt.Printf(`NanoEngine (纳米工程) %s — 为 1C/64MB 极限机器而生的单文件工具中枢
 
-用法: nano <子命令> [参数]
+用法: nano [--lang en|zh] <子命令> [参数]
 
 服务与管理:
-  serve [--addr :80] [--data ./data]    启动 Web 控制面板 + Cron 调度器 (环境变量 NANO_LISTEN / NANO_DATA_DIR / NANO_ADMIN_PASSWORD)
+  serve [--addr :80] [--data ./data]    启动 Web 控制面板 + Cron 调度器 (环境变量 NANO_LISTEN / NANO_DATA_DIR / NANO_ADMIN_PASSWORD / NANO_LANG)
+  lang [en|zh|auto] [--data ./data]     查看或切换全系统语言（同步 Web / C 微核 / CLI / Bot / 状态页）
   api <METHOD> </api/path> [JSON]       调用本机运行中的面板 API（自动从环境或 /etc/nano.env 读取管理员密码登录）
   sys                                  查看当前内存(cgroup/进程RSS)、磁盘与 Go 运行时指标
 
@@ -351,7 +484,7 @@ func cmdDL(args []string) {
 
 	urls := fs.Args()
 	if len(urls) == 0 {
-		fatal("请提供 URL，例如: nano dl https://www.bilibili.com/video/BVxxxx --info")
+		fatal("%s", tr("请提供 URL，例如: nano dl https://www.bilibili.com/video/BVxxxx --info", "Please provide a URL, e.g. nano dl https://www.youtube.com/watch?v=... --info"))
 	}
 	rawURL := urls[0]
 	ctx, cancel := context.WithCancel(context.Background())
@@ -423,11 +556,29 @@ func cmdDL(args []string) {
 	defer ccancel()
 	info, err := svc.Parse(cctx, rawURL)
 	if err != nil {
-		fatal("解析失败: %v", err)
+		fatal(tr("解析失败: %s", "Parse failed: %s"), trErr(err))
 	}
 	if *jsonOut {
 		b, _ := json.MarshalIndent(info, "", "  ")
 		fmt.Println(string(b))
+		return
+	}
+	if cliIsEN() {
+		fmt.Printf("Site: %s  ID: %s\nTitle: %s\nAuthor: %s  Duration: %ds\nURL: %s\n", info.Site, info.ID, trMsg(info.Title), info.Uploader, info.DurationSec, info.PageURL)
+		if info.Warning != "" {
+			fmt.Printf("Warning: %s\n", trMsg(info.Warning))
+		}
+		fmt.Println("\nAvailable formats (select with --opt <ID>):")
+		for _, o := range info.Options {
+			sz := "unknown"
+			if o.SizeBytes > 0 {
+				sz = core.FormatBytes(uint64(o.SizeBytes))
+			}
+			fmt.Printf("  %-18s %-36s %-10s %s\n", o.ID, shortRunes(trMsg(o.Label), 34), sz, trMsg(o.Note))
+		}
+		if !*quiet {
+			fmt.Printf("\nExamples:\n  nano dl %s -o . --opt <ID>\n  nano dl %s --stream --opt <ID> > out.mp4\n", rawURL, rawURL)
+		}
 		return
 	}
 	fmt.Printf("站点: %s  ID: %s\n标题: %s\nUP主: %s  时长: %ds\n链接: %s\n", info.Site, info.ID, info.Title, info.Uploader, info.DurationSec, info.PageURL)
@@ -464,7 +615,7 @@ func cmdSubSync(args []string) {
 	if err != nil {
 		fatal("sub sync failed: %v", err)
 	}
-	fmt.Printf("订阅同步成功: %d 个文件，共 %s -> %s\n", res.Files, core.FormatBytes(uint64(res.Bytes)), res.TargetDir)
+	fmt.Printf(tr("订阅同步成功: %d 个文件，共 %s -> %s\n", "Subscription synced: %d files, %s -> %s\n"), res.Files, core.FormatBytes(uint64(res.Bytes)), res.TargetDir)
 }
 
 func cmdSpeed(args []string) {
@@ -475,7 +626,7 @@ func cmdSpeed(args []string) {
 	if err != nil {
 		fatal("speedtest: %v", err)
 	}
-	fmt.Printf("下行: %.1f Mbps (%.2f MB/s) | 上行: %.1f Mbps (%.2f MB/s)\n", r.DownMbps, r.DownMBps, r.UpMbps, r.UpMBps)
+	fmt.Printf(tr("下行: %.1f Mbps (%.2f MB/s) | 上行: %.1f Mbps (%.2f MB/s)\n", "Down: %.1f Mbps (%.2f MB/s) | Up: %.1f Mbps (%.2f MB/s)\n"), r.DownMbps, r.DownMBps, r.UpMbps, r.UpMBps)
 }
 
 func cmdProbe(args []string) {
@@ -502,7 +653,7 @@ func cmdBackup(args []string) {
 	access := os.Getenv("NANO_S3_ACCESS_KEY")
 	secret := os.Getenv("NANO_S3_SECRET_KEY")
 	if *endpoint == "" || *bucket == "" || access == "" || secret == "" {
-		fatal("usage: nano backup --endpoint <URL> --bucket <桶> with NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY set")
+		fatal("%s", tr("usage: nano backup --endpoint <URL> --bucket <桶> with NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY set", "usage: nano backup --endpoint <URL> --bucket <bucket> with NANO_S3_ACCESS_KEY / NANO_S3_SECRET_KEY set"))
 	}
 	absData, err := filepath.Abs(*dataDir)
 	if err != nil {
@@ -535,11 +686,11 @@ func cmdBackup(args []string) {
 	if err := s3.UploadBackup(nil, *endpoint, cred, *bucket, objKey, archive); err != nil {
 		fatal("upload backup: %v", err)
 	}
-	mode := "未加密"
+	mode := tr("未加密", "unencrypted")
 	if pass != "" {
-		mode = "AES-256-GCM 加密"
+		mode = tr("AES-256-GCM 加密", "AES-256-GCM encrypted")
 	}
-	fmt.Printf("备份成功 (%s): %s -> %s/%s (%s)\n", mode, core.FormatBytes(uint64(size)), *bucket, objKey, *endpoint)
+	fmt.Printf(tr("备份成功 (%s): %s -> %s/%s (%s)\n", "Backup succeeded (%s): %s -> %s/%s (%s)\n"), mode, core.FormatBytes(uint64(size)), *bucket, objKey, *endpoint)
 }
 
 func cmdDecryptBackup(args []string) {
@@ -554,7 +705,7 @@ func cmdDecryptBackup(args []string) {
 	if err := s3.ExtractEncryptedArchive(*inPath, pass, *outDir); err != nil {
 		fatal("decrypt-backup failed: %v", err)
 	}
-	fmt.Printf("恢复成功: %s -> %s (全部分帧 GCM 认证通过)\n", *inPath, *outDir)
+	fmt.Printf(tr("恢复成功: %s -> %s (全部分帧 GCM 认证通过)\n", "Restore succeeded: %s -> %s (all GCM frames verified)\n"), *inPath, *outDir)
 }
 
 func cmdMonitor(args []string) {
@@ -579,9 +730,9 @@ func cmdMonitor(args []string) {
 	}
 	items := m.List()
 	if !*once {
-		fmt.Printf("已配置 %d 个监控项（后台定时巡检由 nano serve 守护进程自动执行）。加 --once 立即巡检一轮。\n", len(items))
+		fmt.Printf(tr("已配置 %d 个监控项（后台定时巡检由 nano serve 守护进程自动执行）。加 --once 立即巡检一轮。\n", "%d monitor target(s) configured (checked automatically by nano serve). Pass --once to check now.\n"), len(items))
 		for _, it := range items {
-			fmt.Printf("  [%s] %-20s %s  状态=%s 间隔=%ds\n", it.Target.ID[:8], it.Target.Name, it.Target.URL, it.State.Status, it.Target.IntervalSec)
+			fmt.Printf(tr("  [%s] %-20s %s  状态=%s 间隔=%ds\n", "  [%s] %-20s %s  status=%s interval=%ds\n"), it.Target.ID[:8], it.Target.Name, it.Target.URL, it.State.Status, it.Target.IntervalSec)
 		}
 		return
 	}
@@ -592,14 +743,14 @@ func cmdMonitor(args []string) {
 		}
 		res, err := m.CheckNow(ctx, it.Target.ID)
 		if err != nil {
-			fmt.Printf("  %-24s 检测失败: %v\n", it.Target.Name, err)
+			fmt.Printf(tr("  %-24s 检测失败: %s\n", "  %-24s check failed: %s\n"), it.Target.Name, trErr(err))
 			continue
 		}
 		cert := ""
 		if res.State.TLSDaysLeft > 0 {
-			cert = fmt.Sprintf("  TLS剩余=%d天", res.State.TLSDaysLeft)
+			cert = fmt.Sprintf(tr("  TLS剩余=%d天", "  TLS=%dd"), res.State.TLSDaysLeft)
 		}
-		fmt.Printf("  %-24s %-7s %5dms  24h可用率=%.1f%%%s  %s\n", res.Target.Name, res.State.Status, res.State.LastMS, res.Uptime24h, cert, res.State.LastMsg)
+		fmt.Printf(tr("  %-24s %-7s %5dms  24h可用率=%.1f%%%s  %s\n", "  %-24s %-7s %5dms  24h=%.1f%%%s  %s\n"), res.Target.Name, res.State.Status, res.State.LastMS, res.Uptime24h, cert, res.State.LastMsg)
 	}
 }
 
@@ -615,7 +766,7 @@ func cmdDDNS(args []string) {
 		for _, typ := range []string{"A", "AAAA"} {
 			ip, err := ddns.DetectPublicIP(ctx, typ, "")
 			if err != nil {
-				fmt.Printf("  %-4s 探测失败: %v\n", typ, err)
+				fmt.Printf(tr("  %-4s 探测失败: %s\n", "  %-4s detect failed: %s\n"), typ, trErr(err))
 				continue
 			}
 			fmt.Printf("  %-4s %s\n", typ, ip)
@@ -634,16 +785,16 @@ func cmdDDNS(args []string) {
 	v := m.View()
 	if !*once {
 		if len(v.Records) == 0 {
-			fmt.Println("尚未配置 DDNS 记录（可在面板「小工具与设置 → 动态域名 DDNS」或 PUT /api/ddns 配置）。")
+			fmt.Println(tr("尚未配置 DDNS 记录（可在面板「工具与设置 → 动态域名」或 PUT /api/ddns 配置）。", "No DDNS records configured yet (configure in Tools & Settings → DDNS or PUT /api/ddns)."))
 			return
 		}
-		fmt.Printf("服务商=%s，共 %d 条记录（后台定时检查随 nano serve 自动运行）：\n", v.Provider, len(v.Records))
+		fmt.Printf(tr("服务商=%s，共 %d 条记录（后台定时检查随 nano serve 自动运行）：\n", "provider=%s, %d record(s) (auto-checked by nano serve):\n"), v.Provider, len(v.Records))
 		for _, r := range v.Records {
-			en := "启用"
+			en := tr("启用", "enabled")
 			if !r.Enabled {
-				en = "暂停"
+				en = tr("暂停", "paused")
 			}
-			fmt.Printf("  %s %-32s [%s] 间隔=%ds 当前IP=%s 状态=%s %s\n", r.Type, r.Name, en, r.IntervalSec, r.LastIP, r.Status, r.LastError)
+			fmt.Printf(tr("  %s %-32s [%s] 间隔=%ds 当前IP=%s 状态=%s %s\n", "  %s %-32s [%s] interval=%ds ip=%s status=%s %s\n"), r.Type, r.Name, en, r.IntervalSec, r.LastIP, r.Status, trMsg(r.LastError))
 		}
 		return
 	}
@@ -651,18 +802,18 @@ func cmdDDNS(args []string) {
 	defer cancel()
 	results, runErr := m.RunOnce(ctx, true)
 	if len(results) == 0 && runErr != nil {
-		fatal("ddns: %v", runErr)
+		fatal("ddns: %s", trErr(runErr))
 	}
 	for _, res := range results {
 		if res.Error != "" {
-			fmt.Printf("  %-4s %-32s 失败: %s\n", res.Type, res.Name, res.Error)
+			fmt.Printf(tr("  %-4s %-32s 失败: %s\n", "  %-4s %-32s failed: %s\n"), res.Type, res.Name, trMsg(res.Error))
 			continue
 		}
-		tag := "未变化"
+		tag := tr("未变化", "unchanged")
 		if res.Changed {
-			tag = "已更新"
+			tag = tr("已更新", "updated")
 		}
-		fmt.Printf("  %-4s %-32s %s  IP=%s  %s\n", res.Type, res.Name, tag, res.IP, res.Message)
+		fmt.Printf("  %-4s %-32s %s  IP=%s  %s\n", res.Type, res.Name, tag, res.IP, trMsg(res.Message))
 	}
 	if runErr != nil {
 		os.Exit(1)
@@ -749,6 +900,7 @@ func cmdAPI(args []string) {
 	if cookieVal != "" {
 		req.Header.Set("Cookie", "nano_sess="+cookieVal)
 	}
+	req.Header.Set(i18n.HeaderName, cliLang)
 	resp, err := client.Do(req)
 	if err != nil {
 		fatal("api request: %v", err)

@@ -17,6 +17,7 @@ import (
 	"nano/internal/auth"
 	"nano/internal/core"
 	"nano/internal/hook"
+	"nano/internal/i18n"
 	"nano/internal/img"
 	"nano/internal/notify"
 	"nano/internal/plugin"
@@ -210,8 +211,12 @@ func (s *Server) handlePublicSite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetSiteOverview(w http.ResponseWriter, r *http.Request) {
 	_, err := os.Stat(filepath.Join(s.store.Dir(), "site", "index.html"))
+	cfg := site.LoadConfig(s.store.Dir())
+	if i18n.IsEN(s.reqLang(r)) {
+		cfg.Subtitle = i18n.Translate(i18n.EN, cfg.Subtitle)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config": site.LoadConfig(s.store.Dir()),
+		"config": cfg,
 		"posts":  site.ListPosts(s.store.Dir()),
 		"built":  err == nil,
 	})
@@ -390,8 +395,30 @@ func (s *Server) handlePublicHook(w http.ResponseWriter, r *http.Request) {
 
 /* --- External CLI+JSON Plugins --- */
 
+func localizePlugins(lang string, list []plugin.Manifest) []plugin.Manifest {
+	if !i18n.IsEN(lang) || len(list) == 0 {
+		return list
+	}
+	out := make([]plugin.Manifest, len(list))
+	for i, p := range list {
+		p.Name = i18n.Translate(lang, p.Name)
+		p.Desc = i18n.Translate(lang, p.Desc)
+		if len(p.Fields) > 0 {
+			fs := make([]plugin.Field, len(p.Fields))
+			for j, f := range p.Fields {
+				f.Label = i18n.Translate(lang, f.Label)
+				f.Placeholder = i18n.Translate(lang, f.Placeholder)
+				fs[j] = f
+			}
+			p.Fields = fs
+		}
+		out[i] = p
+	}
+	return out
+}
+
 func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"plugins": plugin.List(s.store.Dir())})
+	writeJSON(w, http.StatusOK, map[string]any{"plugins": localizePlugins(s.reqLang(r), plugin.List(s.store.Dir()))})
 }
 
 func (s *Server) handleSavePlugin(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +437,7 @@ func (s *Server) handleSavePlugin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInstallExamplePlugins(w http.ResponseWriter, r *http.Request) {
 	added := plugin.InstallExamples(s.store.Dir())
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "added": added, "plugins": plugin.List(s.store.Dir())})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "added": added, "plugins": localizePlugins(s.reqLang(r), plugin.List(s.store.Dir()))})
 }
 
 func (s *Server) handleDeletePlugin(w http.ResponseWriter, r *http.Request) {
@@ -562,7 +589,7 @@ func (s *Server) handleRSSDigest(w http.ResponseWriter, r *http.Request) {
 	if hours > 0 {
 		since = time.Now().Add(-time.Duration(hours) * time.Hour)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"digest": st.Digest(since, 30)})
+	writeJSON(w, http.StatusOK, map[string]any{"digest": i18n.Translate(s.reqLang(r), st.Digest(since, 30))})
 }
 
 /* --- Image Optimizer Panel API (concurrency = 1, YCbCr low-RAM) --- */

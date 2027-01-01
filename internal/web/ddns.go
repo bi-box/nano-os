@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"nano/internal/ddns"
+	"nano/internal/i18n"
 )
 
 func (s *Server) getDDNS() (*ddns.Manager, error) {
@@ -41,13 +42,27 @@ func (s *Server) registerDDNSRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/ddns/run", s.handleRunDDNS)
 }
 
+func localizeDDNSView(lang string, v ddns.View) ddns.View {
+	if !i18n.IsEN(lang) || len(v.Records) == 0 {
+		return v
+	}
+	recs := make([]ddns.Record, len(v.Records))
+	for i, rec := range v.Records {
+		rec.LastMsg = i18n.Translate(lang, rec.LastMsg)
+		rec.LastError = i18n.Translate(lang, rec.LastError)
+		recs[i] = rec
+	}
+	v.Records = recs
+	return v
+}
+
 func (s *Server) handleGetDDNS(w http.ResponseWriter, r *http.Request) {
 	m, err := s.getDDNS()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, m.View())
+	writeJSON(w, http.StatusOK, localizeDDNSView(s.reqLang(r), m.View()))
 }
 
 func (s *Server) handlePutDDNS(w http.ResponseWriter, r *http.Request) {
@@ -66,10 +81,11 @@ func (s *Server) handlePutDDNS(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": v})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": localizeDDNSView(s.reqLang(r), v)})
 }
 
 func (s *Server) handleRunDDNS(w http.ResponseWriter, r *http.Request) {
+	lang := s.reqLang(r)
 	m, err := s.getDDNS()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -78,9 +94,15 @@ func (s *Server) handleRunDDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	results, runErr := m.RunOnce(ctx, true)
+	if i18n.IsEN(lang) {
+		for i := range results {
+			results[i].Message = i18n.Translate(lang, results[i].Message)
+			results[i].Error = i18n.Translate(lang, results[i].Error)
+		}
+	}
 	resp := map[string]any{"ok": runErr == nil, "results": results}
 	if runErr != nil {
-		resp["error"] = runErr.Error()
+		resp["error"] = i18n.Translate(lang, runErr.Error())
 	}
 	if len(results) == 0 && runErr != nil {
 		writeJSON(w, http.StatusBadRequest, resp)

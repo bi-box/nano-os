@@ -15,6 +15,8 @@ typedef struct {
     char host[256];
     char origin[256];
     char cookie[512];
+    char accept_lang[128];
+    char req_lang[16];
     char if_none_match[96];
     char ip[64];
     int accept_gzip;
@@ -35,6 +37,8 @@ extern const char *g_bin_dir;
 extern const char *g_idle_exec;
 extern int64_t g_idle_sec;
 extern const char *g_role;
+extern int g_req_en;
+#define L(zh, en) (g_req_en ? (en) : (zh))
 
 /* Logging & system helpers */
 void nano_log(const char *fmt, ...);

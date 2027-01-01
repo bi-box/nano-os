@@ -13,6 +13,23 @@ import (
 )
 
 func printRSSHelp() {
+	if cliIsEN() {
+		fmt.Print(`nano rss — Lightweight RSS / Atom aggregator (stored in <data>/rss.json 0600)
+
+Usage: nano rss <subcommand> [flags]
+
+  add <url> [--name title] [--no-fetch]   Add feed and fetch immediately (--no-fetch skips initial fetch)
+  list                                    List feeds (ID / items / unread / last fetch / error)
+  fetch [--id <ID>]                       Refresh all (or one) feeds, deduplicate & preserve read state
+  items [--feed <ID>] [--unread] [--limit 20]  List latest items
+  read <item_id_prefix|all> [--feed <ID>] Mark items as read
+  rm <feed_id|URL>                        Remove a feed and its items
+  digest [--since 24h] [--limit 20]       Print plain-text digest (ideal for Telegram / email)
+
+Common flags: --data <dir> (default $NANO_DATA_DIR or ./data), --json
+`)
+		return
+	}
 	fmt.Print(`nano rss — 超轻 RSS / Atom 订阅聚合阅读器（状态存 <data>/rss.json 0600）
 
 用法: nano rss <子命令> [参数]
@@ -54,7 +71,7 @@ func cmdRSS(args []string) {
 	case "help", "--help", "-h":
 		printRSSHelp()
 	default:
-		fmt.Fprintf(os.Stderr, "nano rss: 未知子命令 %q\n\n", sub)
+		fmt.Fprintf(os.Stderr, tr("nano rss: 未知子命令 %q\n\n", "nano rss: unknown subcommand %q\n\n"), sub)
 		printRSSHelp()
 		os.Exit(2)
 	}
@@ -87,35 +104,35 @@ func rssEmitJSON(v any) {
 func rssCmdAdd(args []string) {
 	fs := flag.NewFlagSet("rss add", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	name := fs.String("name", "", "订阅源显示名称（默认取站点标题）")
-	noFetch := fs.Bool("no-fetch", false, "仅添加，不立即抓取")
-	timeout := fs.Int("timeout", 20, "抓取超时秒数")
-	asJSON := fs.Bool("json", false, "输出 JSON")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	name := fs.String("name", "", tr("订阅源显示名称（默认取站点标题）", "feed display name"))
+	noFetch := fs.Bool("no-fetch", false, tr("仅添加，不立即抓取", "add only without fetching"))
+	timeout := fs.Int("timeout", 20, tr("抓取超时秒数", "fetch timeout in seconds"))
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	flags, pos := splitRSSArgs(args, map[string]bool{"data": true, "name": true, "timeout": true})
 	if err := fs.Parse(append(flags, pos...)); err != nil {
 		os.Exit(2)
 	}
 	if fs.NArg() < 1 {
-		fatal("用法: nano rss add <url> [--name 名称]")
+		fatal("%s", tr("用法: nano rss add <url> [--name 名称]", "Usage: nano rss add <url> [--name title]"))
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	now := time.Now()
 	feed, added, err := rss.AddFeed(st, fs.Arg(0), *name, now)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if !added {
-		fmt.Printf("订阅源已存在: %s (%s) %s\n", feed.Name, feed.ID, feed.URL)
+		fmt.Printf(tr("订阅源已存在: %s (%s) %s\n", "Feed already exists: %s (%s) %s\n"), feed.Name, feed.ID, feed.URL)
 	} else {
-		fmt.Printf("已添加: %s (%s) %s\n", feed.Name, feed.ID, feed.URL)
+		fmt.Printf(tr("已添加: %s (%s) %s\n", "Added: %s (%s) %s\n"), feed.Name, feed.ID, feed.URL)
 	}
 	if *noFetch {
 		if err := st.Save(*dataDir); err != nil {
-			fatal("%v", err)
+			fatal("%s", trErr(err))
 		}
 		if *asJSON {
 			rssEmitJSON(feed)
@@ -129,7 +146,7 @@ func rssCmdAdd(args []string) {
 		PerFeedTimeout: time.Duration(*timeout) * time.Second,
 	})
 	if err := st.Save(*dataDir); err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	for i := range st.Feeds {
 		if st.Feeds[i].ID == feed.ID {
@@ -139,11 +156,11 @@ func rssCmdAdd(args []string) {
 	for _, r := range rep.Results {
 		switch r.Status {
 		case "error":
-			fmt.Fprintf(os.Stderr, "抓取失败: %s\n", r.Error)
+			fmt.Fprintf(os.Stderr, tr("抓取失败: %s\n", "Fetch failed: %s\n"), trMsg(r.Error))
 		case "not_modified":
-			fmt.Printf("已抓取: %s — 无更新（%d 条）\n", feed.Name, r.Total)
+			fmt.Printf(tr("已抓取: %s — 无更新（%d 条）\n", "Fetched: %s — no updates (%d items)\n"), feed.Name, r.Total)
 		default:
-			fmt.Printf("已抓取: %s — 新增 %d 条（共 %d 条，%dms，%d B）\n", feed.Name, r.Added, r.Total, r.MS, r.Bytes)
+			fmt.Printf(tr("已抓取: %s — 新增 %d 条（共 %d 条，%dms，%d B）\n", "Fetched: %s — %d new (%d total, %dms, %d B)\n"), feed.Name, r.Added, r.Total, r.MS, r.Bytes)
 		}
 	}
 	if *asJSON {
@@ -157,14 +174,14 @@ func rssCmdAdd(args []string) {
 func rssCmdList(args []string) {
 	fs := flag.NewFlagSet("rss list", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	asJSON := fs.Bool("json", false, "输出 JSON")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if *asJSON {
 		type feedView struct {
@@ -180,19 +197,19 @@ func rssCmdList(args []string) {
 		return
 	}
 	if len(st.Feeds) == 0 {
-		fmt.Println("尚未添加任何订阅源。使用 `nano rss add <url>` 添加。")
+		fmt.Println(tr("尚未添加任何订阅源。使用 `nano rss add <url>` 添加。", "No feeds yet. Run `nano rss add <url>` to add one."))
 		return
 	}
-	fmt.Printf("共 %d 个订阅源，%d 条条目，%d 条未读\n", len(st.Feeds), len(st.Items), st.UnreadCount(""))
-	fmt.Printf("%-8s %-6s %-4s %-16s %s\n", "ID", "条目", "未读", "最近抓取", "名称 / URL")
+	fmt.Printf(tr("共 %d 个订阅源，%d 条条目，%d 条未读\n", "%d feed(s), %d item(s), %d unread\n"), len(st.Feeds), len(st.Items), st.UnreadCount(""))
+	fmt.Printf("%-8s %-6s %-6s %-16s %s\n", "ID", tr("条目", "ITEMS"), tr("未读", "UNREAD"), tr("最近抓取", "LAST FETCH"), tr("名称 / URL", "NAME / URL"))
 	for _, f := range st.Feeds {
 		fetched := "-"
 		if !f.FetchedAt.IsZero() {
 			fetched = f.FetchedAt.Local().Format("01-02 15:04")
 		}
-		line := fmt.Sprintf("%-8s %-6d %-4d %-16s %s", f.ID, rssCountFeed(st, f.ID), st.UnreadCount(f.ID), fetched, f.Name)
+		line := fmt.Sprintf("%-8s %-6d %-6d %-16s %s", f.ID, rssCountFeed(st, f.ID), st.UnreadCount(f.ID), fetched, f.Name)
 		if f.LastError != "" {
-			line += "  [错误: " + f.LastError + "]"
+			line += tr("  [错误: ", "  [error: ") + trMsg(f.LastError) + "]"
 		}
 		fmt.Println(line)
 		fmt.Printf("         %s\n", f.URL)
@@ -202,26 +219,26 @@ func rssCmdList(args []string) {
 func rssCmdFetch(args []string) {
 	fs := flag.NewFlagSet("rss fetch", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	onlyID := fs.String("id", "", "只抓取指定订阅源 ID")
-	timeout := fs.Int("timeout", 20, "单个订阅源超时秒数")
-	asJSON := fs.Bool("json", false, "输出 JSON")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	onlyID := fs.String("id", "", tr("只抓取指定订阅源 ID", "only fetch feed with this ID"))
+	timeout := fs.Int("timeout", 20, tr("单个订阅源超时秒数", "per-feed timeout seconds"))
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if len(st.Feeds) == 0 {
-		fmt.Println("尚未添加任何订阅源。")
+		fmt.Println(tr("尚未添加任何订阅源。", "No feeds configured yet."))
 		return
 	}
 	id := strings.TrimSpace(*onlyID)
 	if id != "" && id != "all" {
 		idx, err := st.FindFeed(id)
 		if err != nil {
-			fatal("%v", err)
+			fatal("%s", trErr(err))
 		}
 		id = st.Feeds[idx].ID
 	} else {
@@ -239,21 +256,21 @@ func rssCmdFetch(args []string) {
 			}
 			switch r.Status {
 			case "error":
-				fmt.Printf("[%s] %s: 失败 — %s (%dms)\n", r.FeedID, r.Name, r.Error, r.MS)
+				fmt.Printf(tr("[%s] %s: 失败 — %s (%dms)\n", "[%s] %s: failed — %s (%dms)\n"), r.FeedID, r.Name, trMsg(r.Error), r.MS)
 			case "not_modified":
-				fmt.Printf("[%s] %s: 无更新（%d 条）(%dms)\n", r.FeedID, r.Name, r.Total, r.MS)
+				fmt.Printf(tr("[%s] %s: 无更新（%d 条）(%dms)\n", "[%s] %s: unchanged (%d items) (%dms)\n"), r.FeedID, r.Name, r.Total, r.MS)
 			default:
-				fmt.Printf("[%s] %s: 新增 %d 条（共 %d 条）(%dms, %d B)\n", r.FeedID, r.Name, r.Added, r.Total, r.MS, r.Bytes)
+				fmt.Printf(tr("[%s] %s: 新增 %d 条（共 %d 条）(%dms, %d B)\n", "[%s] %s: +%d new (%d total) (%dms, %d B)\n"), r.FeedID, r.Name, r.Added, r.Total, r.MS, r.Bytes)
 			}
 		},
 	})
 	if err := st.Save(*dataDir); err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if *asJSON {
 		rssEmitJSON(rep)
 	} else {
-		fmt.Printf("完成：%d 个订阅源，新增 %d 条，失败 %d 个，用时 %dms；当前共 %d 条（%d 未读）\n",
+		fmt.Printf(tr("完成：%d 个订阅源，新增 %d 条，失败 %d 个，用时 %dms；当前共 %d 条（%d 未读）\n", "Done: %d feed(s), +%d new, %d failed, %dms; %d total (%d unread)\n"),
 			len(rep.Results), rep.Added, rep.Failed, time.Since(start).Milliseconds(), len(st.Items), st.UnreadCount(""))
 	}
 	if rep.Failed > 0 {
@@ -264,23 +281,23 @@ func rssCmdFetch(args []string) {
 func rssCmdItems(args []string) {
 	fs := flag.NewFlagSet("rss items", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	feedRef := fs.String("feed", "", "只显示指定订阅源（ID 或 ID 前缀）")
-	unread := fs.Bool("unread", false, "只显示未读")
-	limit := fs.Int("limit", 20, "最多显示条数")
-	asJSON := fs.Bool("json", false, "输出 JSON")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	feedRef := fs.String("feed", "", tr("只显示指定订阅源（ID 或 ID 前缀）", "filter by feed ID or prefix"))
+	unread := fs.Bool("unread", false, tr("只显示未读", "unread items only"))
+	limit := fs.Int("limit", 20, tr("最多显示条数", "max items to show"))
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	feedID := ""
 	if *feedRef != "" {
 		idx, err := st.FindFeed(*feedRef)
 		if err != nil {
-			fatal("%v", err)
+			fatal("%s", trErr(err))
 		}
 		feedID = st.Feeds[idx].ID
 	}
@@ -295,9 +312,9 @@ func rssCmdItems(args []string) {
 	}
 	if len(items) == 0 {
 		if *unread {
-			fmt.Println("没有未读条目。")
+			fmt.Println(tr("没有未读条目。", "No unread items."))
 		} else {
-			fmt.Println("没有条目。先运行 `nano rss fetch`。")
+			fmt.Println(tr("没有条目。先运行 `nano rss fetch`。", "No items yet. Run `nano rss fetch` first."))
 		}
 		return
 	}
@@ -323,85 +340,85 @@ func rssCmdItems(args []string) {
 func rssCmdRead(args []string) {
 	fs := flag.NewFlagSet("rss read", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	feedRef := fs.String("feed", "", "配合 all 使用：只标记该订阅源的条目")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	feedRef := fs.String("feed", "", tr("配合 all 使用：只标记该订阅源的条目", "with all: mark items of this feed only"))
 	flags, pos := splitRSSArgs(args, map[string]bool{"data": true, "feed": true})
 	if err := fs.Parse(append(flags, pos...)); err != nil {
 		os.Exit(2)
 	}
 	if fs.NArg() < 1 {
-		fatal("用法: nano rss read <条目ID前缀|all> [--feed ID]")
+		fatal("%s", tr("用法: nano rss read <条目ID前缀|all> [--feed ID]", "Usage: nano rss read <item_id_prefix|all> [--feed ID]"))
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	feedID := ""
 	if *feedRef != "" {
 		idx, err := st.FindFeed(*feedRef)
 		if err != nil {
-			fatal("%v", err)
+			fatal("%s", trErr(err))
 		}
 		feedID = st.Feeds[idx].ID
 	}
 	n, err := st.MarkRead(fs.Arg(0), feedID)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if err := st.Save(*dataDir); err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if n == 0 {
-		fmt.Println("没有需要标记的未读条目。")
+		fmt.Println(tr("没有需要标记的未读条目。", "No unread items to mark."))
 	} else {
-		fmt.Printf("已标记 %d 条为已读（剩余未读 %d 条）。\n", n, st.UnreadCount(""))
+		fmt.Printf(tr("已标记 %d 条为已读（剩余未读 %d 条）。\n", "Marked %d item(s) as read (%d unread left).\n"), n, st.UnreadCount(""))
 	}
 }
 
 func rssCmdRemove(args []string) {
 	fs := flag.NewFlagSet("rss rm", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
 	flags, pos := splitRSSArgs(args, map[string]bool{"data": true})
 	if err := fs.Parse(append(flags, pos...)); err != nil {
 		os.Exit(2)
 	}
 	if fs.NArg() < 1 {
-		fatal("用法: nano rss rm <订阅源ID|URL>")
+		fatal("%s", tr("用法: nano rss rm <订阅源ID|URL>", "Usage: nano rss rm <feed_id|URL>"))
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	f, _, err := st.RemoveFeed(fs.Arg(0))
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	if err := st.Save(*dataDir); err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
-	fmt.Printf("已删除订阅源 %s (%s) 及其条目。\n", f.Name, f.ID)
+	fmt.Printf(tr("已删除订阅源 %s (%s) 及其条目。\n", "Removed feed %s (%s) and its items.\n"), f.Name, f.ID)
 }
 
 func rssCmdDigest(args []string) {
 	fs := flag.NewFlagSet("rss digest", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), "数据目录")
-	since := fs.Duration("since", 24*time.Hour, "只包含该时间窗口内的条目（0 表示全部）")
-	limit := fs.Int("limit", 20, "最多列出条数")
-	asJSON := fs.Bool("json", false, "输出 JSON")
+	dataDir := fs.String("data", envOr("NANO_DATA_DIR", "./data"), tr("数据目录", "data directory"))
+	since := fs.Duration("since", 24*time.Hour, tr("只包含该时间窗口内的条目（0 表示全部）", "include items within this duration (0 = all)"))
+	limit := fs.Int("limit", 20, tr("最多列出条数", "max items to include"))
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
 	st, err := rss.Load(*dataDir)
 	if err != nil {
-		fatal("%v", err)
+		fatal("%s", trErr(err))
 	}
 	var sinceTime time.Time
 	if *since > 0 {
 		sinceTime = time.Now().Add(-*since)
 	}
-	text := st.Digest(sinceTime, *limit)
+	text := trMsg(st.Digest(sinceTime, *limit))
 	if *asJSON {
 		rssEmitJSON(map[string]any{"digest": text, "unread": st.UnreadCount(""), "items": len(st.Items)})
 		return

@@ -5,8 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -18,6 +22,7 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Locale;
 import java.util.Map;
 
 public class NanoService extends Service {
@@ -27,15 +32,75 @@ public class NanoService extends Service {
 
     private static final String CHANNEL_ID = "nanoos_daemon";
     private static final int NOTIF_ID = 8745;
+    private static final String PREFS_NAME = "nano_prefs";
+    private static final String PREF_LANG = "lang";
 
     public static volatile boolean running = false;
     public static volatile String adminPassword = "";
     public static volatile String lastError = "";
+    private static volatile NanoService activeInstance = null;
 
     private volatile boolean keepAlive = false;
     private volatile Process nanoProc = null;
     private Thread runnerThread = null;
     private PowerManager.WakeLock wakeLock = null;
+
+    public static String normalizeLang(String v) {
+        if (v == null) return "";
+        String s = v.trim().toLowerCase(Locale.ROOT);
+        if (s.equals("en") || s.startsWith("en-") || s.startsWith("en_")) return "en";
+        if (s.equals("zh") || s.startsWith("zh-") || s.startsWith("zh_")) return "zh";
+        return "";
+    }
+
+    public static String getSavedLang(Context ctx) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return normalizeLang(sp.getString(PREF_LANG, ""));
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static void setSavedLang(Context ctx, String lang) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putString(PREF_LANG, normalizeLang(lang)).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static String effectiveLang(Context ctx) {
+        String saved = getSavedLang(ctx);
+        if (!saved.isEmpty()) return saved;
+        String sys = Locale.getDefault().getLanguage();
+        return (sys != null && sys.toLowerCase(Locale.ROOT).startsWith("zh")) ? "zh" : "en";
+    }
+
+    public static Resources localizedResources(Context ctx) {
+        String lang = getSavedLang(ctx);
+        if (lang.isEmpty()) {
+            return ctx.getResources();
+        }
+        Locale loc = "zh".equals(lang) ? Locale.SIMPLIFIED_CHINESE : Locale.ENGLISH;
+        Configuration cfg = new Configuration(ctx.getResources().getConfiguration());
+        cfg.setLocale(loc);
+        return ctx.createConfigurationContext(cfg).getResources();
+    }
+
+    public static void refreshNotificationLang() {
+        NanoService svc = activeInstance;
+        if (svc == null) return;
+        try {
+            svc.createNotificationChannel();
+            if (svc.keepAlive || running) {
+                NotificationManager nm = (NotificationManager) svc.getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    Resources res = localizedResources(svc);
+                    nm.notify(NOTIF_ID, svc.buildNotification(res.getString(R.string.notif_running, PORT)));
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -45,6 +110,7 @@ public class NanoService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         createNotificationChannel();
     }
 
@@ -67,12 +133,16 @@ public class NanoService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         stopEngine();
         super.onDestroy();
     }
 
     private void startForegroundCompat() {
-        Notification notif = buildNotification("运行中 · http://127.0.0.1:" + PORT);
+        Resources res = localizedResources(this);
+        Notification notif = buildNotification(res.getString(R.string.notif_running, PORT));
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
@@ -82,12 +152,13 @@ public class NanoService extends Service {
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
+            Resources res = localizedResources(this);
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
-                    "NanoOS 后台服务",
+                    res.getString(R.string.notif_channel_name),
                     NotificationManager.IMPORTANCE_LOW
             );
-            ch.setDescription("保持 NanoOS 本地面板与视频下载服务在后台运行");
+            ch.setDescription(res.getString(R.string.notif_channel_desc));
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.createNotificationChannel(ch);
@@ -96,6 +167,7 @@ public class NanoService extends Service {
     }
 
     private Notification buildNotification(String text) {
+        Resources res = localizedResources(this);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -113,12 +185,12 @@ public class NanoService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        b.setContentTitle("NanoOS 控制台")
+        b.setContentTitle(res.getString(R.string.notif_title))
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setOngoing(true)
                 .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "停止服务", stopPi).build());
+                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, res.getString(R.string.notif_stop), stopPi).build());
         return b.build();
     }
 
@@ -154,7 +226,7 @@ public class NanoService extends Service {
 
                 File bin = new File(getApplicationInfo().nativeLibraryDir, "libnano.so");
                 if (!bin.exists()) {
-                    lastError = "未找到核心引擎: " + bin.getAbsolutePath();
+                    lastError = localizedResources(NanoService.this).getString(R.string.err_core_missing, bin.getAbsolutePath());
                     running = false;
                     return;
                 }
@@ -179,6 +251,7 @@ public class NanoService extends Service {
 
                         Map<String, String> env = pb.environment();
                         env.put("NANO_ANDROID", "1");
+                        env.put("NANO_LANG", effectiveLang(NanoService.this));
                         env.put("NANO_LISTEN", ":" + PORT);
                         env.put("NANO_DATA_DIR", dataDir.getAbsolutePath());
                         env.put("NANO_ADMIN_PASSWORD", pw);

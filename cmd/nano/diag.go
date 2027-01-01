@@ -22,14 +22,14 @@ func cmdDiag(args []string) {
 	kind := strings.ToLower(args[0])
 	fs := flag.NewFlagSet("diag "+kind, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	asJSON := fs.Bool("json", false, "输出 JSON")
-	hostFlag := fs.String("hosts", "", "逗号分隔的主机列表（ports 模式）")
-	portsFlag := fs.String("ports", "22,80,443", "逗号分隔的端口列表（ports 模式）")
-	port := fs.Int("port", 443, "目标 TCP 端口（trace 模式）")
-	hops := fs.Int("hops", 16, "最大跳数（trace 模式）")
-	probes := fs.Int("probes", 3, "每跳探测包数（trace 模式）")
-	timeout := fs.Int("timeout", 0, "单次探测超时毫秒")
-	server := fs.String("server", "", "指定 WHOIS 服务器（可带 :port，whois 模式）")
+	asJSON := fs.Bool("json", false, tr("输出 JSON", "output JSON"))
+	hostFlag := fs.String("hosts", "", tr("逗号分隔的主机列表（ports 模式）", "comma-separated hosts (ports mode)"))
+	portsFlag := fs.String("ports", "22,80,443", tr("逗号分隔的端口列表（ports 模式）", "comma-separated ports (ports mode)"))
+	port := fs.Int("port", 443, tr("目标 TCP 端口（trace 模式）", "target TCP port (trace mode)"))
+	hops := fs.Int("hops", 16, tr("最大跳数（trace 模式）", "max hops (trace mode)"))
+	probes := fs.Int("probes", 3, tr("每跳探测包数（trace 模式）", "probes per hop (trace mode)"))
+	timeout := fs.Int("timeout", 0, tr("单次探测超时毫秒", "per-probe timeout in ms"))
+	server := fs.String("server", "", tr("指定 WHOIS 服务器（可带 :port，whois 模式）", "WHOIS server (optional :port, whois mode)"))
 	flags, pos := splitDiagArgs(args[1:])
 	if err := fs.Parse(append(flags, pos...)); err != nil {
 		os.Exit(2)
@@ -46,15 +46,15 @@ func cmdDiag(args []string) {
 		}
 		switch r := v.(type) {
 		case netdiag.TraceResult:
-			fmt.Printf("TCP 路由追踪 %s:%d (%s)  可达=%v 端口开放=%v  耗时=%dms\n",
+			fmt.Printf(tr("TCP 路由追踪 %s:%d (%s)  可达=%v 端口开放=%v  耗时=%dms\n", "TCP Trace %s:%d (%s)  reachable=%v port_open=%v  elapsed=%dms\n"),
 				r.Target, r.Port, r.IP, r.Reachable, r.PortOpen, r.ElapsedMS)
-			fmt.Println("TTL   最小RTT  平均RTT  丢包   状态")
+			fmt.Println(tr("TTL   最小RTT  平均RTT  丢包   状态", "TTL   MinRTT   AvgRTT   Loss   Status"))
 			for _, h := range r.Hops {
-				fmt.Printf("%3d   %6dms %6dms  %3d%%   %s\n", h.TTL, h.MinRTTMS, h.RTTMS, h.LossPct, h.Note)
+				fmt.Printf("%3d   %6dms %6dms  %3d%%   %s\n", h.TTL, h.MinRTTMS, h.RTTMS, h.LossPct, trMsg(h.Note))
 			}
-			fmt.Println("说明:", r.Note)
+			fmt.Println(tr("说明:", "Note:"), trMsg(r.Note))
 		case netdiag.PortsResult:
-			fmt.Printf("端口连通矩阵  耗时=%dms  开放=%d/%d\n", r.ElapsedMS, r.TotalOpen, len(r.Hosts)*len(r.Ports))
+			fmt.Printf(tr("端口连通矩阵  耗时=%dms  开放=%d/%d\n", "Port Matrix  elapsed=%dms  open=%d/%d\n"), r.ElapsedMS, r.TotalOpen, len(r.Hosts)*len(r.Ports))
 			fmt.Print("HOST")
 			for _, p := range r.Ports {
 				fmt.Printf(" %7d", p)
@@ -72,30 +72,30 @@ func cmdDiag(args []string) {
 				fmt.Println()
 			}
 		case netdiag.WhoisResult:
-			fmt.Printf("域名: %s\nWHOIS: %s\n到期: %s", r.Domain, r.Server, r.Expiry)
+			fmt.Printf(tr("域名: %s\nWHOIS: %s\n到期: %s", "Domain: %s\nWHOIS: %s\nExpiry: %s"), r.Domain, r.Server, r.Expiry)
 			if r.Expiry != "" {
-				fmt.Printf("（剩余 %d 天）", r.DaysLeft)
+				fmt.Printf(tr("（剩余 %d 天）", " (%d days left)"), r.DaysLeft)
 			}
 			fmt.Println()
 			if r.Registrar != "" {
-				fmt.Println("注册商:", r.Registrar)
+				fmt.Println(tr("注册商:", "Registrar:"), r.Registrar)
 			}
 			if r.Note != "" {
-				fmt.Println("说明:", r.Note)
+				fmt.Println(tr("说明:", "Note:"), trMsg(r.Note))
 			}
-			fmt.Printf("耗时: %dms\n", r.ElapsedMS)
+			fmt.Printf(tr("耗时: %dms\n", "Elapsed: %dms\n"), r.ElapsedMS)
 		}
 	}
 
 	switch kind {
 	case "trace":
 		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "用法: nano diag trace <host> [--port 443] [--hops 16] [--probes 3] [--json]")
+			fmt.Fprintln(os.Stderr, tr("用法: nano diag trace <host> [--port 443] [--hops 16] [--probes 3] [--json]", "Usage: nano diag trace <host> [--port 443] [--hops 16] [--probes 3] [--json]"))
 			os.Exit(2)
 		}
 		res, err := netdiag.Trace(ctx, fs.Arg(0), *port, *hops, *probes, *timeout)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "追踪失败:", err)
+			fmt.Fprintln(os.Stderr, tr("追踪失败:", "Trace failed:"), trErr(err))
 			os.Exit(1)
 		}
 		emit(res)
@@ -103,23 +103,23 @@ func cmdDiag(args []string) {
 		hosts := splitCSV(*hostFlag)
 		ports, err := parsePorts(*portsFlag)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, trErr(err))
 			os.Exit(2)
 		}
 		res, err := netdiag.Ports(ctx, hosts, ports, *timeout)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "矩阵探测失败:", err)
+			fmt.Fprintln(os.Stderr, tr("矩阵探测失败:", "Port scan failed:"), trErr(err))
 			os.Exit(1)
 		}
 		emit(res)
 	case "whois":
 		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "用法: nano diag whois <domain> [--server whois.example.com] [--json]")
+			fmt.Fprintln(os.Stderr, tr("用法: nano diag whois <domain> [--server whois.example.com] [--json]", "Usage: nano diag whois <domain> [--server whois.example.com] [--json]"))
 			os.Exit(2)
 		}
 		res, err := netdiag.Whois(ctx, fs.Arg(0), *server)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "WHOIS 查询失败:", err)
+			fmt.Fprintln(os.Stderr, tr("WHOIS 查询失败:", "WHOIS failed:"), trErr(err))
 			os.Exit(1)
 		}
 		emit(res)
@@ -165,13 +165,13 @@ func splitCSV(s string) []string {
 func parsePorts(s string) ([]int, error) {
 	parts := splitCSV(s)
 	if len(parts) == 0 {
-		return nil, fmt.Errorf("缺少 --ports 参数")
+		return nil, fmt.Errorf("%s", tr("缺少 --ports 参数", "missing --ports flag"))
 	}
 	out := make([]int, 0, len(parts))
 	for _, p := range parts {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, fmt.Errorf("无效端口: %q", p)
+			return nil, fmt.Errorf(tr("无效端口: %q", "invalid port: %q"), p)
 		}
 		out = append(out, n)
 	}
@@ -179,6 +179,17 @@ func parsePorts(s string) ([]int, error) {
 }
 
 func printDiagHelp() {
+	if cliIsEN() {
+		io.WriteString(os.Stdout, `Network Diagnostics (no CAP_NET_RAW required, pure Go stdlib):
+  nano diag trace <host> [--port 443] [--hops 16] [--probes 3] [--timeout 600] [--json]
+       TCP hop-by-hop TTL trace (measures per-hop RTT/loss and reachability without ICMP)
+  nano diag ports --hosts <h1,h2> --ports <22,80,443> [--timeout 1200] [--json]
+       Host x Port connectivity matrix (up to 8 hosts x 16 ports, 8 concurrent)
+  nano diag whois <domain> [--server <host[:port]>] [--json]
+       TCP/43 WHOIS lookup & domain expiry countdown (auto-discovers authoritative server)
+`)
+		return
+	}
 	io.WriteString(os.Stdout, `网络诊断箱（无需 CAP_NET_RAW，纯 Go 标准库）:
   nano diag trace <host> [--port 443] [--hops 16] [--probes 3] [--timeout 600] [--json]
        TCP 逐跳 TTL 追踪：不读 ICMP 中间跳 IP，仅测逐跳 RTT/丢包与可达性

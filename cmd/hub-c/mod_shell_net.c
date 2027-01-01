@@ -28,7 +28,7 @@ static int64_t now_ms_mono(void) {
 static void handle_c_exec(int fd, const req_t *r) {
     char cmd[4096] = "", cwd[256] = "";
     if (json_field(r->body, "cmd", cmd, sizeof cmd) <= 0 || !cmd[0]) {
-        send_err(fd, 400, "缺少 cmd 参数");
+        send_err(fd, 400, L("缺少 cmd 参数", "Missing cmd parameter"));
         return;
     }
     (void)json_field(r->body, "cwd", cwd, sizeof cwd);
@@ -126,7 +126,7 @@ static void handle_c_exec(int fd, const req_t *r) {
 static void handle_c_probe(int fd, const req_t *r) {
     char host[192] = "";
     if (json_field(r->body, "host", host, sizeof host) <= 0 || !host[0]) {
-        send_err(fd, 400, "缺少 host 参数");
+        send_err(fd, 400, L("缺少 host 参数", "Missing host parameter"));
         return;
     }
     int port = json_int_field(r->body, "port");

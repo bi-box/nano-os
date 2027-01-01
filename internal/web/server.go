@@ -13,6 +13,7 @@ import (
 	"io"
 	"nano/internal/auth"
 	"nano/internal/core"
+	"nano/internal/i18n"
 	"nano/internal/store"
 	"nano/internal/tunnel"
 	"net/http"
@@ -122,6 +123,54 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.httpSrv.Shutdown(ctx)
 }
 
+type langResponseWriter struct {
+	http.ResponseWriter
+	lang string
+}
+
+func (lw *langResponseWriter) Unwrap() http.ResponseWriter { return lw.ResponseWriter }
+
+func (lw *langResponseWriter) Flush() {
+	if f, ok := lw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func langOfWriter(w http.ResponseWriter) string {
+	if lw, ok := w.(*langResponseWriter); ok {
+		return lw.lang
+	}
+	return i18n.ZH
+}
+
+func (s *Server) settingLang() string {
+	var l string
+	if s != nil && s.store != nil {
+		s.store.View(func(d *store.Data) { l = d.Settings.Lang })
+	}
+	return i18n.Normalize(l)
+}
+
+func (s *Server) serverLang() string {
+	if l := s.settingLang(); l != "" {
+		return l
+	}
+	if s != nil && s.store != nil {
+		if l := i18n.ServerLang(s.store.Dir()); l != "" {
+			return l
+		}
+	}
+	return i18n.ZH
+}
+
+func (s *Server) reqLang(r *http.Request) string {
+	dataDir := ""
+	if s != nil && s.store != nil {
+		dataDir = s.store.Dir()
+	}
+	return i18n.FromRequest(r, dataDir, s.settingLang())
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -130,7 +179,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]string{"error": msg})
+	writeJSON(w, code, map[string]string{"error": i18n.Translate(langOfWriter(w), msg)})
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) error {
@@ -152,6 +201,8 @@ func (s *Server) routes() http.Handler {
 		})
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("GET /api/lang", s.handleGetLang)
+	mux.HandleFunc("POST /api/lang", s.handleSetLang)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 			http.NotFound(w, r)
@@ -190,6 +241,8 @@ func (s *Server) routes() http.Handler {
 			"panel_mode":      s.panelMode(),
 			"can_return_hub":  core.HasHubReturn(),
 			"enabled_modules": enabledModulesEnv(),
+			"lang":            s.reqLang(r),
+			"lang_setting":    s.settingLang(),
 		})
 	})
 	mux.HandleFunc("POST /api/hub/return", func(w http.ResponseWriter, r *http.Request) {
@@ -461,6 +514,10 @@ func (s *Server) fallbackNotifyTarget() string {
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		core.TouchActivity()
+		lang := s.reqLang(r)
+		r = r.WithContext(i18n.WithLang(r.Context(), lang))
+		lw := &langResponseWriter{ResponseWriter: w, lang: lang}
+		w = lw
 		// Security headers
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -478,7 +535,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}()
 
 		p := r.URL.Path
-		isPublicAPI := p == "/api/login" || p == "/api/health"
+		isPublicAPI := p == "/api/login" || p == "/api/health" || p == "/api/lang"
 		if strings.HasPrefix(p, "/api/") && !isPublicAPI {
 			c, err := r.Cookie(auth.SessionCookie)
 			if err != nil || !s.auth.ValidToken(c.Value, time.Now()) {
@@ -658,6 +715,42 @@ type taskInput struct {
 	Tags        []string `json:"tags"`
 }
 
+func (s *Server) handleGetLang(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"lang":    s.reqLang(r),
+		"setting": s.settingLang(),
+	})
+}
+
+func (s *Server) handleSetLang(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Lang string `json:"lang"`
+	}
+	if err := decodeBody(w, r, &in, 1024); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	lang := i18n.Normalize(in.Lang)
+	i18n.SetCookie(w, r, lang)
+	// Persist server-wide language only when authenticated.
+	if c, err := r.Cookie(auth.SessionCookie); err == nil && s.auth.ValidToken(c.Value, time.Now()) {
+		_ = s.store.Update(func(d *store.Data) error {
+			d.Settings.Lang = lang
+			return nil
+		})
+		_ = i18n.SaveFile(s.store.Dir(), lang)
+	}
+	eff := lang
+	if eff == "" {
+		eff = i18n.FromAcceptLanguage(r.Header.Get("Accept-Language"))
+		if eff == "" {
+			eff = i18n.ZH
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lang": eff, "setting": lang})
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	var st store.Settings
 	s.store.View(func(d *store.Data) { st = d.Settings })
@@ -676,8 +769,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	normLang := i18n.Normalize(in.Lang)
+	langTouched := normLang != "" || strings.EqualFold(strings.TrimSpace(in.Lang), "auto")
 	_ = s.store.Update(func(d *store.Data) error {
 		cur := d.Settings
+		if langTouched {
+			cur.Lang = normLang
+		}
 		if in.Timezone != "" {
 			cur.Timezone = in.Timezone
 		}
@@ -715,6 +813,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		d.Settings = cur
 		return nil
 	})
+	if langTouched {
+		_ = i18n.SaveFile(s.store.Dir(), normLang)
+		i18n.SetCookie(w, r, normLang)
+	}
 	if r, ok := s.sched.(interface{ ReloadSchedule() }); ok {
 		r.ReloadSchedule()
 	}

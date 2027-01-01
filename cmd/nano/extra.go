@@ -40,7 +40,7 @@ func cmdWake(args []string) {
 
 func cmdShortlink(args []string) {
 	if len(args) == 0 {
-		fmt.Println("用法: nano s <add|list|rm> [--data <目录>] ...")
+		fmt.Println(tr("用法: nano s <add|list|rm> [--data <目录>] ...", "Usage: nano s <add|list|rm> [--data <dir>] ..."))
 		os.Exit(2)
 	}
 	sub := strings.ToLower(args[0])
@@ -85,7 +85,7 @@ func cmdShortlink(args []string) {
 
 func cmdSite(args []string) {
 	if len(args) == 0 {
-		fmt.Println("用法: nano site <build|list> [--data <目录>]")
+		fmt.Println(tr("用法: nano site <build|list> [--data <目录>]", "Usage: nano site <build|list> [--data <dir>]"))
 		os.Exit(2)
 	}
 	sub := strings.ToLower(args[0])
@@ -97,9 +97,9 @@ func cmdSite(args []string) {
 	case "build":
 		stats, err := site.Build(*dataDir)
 		if err != nil {
-			fatal("site build: %v", err)
+			fatal("site build: %s", trErr(err))
 		}
-		fmt.Printf("站点构建完成: %d 篇文章, 共 %d 字节 -> %s/site/\n", stats.Posts, stats.TotalBytes, *dataDir)
+		fmt.Printf(tr("站点构建完成: %d 篇文章, 共 %d 字节 -> %s/site/\n", "Site built: %d post(s), %d bytes -> %s/site/\n"), stats.Posts, stats.TotalBytes, *dataDir)
 	case "list", "ls":
 		for _, p := range site.ListPosts(*dataDir) {
 			fmt.Printf("%-24s %s (%d B)\n", p.Slug, p.Title, p.Size)

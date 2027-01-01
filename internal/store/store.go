@@ -85,6 +85,7 @@ type Subscription struct {
 }
 
 type Settings struct {
+	Lang               string `json:"lang,omitempty"` // "", "zh", or "en"
 	Timezone           string `json:"timezone"`
 	MaxParallel        int    `json:"max_parallel"`
 	DefaultMemMB       int    `json:"default_mem_mb"`
