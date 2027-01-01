@@ -181,7 +181,13 @@ func cmdServe(args []string) {
 	}
 	core.DisableBinaryReadahead()
 	core.ReclaimCgroupPageCache(true)
-	core.TuneRuntime(core.RecommendedGoSoftMemBytes(core.ParseMemLimitMB(os.Getenv("NANO_MEM_LIMIT_MB"))))
+	limitMB := core.ParseMemLimitMB(os.Getenv("NANO_MEM_LIMIT_MB"))
+	if limitMB == 0 {
+		if mo := core.ReadMemOverview(); mo.Max > 0 {
+			limitMB = mo.Max >> 20
+		}
+	}
+	core.TuneRuntime(core.RecommendedGoSoftMemBytes(limitMB))
 	absData, err := filepath.Abs(*dataDir)
 	if err != nil {
 		fatal("data dir: %v", err)
@@ -243,8 +249,14 @@ func cmdServe(args []string) {
 	}
 
 	guardCtx, cancelGuards := context.WithCancel(context.Background())
-	runner.EnsureKernelMemHigh() // kernel-native cgroup throttle protects daemon/sshd even before first job
 	defer cancelGuards()
+
+	// Start serving HTTP immediately (inheriting the listening socket from C hub) so /api/health
+	// and the console UI respond in milliseconds without waiting for background janitors.
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	runner.EnsureKernelMemHigh() // kernel-native cgroup throttle protects daemon/sshd even before first job
 	core.StartPageCacheJanitor(guardCtx, envOr("NANO_BIN_DIR", filepath.Dir(absData)))
 	if m == "full" || m == "ops" {
 		sysmon.StartSSHDGuard(guardCtx)
@@ -267,8 +279,6 @@ func cmdServe(args []string) {
 			tm.RestoreOnBoot()
 		}()
 	}
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

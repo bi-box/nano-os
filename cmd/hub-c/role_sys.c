@@ -111,16 +111,19 @@ static void handle_metrics(int fd) {
     uint64_t rx = 0, tx = 0;
     read_net_totals(&rx, &tx);
 
-    char load_esc[160];
+    char load_esc[160], em_esc[256];
     json_escape(load, load_esc, sizeof load_esc);
-    char out[2048];
+    json_escape(enabled_modules_str(), em_esc, sizeof em_esc);
+    char out[2560];
     snprintf(out, sizeof out,
-        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"mem_scope\":\"%s\",\"mem_limit_mb\":%lld,\"self_rss\":%lld,\"cpu_x10\":%d,"
+        "{\"role\":\"sys\",\"version\":\"" NANO_VERSION "\",\"enabled_modules\":\"%s\",\"shortlink_count\":%d,\"site_ready\":%s,"
+        "\"mem_scope\":\"%s\",\"mem_limit_mb\":%lld,\"self_rss\":%lld,\"cpu_x10\":%d,"
         "\"cgroup_cur\":%lld,\"cgroup_max\":%lld,\"cgroup_high\":%lld,"
         "\"anon\":%lld,\"file\":%lld,\"dirty\":%lld,\"shmem\":%lld,\"slab\":%lld,"
         "\"ev_high\":%lld,\"ev_max\":%lld,\"ev_oom\":%lld,\"ev_oom_kill\":%lld,"
         "\"disk_total\":%llu,\"disk_free\":%llu,\"net_rx\":%llu,\"net_tx\":%llu,"
         "\"load\":\"%s\",\"sys_uptime\":%lld,\"panel_uptime\":%lld,\"self_pid\":%d}",
+        em_esc, count_shortlinks(), site_is_ready() ? "true" : "false",
         is_cg ? "cgroup" : "system", (long long)read_mem_limit_mb(),
         (long long)self_rss_bytes(), read_cpu_pct_x10(),
         (long long)cur, (long long)max, (long long)high,

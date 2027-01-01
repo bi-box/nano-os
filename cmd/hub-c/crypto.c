@@ -89,22 +89,50 @@ void hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mle
     sha256_init(&c); sha256_update(&c, opad, 64); sha256_update(&c, inner, 32); sha256_final(&c, out);
 }
 
+static void sha256_compress_32(const sha256_ctx *base, const uint8_t in[32], uint8_t out[32]) {
+    sha256_ctx c = *base;
+    /* base already consumed 64 bytes (ipad/opad); finalize 64+32 = 96 bytes (768 bits) in 1 block. */
+    uint8_t blk[64];
+    memcpy(blk, in, 32);
+    blk[32] = 0x80;
+    memset(blk + 33, 0, 29);
+    blk[62] = 0x03;
+    blk[63] = 0x00;
+    sha256_block(&c, blk);
+    for (int i = 0; i < 8; i++) {
+        out[i*4]   = (uint8_t)(c.h[i] >> 24);
+        out[i*4+1] = (uint8_t)(c.h[i] >> 16);
+        out[i*4+2] = (uint8_t)(c.h[i] >> 8);
+        out[i*4+3] = (uint8_t)c.h[i];
+    }
+}
+
 void pbkdf2_sha256(const uint8_t *pw, size_t plen, const uint8_t *salt, size_t slen,
                    int iter, int key_len, uint8_t *out) {
-    uint8_t u[32], t[32], be[4];
+    /* Precompute HMAC ipad & opad SHA-256 states once -> cuts PBKDF2 work in half (2x faster login). */
+    uint8_t k[64], ipad[64], opad[64];
+    memset(k, 0, 64);
+    if (plen > 64) {
+        sha256_ctx kc; sha256_init(&kc); sha256_update(&kc, pw, plen); sha256_final(&kc, k);
+    } else memcpy(k, pw, plen);
+    for (int i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+    sha256_ctx ictx, octx;
+    sha256_init(&ictx); sha256_update(&ictx, ipad, 64);
+    sha256_init(&octx); sha256_update(&octx, opad, 64);
+
+    uint8_t u[32], t[32], inner[32], be[4];
     int blocks = (key_len + 31) / 32;
     for (int block = 1; block <= blocks; block++) {
         be[0]=(uint8_t)(block>>24); be[1]=(uint8_t)(block>>16); be[2]=(uint8_t)(block>>8); be[3]=(uint8_t)block;
-        uint8_t msg[256];
-        if (slen + 4 > sizeof msg) continue;
-        memcpy(msg, salt, slen);
-        memcpy(msg + slen, be, 4);
-        hmac_sha256(pw, plen, msg, slen + 4, u);
+        sha256_ctx c = ictx;
+        sha256_update(&c, salt, slen);
+        sha256_update(&c, be, 4);
+        sha256_final(&c, inner);
+        sha256_compress_32(&octx, inner, u);
         memcpy(t, u, 32);
-        uint8_t nu[32];
         for (int i = 1; i < iter; i++) {
-            hmac_sha256(pw, plen, u, 32, nu);
-            memcpy(u, nu, 32);
+            sha256_compress_32(&ictx, u, inner);
+            sha256_compress_32(&octx, inner, u);
             for (int x = 0; x < 32; x++) t[x] ^= u[x];
         }
         int n = key_len - (block - 1) * 32;

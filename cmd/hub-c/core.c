@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -23,6 +24,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -392,12 +394,16 @@ static int reclaim_cgroup_cache(int aggressive) {
     return 1;
 }
 
+static int g_did_sys_cache_walk = 0;
+
 static void drop_page_cache_deep(void) {
     drop_binary_page_cache();
     if (reclaim_cgroup_cache(1)) return;
+    if (g_did_sys_cache_walk) return;
     int is_cg = 0;
     read_mem_overview(NULL, NULL, &is_cg);
     if (!is_cg) return;
+    g_did_sys_cache_walk = 1;
     static const char *const sysdirs[] = {"/lib", "/usr/lib", "/bin", "/usr/bin", "/usr/sbin", "/etc", "/var/log"};
     for (size_t i = 0; i < sizeof sysdirs / sizeof sysdirs[0]; i++) {
         drop_dir_page_cache(sysdirs[i]);
@@ -713,10 +719,36 @@ static const char *status_line(int code) {
     }
 }
 
+static int writev_all(int fd, const void *h, size_t hn, const void *b, size_t bn) {
+    struct iovec iov[2];
+    int cnt = 0;
+    if (hn && h) { iov[cnt].iov_base = (void *)h; iov[cnt].iov_len = hn; cnt++; }
+    if (bn && b) { iov[cnt].iov_base = (void *)b; iov[cnt].iov_len = bn; cnt++; }
+    int idx = 0;
+    while (idx < cnt) {
+        ssize_t w = writev(fd, iov + idx, cnt - idx);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return -1;
+        size_t rem = (size_t)w;
+        while (idx < cnt && rem >= iov[idx].iov_len) {
+            rem -= iov[idx].iov_len;
+            idx++;
+        }
+        if (idx < cnt && rem > 0) {
+            iov[idx].iov_base = (char *)iov[idx].iov_base + rem;
+            iov[idx].iov_len -= rem;
+        }
+    }
+    return 0;
+}
+
+static int g_cur_ka = 0;
+
 void send_reply_ex(int fd, int code, const char *ctype, const char *extra,
                    const char *csp, const void *body, size_t n) {
     const char *sl = status_line(code);
-    char head[1200];
+    const char *conn = g_cur_ka ? "keep-alive\r\nKeep-Alive: timeout=15, max=64" : "close";
+    char head[1280];
     int hn = snprintf(head, sizeof head,
         "HTTP/1.1 %s\r\n"
         "X-Content-Type-Options: nosniff\r\n"
@@ -725,12 +757,14 @@ void send_reply_ex(int fd, int code, const char *ctype, const char *extra,
         "%s"
         "Content-Type: %s\r\n"
         "Content-Length: %zu\r\n"
-        "Connection: close\r\n%s\r\n",
+        "Connection: %s\r\n%s\r\n",
         sl,
         csp ? csp : "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:\r\nCache-Control: no-store\r\n",
-        ctype, n, extra ? extra : "");
-    if (hn > 0 && (size_t)hn < sizeof head) (void)write_all(fd, head, (size_t)hn);
-    if (n && body) (void)write_all(fd, body, n);
+        ctype, n, conn, extra ? extra : "");
+    if (hn > 0 && (size_t)hn < sizeof head) {
+        if (writev_all(fd, head, (size_t)hn, (n && body) ? body : NULL, (n && body) ? n : 0) < 0)
+            g_cur_ka = 0;
+    }
 }
 
 void send_reply(int fd, int code, const char *ctype, const char *extra,
@@ -764,27 +798,18 @@ static void header_value(const char *head, const char *name, char *out, size_t c
     out[n] = '\0';
 }
 
-static int parse_req(int fd, req_t *r, int (*is_stream_upload)(const char *, const char *)) {
+static int parse_req_head(int fd, char *head, size_t got, req_t *r,
+                          int (*is_stream_upload)(const char *, const char *)) {
     memset(r, 0, sizeof *r);
-    char *head = malloc(MAX_HEAD + 1);
-    if (!head) return -1;
-    size_t got = 0;
-    while (got < MAX_HEAD) {
-        ssize_t n = read(fd, head + got, MAX_HEAD - got);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        got += (size_t)n;
-        head[got] = '\0';
-        if (strstr(head, "\r\n\r\n")) break;
-    }
+    if (!head || got == 0) return -1;
     char *sep = strstr(head, "\r\n\r\n");
-    if (!sep) { free(head); return -1; }
+    if (!sep) return -1;
 
     const char *p = head;
     size_t i = 0;
     while (*p && *p != ' ' && *p != '\r' && *p != '\n' && i + 1 < sizeof r->method) r->method[i++] = *p++;
     r->method[i] = '\0';
-    if (*p != ' ' || i == 0) { free(head); return -1; }
+    if (*p != ' ' || i == 0) return -1;
     while (*p == ' ') p++;
     i = 0;
     while (*p && *p != ' ' && *p != '?' && *p != '\r' && *p != '\n' && i + 1 < sizeof r->path) r->path[i++] = *p++;
@@ -796,20 +821,23 @@ static int parse_req(int fd, req_t *r, int (*is_stream_upload)(const char *, con
         r->query[qi] = '\0';
     }
     while (*p && *p != ' ' && *p != '\r' && *p != '\n') p++;
-    if (*p != ' ' || r->path[0] != '/') { free(head); return -1; }
+    if (*p != ' ' || r->path[0] != '/') return -1;
 
     header_value(head, "Host", r->host, sizeof r->host);
     header_value(head, "Origin", r->origin, sizeof r->origin);
     header_value(head, "Cookie", r->cookie, sizeof r->cookie);
-    char ae[128];
+    header_value(head, "If-None-Match", r->if_none_match, sizeof r->if_none_match);
+    char ae[128], conn[64];
     header_value(head, "Accept-Encoding", ae, sizeof ae);
     r->accept_gzip = (strcasestr(ae, "gzip") != NULL);
+    header_value(head, "Connection", conn, sizeof conn);
+    r->keep_alive = (strcasestr(conn, "close") == NULL) && (strstr(head, "HTTP/1.1") != NULL);
     char clen[32];
     header_value(head, "Content-Length", clen, sizeof clen);
     int64_t len = 0;
     if (clen[0]) {
         len = strtoll(clen, NULL, 10);
-        if (len < 0) { free(head); return -1; }
+        if (len < 0) return -1;
     }
     r->content_length = len;
 
@@ -818,30 +846,31 @@ static int parse_req(int fd, req_t *r, int (*is_stream_upload)(const char *, con
 
     /* Streaming upload fast path: keep pre-read tail only, never malloc entire body. */
     if (is_stream_upload && is_stream_upload(r->method, r->path)) {
+        r->keep_alive = 0;
         if (in_head > 0) {
             r->pre_body = malloc(in_head);
-            if (!r->pre_body) { free(head); return -1; }
+            if (!r->pre_body) return -1;
             memcpy(r->pre_body, body_start, in_head);
             r->pre_len = in_head;
         }
-        free(head);
         return 0;
     }
 
-    if (len > MAX_BODY) { free(head); return -2; }
+    if (len > MAX_BODY) return -2;
+    if (in_head > (size_t)len) r->keep_alive = 0;
     r->body = malloc((size_t)len + 1);
-    if (!r->body) { free(head); return -1; }
+    if (!r->body) return -1;
     size_t have = in_head < (size_t)len ? in_head : (size_t)len;
     if (have) memcpy(r->body, body_start, have);
     while (have < (size_t)len) {
         ssize_t n = read(fd, r->body + have, (size_t)len - have);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
+        if (n <= 0) { r->keep_alive = 0; break; }
         have += (size_t)n;
     }
+    if (have < (size_t)len) r->keep_alive = 0;
     r->body[have] = '\0';
     r->body_len = have;
-    free(head);
     return 0;
 }
 
@@ -908,6 +937,7 @@ static const char *mime_for_path(const char *p) {
 
 int serve_file_zerocopy(int client_fd, const char *fullpath, int head_only,
                         const char *cache_hdr, const char *download_name) {
+    g_cur_ka = 0;
     int ffd = open(fullpath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (ffd < 0) return -1;
     struct stat st;
@@ -1242,7 +1272,12 @@ void exec_module(int fd, const char *key) {
     }
     int pass_mode = 0;
     const char *bin = resolve_module_bin(key, &pass_mode);
-    if (!bin) { send_err(fd, 400, "未知模块"); return; }
+    if (!bin) {
+        char emsg[200];
+        snprintf(emsg, sizeof emsg, "未找到扩展引擎 %s/nano-full，请运行 nos menu 安装 Go 模块", g_bin_dir);
+        send_err(fd, 404, emsg);
+        return;
+    }
     char hub_path[512];
     const char *hub_bin = hub_exec_path(hub_path);
     char idle[32];
@@ -1250,11 +1285,12 @@ void exec_module(int fd, const char *key) {
 
     char resp[128];
     snprintf(resp, sizeof resp, "{\"ok\":true,\"module\":\"%s\"}", key);
+    g_cur_ka = 0;
     send_json(fd, 200, resp, NULL);
     (void)shutdown(fd, SHUT_WR);
     reap_wake_child();
-    drop_page_cache_deep();
-    usleep(40000);
+    /* Do NOT evict nano-full from page cache right before execve; C core RSS is ~150 KiB. */
+    usleep(15000);
     (void)prepare_exec_listen_fd();
 
     if (strcmp(key, "hub") == 0) {
@@ -1385,6 +1421,16 @@ static void parse_args(int argc, char **argv) {
     const char *bdir = getenv("NANO_BIN_DIR");
     if (bdir && *bdir) { g_bin_dir = bdir; return; }
     static char dir[512];
+    ssize_t sl = readlink("/proc/self/exe", dir, sizeof dir - 1);
+    if (sl > 0) {
+        dir[sl] = '\0';
+        char *slash = strrchr(dir, '/');
+        if (slash && slash > dir) {
+            *slash = '\0';
+            g_bin_dir = dir;
+            return;
+        }
+    }
     snprintf(dir, sizeof dir, "%s", g_data);
     size_t n = strlen(dir);
     while (n > 1 && dir[n - 1] == '/') dir[--n] = '\0';
@@ -1412,6 +1458,147 @@ static const char C_FALLBACK_HTML[] =
     "<h2>NanoOS C Core " NANO_VERSION "</h2><p>Please open in a modern browser (Accept-Encoding: gzip) or login via POST /api/login.</p>"
     "<!-- loginWrap --></body></html>";
 
+#define MAX_PENDING 16
+#define IDLE_FIRST_BYTE_MS 1500
+#define KEEPALIVE_IDLE_MS  15000
+#define MAX_HEAD_WAIT_MS   4500
+
+typedef struct {
+    int fd;
+    struct sockaddr_storage ca;
+    char *head;
+    size_t got;
+    int64_t accept_ms;
+    int ka_reuse;
+} pending_conn_t;
+
+static void close_pending(pending_conn_t *c) {
+    if (c->fd >= 0) { close(c->fd); c->fd = -1; }
+    free(c->head);
+    c->head = NULL;
+    c->got = 0;
+    c->ka_reuse = 0;
+}
+
+/* Returns 1 if fd should be kept alive in the poll pool, 0 if closed. */
+static int handle_client_req(int fd, const struct sockaddr_storage *ca,
+                             char *head, size_t got,
+                             const unsigned char *ui_gz, size_t ui_gz_len,
+                             const char *ui_etag,
+                             int (*is_stream_upload)(const char *, const char *),
+                             role_handler_fn role_handler) {
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0 && (fl & O_NONBLOCK)) (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    struct timeval tv = {5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+
+    req_t r;
+    int prc = parse_req_head(fd, head, got, &r, is_stream_upload);
+    free(head);
+    g_cur_ka = (prc == 0 && r.keep_alive) ? 1 : 0;
+    if (prc == 0) {
+        g_last_activity = time(NULL);
+        format_peer_ip(ca, r.ip);
+        int is_get = strcmp(r.method, "GET") == 0;
+        int is_head = strcmp(r.method, "HEAD") == 0;
+
+        /* 24x7 public routes */
+        if ((is_get || is_head) && (strcmp(r.path, "/") == 0 || strcmp(r.path, "/index.html") == 0)) {
+            if (r.accept_gzip && ui_gz && ui_gz_len > 0) {
+                if (ui_etag && r.if_none_match[0] && strstr(r.if_none_match, ui_etag) != NULL) {
+                    char nm[320];
+                    int n = snprintf(nm, sizeof nm,
+                        "HTTP/1.1 304 Not Modified\r\n"
+                        "ETag: %s\r\n"
+                        "Cache-Control: no-cache\r\n"
+                        "Vary: Accept-Encoding\r\n"
+                        "Connection: %s\r\n\r\n",
+                        ui_etag, g_cur_ka ? "keep-alive\r\nKeep-Alive: timeout=15, max=64" : "close");
+                    if (n > 0 && write_all(fd, nm, (size_t)n) < 0) g_cur_ka = 0;
+                } else {
+                    char extra[160];
+                    snprintf(extra, sizeof extra, "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\nETag: %s\r\n", ui_etag ? ui_etag : "\"c\"");
+                    send_reply_ex(fd, 200, "text/html; charset=utf-8", extra,
+                        "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:\r\nCache-Control: no-cache\r\n",
+                        is_head ? NULL : ui_gz, ui_gz_len);
+                }
+            } else {
+                send_reply(fd, 200, "text/html; charset=utf-8", NULL, is_head ? NULL : C_FALLBACK_HTML, sizeof(C_FALLBACK_HTML) - 1);
+            }
+        } else if ((is_get || is_head) && strncmp(r.path, "/s/", 3) == 0) {
+            handle_shortlink(fd, &r);
+        } else if ((is_get || is_head) && (strcmp(r.path, "/site") == 0 || strncmp(r.path, "/site/", 6) == 0)) {
+            handle_site(fd, &r, is_head);
+        } else if ((is_get || is_head) && strcmp(r.path, "/status") == 0) {
+            char stpath[512];
+            snprintf(stpath, sizeof stpath, "%s/status.html", g_data);
+            if (serve_file_zerocopy(fd, stpath, is_head, "no-cache", NULL) != 0)
+                send_reply_ex(fd, 404, "text/plain; charset=utf-8", NULL, "Cache-Control: no-store\r\n", "status page not generated yet\n", 30);
+        } else {
+            int pub_api = strcmp(r.path, "/api/health") == 0 ||
+                          strcmp(r.path, "/api/login") == 0 ||
+                          strcmp(r.path, "/api/logout") == 0;
+            if (!pub_api && !valid_token(cookie_val(r.cookie, "nano_sess"))) {
+                send_err(fd, 401, "未登录或会话已过期");
+            } else if (!csrf_ok(&r)) {
+                send_err(fd, 403, "cross-origin request rejected");
+            } else if (is_get && strcmp(r.path, "/api/health") == 0) {
+                char hb[160];
+                snprintf(hb, sizeof hb, "{\"mode\":\"%s\",\"engine\":\"nano-c\",\"ok\":true,\"version\":\"" NANO_VERSION "\"}", g_role);
+                send_json(fd, 200, hb, NULL);
+            } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/login") == 0) {
+                if (!allow_attempt(r.ip)) {
+                    send_err(fd, 429, "尝试次数过多");
+                } else {
+                    char pw[257] = "";
+                    (void)json_field(r.body, "password", pw, sizeof pw);
+                    uint8_t h[32];
+                    pbkdf2_sha256((const uint8_t *)pw, strlen(pw), g_auth.salt, 16, g_auth.iter, 32, h);
+                    memset(pw, 0, sizeof pw);
+                    if (!ct_equal(h, g_auth.hash, 32)) {
+                        send_err(fd, 401, "密码错误");
+                    } else {
+                        clear_attempts(r.ip);
+                        char tok[128], extra[256];
+                        make_token(tok);
+                        snprintf(extra, sizeof extra, "Set-Cookie: nano_sess=%s; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax\r\n", tok);
+                        send_json(fd, 200, "{\"ok\":true}", extra);
+                    }
+                }
+            } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/logout") == 0) {
+                send_json(fd, 200, "{\"ok\":true}", "Set-Cookie: nano_sess=; Path=/; Max-Age=-1; HttpOnly; SameSite=Lax\r\n");
+            } else if (strcmp(r.method, "POST") == 0 && (strcmp(r.path, "/api/hub/start") == 0 || strcmp(r.path, "/api/hub/switch") == 0)) {
+                char key[64] = "";
+                (void)json_field(r.body, "module", key, sizeof key);
+                exec_module(fd, key);
+            } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/hub/return") == 0) {
+                exec_return_hub(fd);
+            } else if (!role_handler || !role_handler(fd, &r)) {
+                send_err(fd, 404, "not found");
+            }
+        }
+    } else if (prc == -2) {
+        g_cur_ka = 0;
+        send_err(fd, 413, "request too large");
+    } else {
+        g_cur_ka = 0;
+        send_err(fd, 400, "bad request");
+    }
+    free(r.body);
+    free(r.pre_body);
+    if (g_cur_ka) {
+        int fl2 = fcntl(fd, F_GETFL, 0);
+        if (fl2 >= 0 && fcntl(fd, F_SETFL, fl2 | O_NONBLOCK) == 0) {
+            g_cur_ka = 0;
+            return 1;
+        }
+    }
+    g_cur_ka = 0;
+    close(fd);
+    return 0;
+}
+
 int core_run_gz(int argc, char **argv, const char *role,
                 const unsigned char *ui_gz, size_t ui_gz_len,
                 int (*is_stream_upload)(const char *method, const char *path),
@@ -1428,11 +1615,31 @@ int core_run_gz(int argc, char **argv, const char *role,
     int lfd = listen_socket(g_addr);
     if (lfd < 0) { nano_log("listen failed: %s", strerror(errno)); return 1; }
     g_listen_fd = lfd;
+    int lfl = fcntl(lfd, F_GETFL, 0);
+    if (lfl >= 0) (void)fcntl(lfd, F_SETFL, lfl | O_NONBLOCK);
+    int defer = 5;
+    (void)setsockopt(lfd, IPPROTO_TCP, TCP_DEFER_ACCEPT, &defer, sizeof defer);
     auth_init();
     set_memory_high();
-    /* Immediate deep sweep at t=0s evicts the just-exec'd Go binary + libs within milliseconds. */
-    drop_page_cache_deep();
+    /* Fast t=0s reclaim (<5ms) without blocking initial accept behind /usr/lib walks. */
+    drop_binary_page_cache();
+    (void)reclaim_cgroup_cache(1);
     nano_log("starting %s on %s, idle=%llds, data=%s", NANO_VERSION, g_addr, (long long)g_idle_sec, g_data);
+
+    /* Distinct C-core ETag so browser reloads hit 304 (0 bytes) while Go<->C switches always refresh. */
+    uint32_t ui_sig = 2166136261u;
+    for (size_t k = 0; k < ui_gz_len; k++) ui_sig = (ui_sig ^ ui_gz[k]) * 16777619u;
+    char ui_etag[64];
+    snprintf(ui_etag, sizeof ui_etag, "\"c-" NANO_VERSION "-%zu-%08x\"", ui_gz_len, ui_sig);
+
+    pending_conn_t pend[MAX_PENDING];
+    for (int i = 0; i < MAX_PENDING; i++) {
+        pend[i].fd = -1;
+        pend[i].head = NULL;
+        pend[i].got = 0;
+        pend[i].accept_ms = 0;
+        pend[i].ka_reuse = 0;
+    }
 
     int64_t boot_ms = mono_ms();
     int64_t last_sweep_ms = boot_ms;
@@ -1441,8 +1648,27 @@ int core_run_gz(int argc, char **argv, const char *role,
         maybe_idle_return();
         int64_t now_ms = mono_ms();
         int in_burst = (now_ms - boot_ms) < 3200;
-        struct pollfd pfd = {lfd, POLLIN, 0};
-        int pr = poll(&pfd, 1, compute_poll_timeout_ms(in_burst));
+
+        struct pollfd pfds[1 + MAX_PENDING];
+        pfds[0].fd = lfd;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        int nfds = 1;
+        int has_fresh_idle = 0;
+        for (int i = 0; i < MAX_PENDING; i++) {
+            if (pend[i].fd >= 0) {
+                pfds[nfds].fd = pend[i].fd;
+                pfds[nfds].events = POLLIN;
+                pfds[nfds].revents = 0;
+                nfds++;
+                if (!pend[i].ka_reuse) has_fresh_idle = 1;
+            }
+        }
+        int timeout = compute_poll_timeout_ms(in_burst);
+        if (has_fresh_idle && timeout > 200) timeout = 200;
+        else if (nfds > 1 && timeout > 2000) timeout = 2000;
+
+        int pr = poll(pfds, (nfds_t)nfds, timeout);
         if (pr < 0) { if (errno == EINTR) continue; break; }
         reap_wake_child();
         now_ms = mono_ms();
@@ -1453,92 +1679,102 @@ int core_run_gz(int argc, char **argv, const char *role,
             if (!reclaim_cgroup_cache(0)) drop_binary_page_cache();
             last_sweep_ms = now_ms;
         }
-        if (pr == 0) continue;
 
-        struct sockaddr_storage ca;
-        socklen_t clen = sizeof ca;
-        int fd = accept4(lfd, (struct sockaddr *)&ca, &clen, SOCK_CLOEXEC);
-        if (fd < 0) continue;
-        struct timeval tv = {5, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-
-        req_t r;
-        int prc = parse_req(fd, &r, is_stream_upload);
-        if (prc == 0) {
-            g_last_activity = time(NULL);
-            format_peer_ip(&ca, r.ip);
-            int is_get = strcmp(r.method, "GET") == 0;
-            int is_head = strcmp(r.method, "HEAD") == 0;
-
-            /* 24x7 public routes */
-            if ((is_get || is_head) && (strcmp(r.path, "/") == 0 || strcmp(r.path, "/index.html") == 0)) {
-                if (r.accept_gzip && ui_gz && ui_gz_len > 0) {
-                    send_reply(fd, 200, "text/html; charset=utf-8", "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n", is_head ? NULL : ui_gz, ui_gz_len);
-                } else {
-                    send_reply(fd, 200, "text/html; charset=utf-8", NULL, is_head ? NULL : C_FALLBACK_HTML, sizeof(C_FALLBACK_HTML) - 1);
+        /* Accept all queued incoming connections non-blockingly so speculative sockets never stall the server. */
+        if (pfds[0].revents & POLLIN) {
+            for (;;) {
+                struct sockaddr_storage ca;
+                socklen_t clen = sizeof ca;
+                int cfd = accept4(lfd, (struct sockaddr *)&ca, &clen, SOCK_NONBLOCK | SOCK_CLOEXEC);
+                if (cfd < 0) break;
+                int one = 1;
+                (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+                int slot = -1;
+                for (int i = 0; i < MAX_PENDING; i++) {
+                    if (pend[i].fd < 0) { slot = i; break; }
                 }
-            } else if ((is_get || is_head) && strncmp(r.path, "/s/", 3) == 0) {
-                handle_shortlink(fd, &r);
-            } else if ((is_get || is_head) && (strcmp(r.path, "/site") == 0 || strncmp(r.path, "/site/", 6) == 0)) {
-                handle_site(fd, &r, is_head);
-            } else if ((is_get || is_head) && strcmp(r.path, "/status") == 0) {
-                char stpath[512];
-                snprintf(stpath, sizeof stpath, "%s/status.html", g_data);
-                if (serve_file_zerocopy(fd, stpath, is_head, "no-cache", NULL) != 0)
-                    send_reply_ex(fd, 404, "text/plain; charset=utf-8", NULL, "Cache-Control: no-store\r\n", "status page not generated yet\n", 30);
-            } else {
-                int pub_api = strcmp(r.path, "/api/health") == 0 ||
-                              strcmp(r.path, "/api/login") == 0 ||
-                              strcmp(r.path, "/api/logout") == 0;
-                if (!pub_api && !valid_token(cookie_val(r.cookie, "nano_sess"))) {
-                    send_err(fd, 401, "未登录或会话已过期");
-                } else if (!csrf_ok(&r)) {
-                    send_err(fd, 403, "cross-origin request rejected");
-                } else if (is_get && strcmp(r.path, "/api/health") == 0) {
-                    char hb[160];
-                    snprintf(hb, sizeof hb, "{\"mode\":\"%s\",\"engine\":\"nano-c\",\"ok\":true,\"version\":\"" NANO_VERSION "\"}", g_role);
-                    send_json(fd, 200, hb, NULL);
-                } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/login") == 0) {
-                    if (!allow_attempt(r.ip)) {
-                        send_err(fd, 429, "尝试次数过多");
-                    } else {
-                        char pw[257] = "";
-                        (void)json_field(r.body, "password", pw, sizeof pw);
-                        uint8_t h[32];
-                        pbkdf2_sha256((const uint8_t *)pw, strlen(pw), g_auth.salt, 16, g_auth.iter, 32, h);
-                        memset(pw, 0, sizeof pw);
-                        if (!ct_equal(h, g_auth.hash, 32)) {
-                            send_err(fd, 401, "密码错误");
-                        } else {
-                            clear_attempts(r.ip);
-                            char tok[128], extra[256];
-                            make_token(tok);
-                            snprintf(extra, sizeof extra, "Set-Cookie: nano_sess=%s; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax\r\n", tok);
-                            send_json(fd, 200, "{\"ok\":true}", extra);
-                        }
+                if (slot < 0) {
+                    int oldest = 0, oldest_idle = -1;
+                    for (int i = 0; i < MAX_PENDING; i++) {
+                        if (pend[i].accept_ms < pend[oldest].accept_ms) oldest = i;
+                        if (pend[i].got == 0 && (oldest_idle < 0 || pend[i].accept_ms < pend[oldest_idle].accept_ms))
+                            oldest_idle = i;
                     }
-                } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/logout") == 0) {
-                    send_json(fd, 200, "{\"ok\":true}", "Set-Cookie: nano_sess=; Path=/; Max-Age=-1; HttpOnly; SameSite=Lax\r\n");
-                } else if (strcmp(r.method, "POST") == 0 && (strcmp(r.path, "/api/hub/start") == 0 || strcmp(r.path, "/api/hub/switch") == 0)) {
-                    char key[64] = "";
-                    (void)json_field(r.body, "module", key, sizeof key);
-                    exec_module(fd, key);
-                } else if (strcmp(r.method, "POST") == 0 && strcmp(r.path, "/api/hub/return") == 0) {
-                    exec_return_hub(fd);
-                } else if (!role_handler || !role_handler(fd, &r)) {
-                    send_err(fd, 404, "not found");
+                    slot = oldest_idle >= 0 ? oldest_idle : oldest;
+                    close_pending(&pend[slot]);
                 }
+                pend[slot].fd = cfd;
+                pend[slot].ca = ca;
+                pend[slot].head = NULL;
+                pend[slot].got = 0;
+                pend[slot].accept_ms = now_ms;
+                pend[slot].ka_reuse = 0;
             }
-        } else if (prc == -2) {
-            send_err(fd, 413, "request too large");
-        } else {
-            send_err(fd, 400, "bad request");
         }
-        free(r.body);
-        free(r.pre_body);
-        close(fd);
+
+        /* Drain non-blocking request headers and immediately dispatch completed requests. */
+        for (int i = 0; i < MAX_PENDING; i++) {
+            if (pend[i].fd < 0) continue;
+            int64_t idle_lim = pend[i].ka_reuse ? KEEPALIVE_IDLE_MS : IDLE_FIRST_BYTE_MS;
+            if (!pend[i].head) {
+                char tmp[2048];
+                ssize_t n = read(pend[i].fd, tmp, sizeof tmp);
+                if (n < 0) {
+                    if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                        if (now_ms - pend[i].accept_ms >= idle_lim) close_pending(&pend[i]);
+                        continue;
+                    }
+                    close_pending(&pend[i]);
+                    continue;
+                }
+                if (n == 0) { close_pending(&pend[i]); continue; }
+                pend[i].head = malloc(MAX_HEAD + 1);
+                if (!pend[i].head) { close_pending(&pend[i]); continue; }
+                memcpy(pend[i].head, tmp, (size_t)n);
+                pend[i].got = (size_t)n;
+                pend[i].head[pend[i].got] = '\0';
+                pend[i].accept_ms = now_ms;
+            }
+            int closed = 0;
+            while (pend[i].got < MAX_HEAD && !strstr(pend[i].head, "\r\n\r\n")) {
+                ssize_t n = read(pend[i].fd, pend[i].head + pend[i].got, MAX_HEAD - pend[i].got);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    closed = 1;
+                    break;
+                }
+                if (n == 0) { closed = 1; break; }
+                pend[i].got += (size_t)n;
+                pend[i].head[pend[i].got] = '\0';
+            }
+            if (!strstr(pend[i].head, "\r\n\r\n")) {
+                if (closed || pend[i].got >= MAX_HEAD || (now_ms - pend[i].accept_ms) >= MAX_HEAD_WAIT_MS) {
+                    close_pending(&pend[i]);
+                }
+                continue;
+            }
+            int cfd = pend[i].fd;
+            struct sockaddr_storage ca = pend[i].ca;
+            char *head = pend[i].head;
+            size_t got = pend[i].got;
+            pend[i].fd = -1;
+            pend[i].head = NULL;
+            pend[i].got = 0;
+            pend[i].ka_reuse = 0;
+            int keep = handle_client_req(cfd, &ca, head, got, ui_gz, ui_gz_len, ui_etag, is_stream_upload, role_handler);
+            now_ms = mono_ms();
+            if (keep) {
+                pend[i].fd = cfd;
+                pend[i].ca = ca;
+                pend[i].head = NULL;
+                pend[i].got = 0;
+                pend[i].accept_ms = now_ms;
+                pend[i].ka_reuse = 1;
+            }
+        }
     }
+    for (int i = 0; i < MAX_PENDING; i++) close_pending(&pend[i]);
     close(lfd);
     return 0;
 }

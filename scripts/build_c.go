@@ -23,7 +23,34 @@ import (
 	"strings"
 )
 
-var htmlCommentRe = regexp.MustCompile(`<!--[\s\S]*?-->`)
+var (
+	htmlCommentRe = regexp.MustCompile(`<!--[\s\S]*?-->`)
+	cssBlockRe    = regexp.MustCompile(`(?s)(<style[^>]*>)([\s\S]*?)(</style>)`)
+	cssCommentRe  = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+	cssSpaceRe    = regexp.MustCompile(`\s+`)
+	cssPunctRe    = regexp.MustCompile(`\s*([{};,>~])\s*`)
+	cssColonRe    = regexp.MustCompile(`:\s+`)
+)
+
+func minifyCSSBlocks(in []byte) []byte {
+	return cssBlockRe.ReplaceAllFunc(in, func(m []byte) []byte {
+		sub := cssBlockRe.FindSubmatch(m)
+		if len(sub) != 4 {
+			return m
+		}
+		css := cssCommentRe.ReplaceAll(sub[2], nil)
+		css = cssSpaceRe.ReplaceAll(css, []byte(" "))
+		css = cssPunctRe.ReplaceAll(css, []byte("$1"))
+		css = cssColonRe.ReplaceAll(css, []byte(":"))
+		css = bytes.ReplaceAll(css, []byte(";}"), []byte("}"))
+		css = bytes.TrimSpace(css)
+		var b bytes.Buffer
+		b.Write(sub[1])
+		b.Write(css)
+		b.Write(sub[3])
+		return b.Bytes()
+	})
+}
 
 func main() {
 	archFlag := flag.String("arch", "amd64", "target arch: amd64, arm64, or all")
@@ -31,7 +58,7 @@ func main() {
 
 	// 1. Minify + gzip Go panel UI asset (internal/web/ui/index.html.gz).
 	if uiRaw, err := os.ReadFile("internal/web/ui/index.html"); err == nil {
-		uiMin := lightMinifyHTML(htmlCommentRe.ReplaceAll(uiRaw, nil))
+		uiMin := lightMinifyHTML(minifyCSSBlocks(htmlCommentRe.ReplaceAll(uiRaw, nil)))
 		gzBytes := gzipBest(uiMin)
 		if err := os.WriteFile("internal/web/ui/index.html.gz", gzBytes, 0o644); err != nil {
 			fatal(err)
@@ -44,7 +71,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	hubMin := lightMinifyHTML(htmlCommentRe.ReplaceAll(hubRaw, nil))
+	hubMin := lightMinifyHTML(minifyCSSBlocks(htmlCommentRe.ReplaceAll(hubRaw, nil)))
 	hubGz := gzipBest(hubMin)
 	if err := os.WriteFile("cmd/hub/hub.html.gz", hubGz, 0o644); err != nil {
 		fatal(err)

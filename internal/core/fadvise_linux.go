@@ -132,13 +132,14 @@ func DropPageCacheFast(binDir string) {
 	dropDirFiles(filepath.Join(dataDir, "logs"))
 }
 
-// DropPageCacheDeep reclaims cold cgroup page cache via native memory.reclaim (falling back to
-// fadvise only inside finite small-memory cgroups so unlimited VMs avoid pointless dir walks).
+// DropPageCacheDeep reclaims cold cgroup page cache via native memory.reclaim first
+// (avoiding fadvise(DONTNEED) thrashing of the running binary's hot text pages on Linux 5.19+),
+// falling back to fadvise only when memory.reclaim is unavailable.
 func DropPageCacheDeep(binDir string) {
-	DropPageCacheFast(binDir)
 	if ReclaimCgroupPageCache(true) {
 		return
 	}
+	DropPageCacheFast(binDir)
 	if ReadMemOverview().Scope != "cgroup" {
 		return
 	}
@@ -147,18 +148,17 @@ func DropPageCacheDeep(binDir string) {
 	}
 }
 
-// StartPageCacheJanitor delivers sub-2s peak-to-steady convergence using native cgroup v2
-// memory.reclaim + startup scratch heap release, then gently guards against cache drift.
+// StartPageCacheJanitor delivers sub-2s peak-to-steady convergence asynchronously using native
+// cgroup v2 memory.reclaim + startup scratch heap release without delaying initial HTTP serving.
 func StartPageCacheJanitor(ctx context.Context, binDir string) {
-	DropPageCacheDeep(binDir)
 	go func() {
-		// Sub-1.5s 5-pulse peak flattener right after startup.
+		// Sub-1.8s pulse flattener right after HTTP listener is live.
 		burst := []time.Duration{
-			120 * time.Millisecond,
-			220 * time.Millisecond,
-			320 * time.Millisecond,
-			450 * time.Millisecond,
-			600 * time.Millisecond,
+			60 * time.Millisecond,
+			160 * time.Millisecond,
+			260 * time.Millisecond,
+			380 * time.Millisecond,
+			520 * time.Millisecond,
 		}
 		for _, wait := range burst {
 			select {

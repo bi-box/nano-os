@@ -3,107 +3,82 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#09090b" id="metaThemeColor">
+<meta name="theme-color" content="#07080d" id="metaThemeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>NanoOS</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='none'%3E%3Crect x='2' y='2' width='124' height='124' rx='28' fill='%2309090b' stroke='%2327272a' stroke-width='2'/%3E%3Cpolygon points='64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46' stroke='%23f4f4f5' stroke-width='5' stroke-linejoin='round'/%3E%3Ccircle cx='64' cy='64' r='9' fill='%23f4f4f5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='none'%3E%3Crect x='2' y='2' width='124' height='124' rx='28' fill='%2307080d' stroke='%2327272a' stroke-width='2'/%3E%3Cpolygon points='64,28 95.2,46 95.2,82 64,100 32.8,82 32.8,46' stroke='%2338bdf8' stroke-width='5.5' stroke-linejoin='round'/%3E%3Ccircle cx='64' cy='64' r='9' fill='%23f8fafc'/%3E%3C/svg%3E">
+<script>try{var _t=localStorage.getItem('nano_theme')||(window.matchMedia&&matchMedia('(prefers-color-scheme:light)').matches?'light':'dark');document.documentElement.dataset.theme=_t}catch(e){}</script>
 <style>
 :root {
-  --bg: #09090b;
-  --bg2: #111114;
-  --glow: radial-gradient(720px 300px at 50% -90px, rgba(59,130,246,.10), transparent 72%);
-  --panel: #111114;
-  --panel-s: #121216;
-  --panel2: #18181d;
-  --panel3: #222229;
-  --glass: rgba(11,11,14,.82);
-  --border: rgba(255,255,255,.075);
-  --border2: rgba(255,255,255,.16);
-  --hi: inset 0 1px 0 rgba(255,255,255,.055);
-  --sh: 0 1px 2px rgba(0,0,0,.45), 0 14px 32px -22px rgba(0,0,0,.85);
+  --bg: #07080d;
+  --bg2: #10121a;
+  --glow: radial-gradient(640px 260px at 20% -60px, rgba(56,189,248,.12), transparent 70%), radial-gradient(560px 240px at 85% -50px, rgba(99,102,241,.09), transparent 72%);
+  --panel: #10121a;
+  --panel-s: #121520;
+  --panel2: #171b27;
+  --panel3: #202636;
+  --glass: rgba(7,8,13,.88);
+  --border: rgba(255,255,255,.085);
+  --border2: rgba(255,255,255,.17);
+  --hi: inset 0 1px 0 rgba(255,255,255,.07);
+  --sh: 0 1px 2px rgba(0,0,0,.42), 0 14px 34px -20px rgba(0,0,0,.85);
   --sh-lg: 0 24px 64px -18px rgba(0,0,0,.82);
-  --text: #f4f4f6;
-  --text2: #c9cbd4;
-  --muted: #989aa8;
+  --text: #f3f5f9;
+  --text2: #c6ccd9;
+  --muted: #8790a6;
   --accent: #3b82f6;
-  --accent2: #60a5fa;
-  --accent-soft: rgba(59,130,246,.14);
-  --inv-bg: #f4f4f6;
-  --inv-tx: #09090b;
+  --accent2: #38bdf8;
+  --accent-soft: rgba(59,130,246,.16);
+  --inv-bg: #f3f5f9;
+  --inv-tx: #07080d;
   --danger: #f43f5e;
   --warn: #f59e0b;
   --ok: #10b981;
   --radius: 16px;
   --ease: cubic-bezier(.22,1,.36,1);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Segoe UI", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 }
 :root[data-theme="light"] {
-  --bg: #f4f5f7;
-  --bg2: #ebedf2;
-  --glow: radial-gradient(720px 300px at 50% -90px, rgba(37,99,235,.065), transparent 72%);
+  --bg: #eef2f7;
+  --bg2: #e5ebf3;
+  --glow: radial-gradient(640px 260px at 20% -60px, rgba(37,99,235,.09), transparent 70%), radial-gradient(560px 240px at 85% -50px, rgba(14,165,233,.065), transparent 72%);
   --panel: #ffffff;
   --panel-s: #ffffff;
-  --panel2: #f1f2f5;
-  --panel3: #e6e8ee;
-  --glass: rgba(244,245,247,.84);
-  --border: rgba(9,9,11,.075);
-  --border2: rgba(9,9,11,.17);
+  --panel2: #f3f5f9;
+  --panel3: #e7ecf4;
+  --glass: rgba(238,242,247,.88);
+  --border: rgba(15,23,42,.085);
+  --border2: rgba(15,23,42,.18);
   --hi: inset 0 1px 0 rgba(255,255,255,.95);
-  --sh: 0 1px 2px rgba(9,9,11,.04), 0 10px 26px -18px rgba(9,9,11,.12);
-  --sh-lg: 0 24px 64px -20px rgba(9,9,11,.24);
-  --text: #09090b;
-  --text2: #2c2d35;
-  --muted: #5c5f6b;
+  --sh: 0 1px 2px rgba(15,23,42,.05), 0 10px 26px -14px rgba(15,23,42,.14);
+  --sh-lg: 0 24px 64px -20px rgba(15,23,42,.24);
+  --text: #0f172a;
+  --text2: #334155;
+  --muted: #64748b;
   --accent: #2563eb;
-  --accent2: #3b82f6;
-  --accent-soft: rgba(37,99,235,.10);
-  --inv-bg: #09090b;
+  --accent2: #0284c7;
+  --accent-soft: rgba(37,99,235,.11);
+  --inv-bg: #0f172a;
   --inv-tx: #ffffff;
   --danger: #e11d48;
   --warn: #d97706;
   --ok: #059669;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg: #f4f5f7;
-    --bg2: #ebedf2;
-    --glow: radial-gradient(720px 300px at 50% -90px, rgba(37,99,235,.065), transparent 72%);
-    --panel: #ffffff;
-    --panel-s: #ffffff;
-    --panel2: #f1f2f5;
-    --panel3: #e6e8ee;
-    --glass: rgba(244,245,247,.84);
-    --border: rgba(9,9,11,.075);
-    --border2: rgba(9,9,11,.17);
-    --hi: inset 0 1px 0 rgba(255,255,255,.95);
-    --sh: 0 1px 2px rgba(9,9,11,.04), 0 10px 26px -18px rgba(9,9,11,.12);
-    --sh-lg: 0 24px 64px -20px rgba(9,9,11,.24);
-    --text: #09090b;
-    --text2: #2c2d35;
-    --muted: #5c5f6b;
-    --accent: #2563eb;
-    --accent2: #3b82f6;
-    --accent-soft: rgba(37,99,235,.10);
-    --inv-bg: #09090b;
-    --inv-tx: #ffffff;
-    --danger: #e11d48;
-    --warn: #d97706;
-    --ok: #059669;
-  }
 }
 
 *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
 body {
   margin: 0;
+  min-height: 100vh;
   min-height: 100dvh;
   font: 14px/1.55 var(--font-sans);
   background-color: var(--bg);
   background-image: var(--glow);
   background-repeat: no-repeat;
-  background-attachment: fixed;
+  background-size: 100% 340px;
+  background-position: top center;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
@@ -127,12 +102,13 @@ code {
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* App Shell */
-.layout { display: flex; min-height: 100dvh; }
+.layout { display: flex; min-height: 100vh; min-height: 100dvh; }
 .sidebar {
   width: 244px;
   flex-shrink: 0;
   position: sticky;
   top: 0;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -153,7 +129,7 @@ code {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 680;
+  font-weight: 700;
   font-size: 16px;
   letter-spacing: -.025em;
   min-width: 0;
@@ -268,8 +244,8 @@ code {
   margin-bottom: 22px;
 }
 .topbar h1 {
-  font-size: 24px;
-  font-weight: 680;
+  font-size: 22px;
+  font-weight: 700;
   letter-spacing: -.03em;
   line-height: 1.2;
   margin: 0;
@@ -296,13 +272,13 @@ code {
   padding: 7px 14px;
   border-radius: 8px;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color .16s var(--ease), color .16s var(--ease);
 }
 .subtabs button:hover { color: var(--text); transform: none; }
-.subtabs button.on { background: var(--inv-bg); color: var(--inv-tx); font-weight: 600; }
+.subtabs button.on { background: var(--accent); color: #fff; font-weight: 600; box-shadow: 0 2px 10px -2px rgba(37,99,235,.48); }
 .tab-off { display: none !important; }
 
 /* Surfaces & Bento Grids */
@@ -316,8 +292,8 @@ code {
 }
 .card h3 {
   margin: 0 0 14px;
-  font-size: 16px;
-  font-weight: 640;
+  font-size: 15.5px;
+  font-weight: 600;
   letter-spacing: -.015em;
 }
 .grid4 {
@@ -333,6 +309,8 @@ code {
   margin-bottom: 16px;
 }
 .metric {
+  position: relative;
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -341,11 +319,23 @@ code {
   transition: border-color .18s var(--ease), transform .18s var(--ease);
   min-width: 0;
 }
+.metric::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--mc, var(--accent));
+  opacity: .75;
+}
+.grid4 .metric:nth-child(1) { --mc: linear-gradient(90deg, #3b82f6, #38bdf8); }
+.grid4 .metric:nth-child(2) { --mc: linear-gradient(90deg, #10b981, #34d399); }
+.grid4 .metric:nth-child(3) { --mc: linear-gradient(90deg, #8b5cf6, #a78bfa); }
+.grid4 .metric:nth-child(4) { --mc: linear-gradient(90deg, #f59e0b, #fbbf24); }
 .metric:hover { border-color: var(--border2); transform: translateY(-2px); }
-.metric .k { font-size: 13px; font-weight: 520; color: var(--muted); }
+.metric .k { font-size: 13px; font-weight: 500; color: var(--muted); }
 .metric .v {
   font-size: 24px;
-  font-weight: 680;
+  font-weight: 700;
   letter-spacing: -.03em;
   margin: 8px 0 4px;
   font-variant-numeric: tabular-nums;
@@ -425,7 +415,7 @@ button, .btn {
   cursor: pointer;
   font: inherit;
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text);
   background: var(--panel2);
   border: 1px solid var(--border);
@@ -438,13 +428,13 @@ button, .btn {
 button:hover, .btn:hover { border-color: var(--border2); background: var(--panel3); text-decoration: none; }
 button:active, .btn:active { transform: scale(.97); }
 button.primary, .btn.primary {
-  background: var(--inv-bg);
-  border-color: transparent;
-  color: var(--inv-tx);
+  background: linear-gradient(180deg, #3b82f6, #2563eb);
+  border-color: rgba(255,255,255,.12);
+  color: #ffffff;
   font-weight: 600;
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 16px -6px rgba(37,99,235,.55);
 }
-button.primary:hover, .btn.primary:hover { background: var(--inv-bg); opacity: .88; }
+button.primary:hover, .btn.primary:hover { filter: brightness(1.06); }
 button.danger {
   color: var(--danger);
   border-color: rgba(244,63,94,.26);
@@ -537,14 +527,8 @@ pre.logbox {
   margin: 10px 0 0;
 }
 :root[data-theme="light"] pre.logbox {
-  background: #111217;
+  background: #0b0e14;
   color: #e6ebf5;
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) pre.logbox {
-    background: #111217;
-    color: #e6ebf5;
-  }
 }
 
 /* Dropzone & List Items */
@@ -715,7 +699,7 @@ pre.logbox {
   justify-content: space-between;
   margin-bottom: 16px;
 }
-.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 660; letter-spacing: -.02em; }
+.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
 .sheet-close {
   width: 34px;
   height: 34px;
@@ -768,6 +752,7 @@ pre.logbox {
 
 /* Login Canvas */
 .login-wrap {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -853,7 +838,7 @@ pre.logbox {
   margin-top: 12px;
   border-radius: 13px;
   font-size: 15px;
-  font-weight: 620;
+  font-weight: 600;
 }
 .login-android-row {
   display: flex;
@@ -879,8 +864,8 @@ pre.logbox {
     z-index: 60;
     padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
     background: var(--glass);
-    backdrop-filter: blur(22px) saturate(180%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
   }
   .m-head-l {
@@ -894,7 +879,7 @@ pre.logbox {
   .m-head-l .brand-logo svg { width: 18px; height: 18px; }
   .m-title {
     font-size: 17px;
-    font-weight: 660;
+    font-weight: 700;
     letter-spacing: -.02em;
     white-space: nowrap;
     overflow: hidden;
@@ -1021,8 +1006,8 @@ pre.logbox {
     z-index: 70;
     padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
     background: var(--glass);
-    backdrop-filter: blur(26px) saturate(190%);
-    -webkit-backdrop-filter: blur(26px) saturate(190%);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border-top: 1px solid var(--border);
   }
   .m-tab {
@@ -1052,7 +1037,7 @@ pre.logbox {
     transition: background-color .18s var(--ease), color .18s var(--ease);
   }
   .m-tab svg { width: 20px; height: 20px; }
-  .m-tab.active { color: var(--text); font-weight: 640; }
+  .m-tab.active { color: var(--text); font-weight: 600; }
   .m-tab.active .m-tab-ic { background: var(--accent-soft); color: var(--accent); }
   .hide-mobile { display: none !important; }
 }
@@ -1087,9 +1072,10 @@ pre.logbox {
 <div id="appView" class="layout hidden">
   <!-- Mobile Native-Style App Top Bar -->
   <header class="m-header">
-    <div class="m-head-l" onclick="switchPage(panelMode==='media'?'dl':(panelMode==='studio'?'studio':'overview'))">
-      <div class="brand-logo"><svg viewBox="0 0 128 128" fill="none"><polygon points="64,26 97,45 97,83 64,102 31,83 31,45" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/><g stroke="#71717a" stroke-width="3"><line x1="64" y1="26" x2="64" y2="102"/><line x1="31" y1="45" x2="97" y2="83"/><line x1="97" y1="45" x2="31" y2="83"/></g><circle cx="64" cy="64" r="11" fill="#f4f4f5"/></svg></div>
-      <span class="m-title" id="mTitle">概览</span>
+    <div class="m-head-l">
+      <button type="button" id="mHubBackBtn" class="m-icon-btn hidden" onclick="returnToHub()" aria-label="返回主页" title="返回 NanoOS 主页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="brand-logo" onclick="switchPage((PANEL_CFG[panelMode]||PANEL_CFG.full).def)"><svg viewBox="0 0 128 128" fill="none"><polygon points="64,26 97,45 97,83 64,102 31,83 31,45" stroke="#f4f4f5" stroke-width="7" stroke-linejoin="round"/><g stroke="#71717a" stroke-width="3"><line x1="64" y1="26" x2="64" y2="102"/><line x1="31" y1="45" x2="97" y2="83"/><line x1="97" y1="45" x2="31" y2="83"/></g><circle cx="64" cy="64" r="11" fill="#f4f4f5"/></svg></div>
+      <span class="m-title" id="mTitle" onclick="switchPage((PANEL_CFG[panelMode]||PANEL_CFG.full).def)">概览</span>
     </div>
     <div class="m-head-r">
       <button type="button" id="androidBarBtn" class="m-android-pill hidden" onclick="openAndroidSheet()"><i class="m-android-dot"></i><span id="androidPortTxt">:8745</span></button>
@@ -1733,13 +1719,11 @@ const el = id => document.getElementById(id);
 const SUN_SVG = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
 const MOON_SVG = '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
 function isLightTheme() {
-  const t = document.documentElement.dataset.theme;
-  if (t) return t === 'light';
-  return matchMedia('(prefers-color-scheme: light)').matches;
+  return document.documentElement.dataset.theme === 'light';
 }
 function syncThemeChrome() {
   const light = isLightTheme();
-  const bg = light ? '#f4f5f7' : '#09090b';
+  const bg = light ? '#eef2f7' : '#07080d';
   const meta = el('metaThemeColor');
   if (meta) meta.setAttribute('content', bg);
   document.querySelectorAll('.th-icon').forEach(s => { s.innerHTML = light ? MOON_SVG : SUN_SVG; });
@@ -1750,14 +1734,18 @@ function syncThemeChrome() {
   } catch (_) {}
 }
 function applyTheme(t){
-  if (t) document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = t;
   syncThemeChrome();
 }
-applyTheme(localStorage.getItem('nano_theme')||'');
-matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-  if (!localStorage.getItem('nano_theme')) syncThemeChrome();
-});
+syncThemeChrome();
+try {
+  const mq = window.matchMedia && matchMedia('(prefers-color-scheme: light)');
+  const onMq = () => { if (!localStorage.getItem('nano_theme')) applyTheme(mq.matches ? 'light' : 'dark'); };
+  if (mq) {
+    if (mq.addEventListener) mq.addEventListener('change', onMq);
+    else if (mq.addListener) mq.addListener(onMq);
+  }
+} catch (_) {}
 function toggleTheme(){
   const nxt = isLightTheme() ? 'dark' : 'light';
   localStorage.setItem('nano_theme', nxt);
@@ -1927,30 +1915,32 @@ function visiblePages() {
     .filter(b => !b.classList.contains('hidden'))
     .map(b => ({ page: b.dataset.page, label: b.textContent.trim(), icon: b.querySelector('svg') ? b.querySelector('svg').outerHTML : '' }));
 }
+let canReturnHub = false;
 function renderMobileNav() {
   const pages = visiblePages();
   const bar = el('mTabbar');
   if (!bar) return;
+  const maxDirect = 4;
+  const hasMore = pages.length > 4 || canReturnHub || true;
   let pinned = [];
-  if (pages.length <= 5) {
+  if (pages.length <= maxDirect) {
     pinned = pages;
   } else {
     const byKey = new Map(pages.map(p => [p.page, p]));
     for (const k of MOBILE_PIN_PRIORITY) {
-      if (byKey.has(k) && pinned.length < 4) pinned.push(byKey.get(k));
+      if (byKey.has(k) && pinned.length < maxDirect) pinned.push(byKey.get(k));
     }
     for (const p of pages) {
-      if (pinned.length >= 4) break;
+      if (pinned.length >= maxDirect) break;
       if (!pinned.some(x => x.page === p.page)) pinned.push(p);
     }
   }
-  const hasMore = pages.length > 5;
   const pinnedKeys = new Set(pinned.map(p => p.page));
   const moreActive = hasMore && !pinnedKeys.has(currentPage);
   const moreIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="1.5" fill="currentColor"/><circle cx="12" cy="6" r="1.5" fill="currentColor"/><circle cx="18" cy="6" r="1.5" fill="currentColor"/><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/><circle cx="6" cy="18" r="1.5" fill="currentColor"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/><circle cx="18" cy="18" r="1.5" fill="currentColor"/></svg>';
   bar.innerHTML = pinned.map(p =>
     `<button type="button" class="m-tab ${currentPage === p.page ? 'active' : ''}" onclick="switchPage('${esc(p.page)}')"><span class="m-tab-ic">${p.icon}</span><span>${esc(SHORT_TITLES[p.page] || p.label)}</span></button>`
-  ).join('') + (hasMore ? `<button type="button" class="m-tab ${moreActive ? 'active' : ''}" onclick="openDrawer()"><span class="m-tab-ic">${moreIcon}</span><span>全部</span></button>` : '');
+  ).join('') + (hasMore ? `<button type="button" class="m-tab ${moreActive ? 'active' : ''}" onclick="openDrawer()"><span class="m-tab-ic">${moreIcon}</span><span>${pages.length > 4 ? '全部' : '菜单'}</span></button>` : '');
 }
 function openDrawer() {
   const pages = visiblePages();
@@ -2069,20 +2059,23 @@ function applyPanelMode(mode, canSwitch, enabledStr) {
     });
   }
   if (el('returnHubBtn')) el('returnHubBtn').classList.toggle('hidden', !canSwitch);
+  canReturnHub = !!canSwitch;
+  if (el('mHubBackBtn')) el('mHubBackBtn').classList.toggle('hidden', !canSwitch);
   if (cfg.pages && !cfg.pages.includes(currentPage)) currentPage = cfg.def;
   else if (currentPage === 'overview' && cfg.def !== 'overview') currentPage = cfg.def;
   renderMobileNav();
 }
-async function showApp() {
+async function showApp(sess) {
   el('loginView').classList.add('hidden');
   el('appView').classList.remove('hidden');
   try {
-    const s = await api('/api/session');
+    const s = sess || await api('/api/session');
     el('verText').textContent = (s.version || '') + (s.panel_mode && s.panel_mode !== 'full' ? ' · ' + s.panel_mode : '');
     applyPanelMode(s.panel_mode || 'full', !!s.can_return_hub, s.enabled_modules);
     await switchPage(currentPage);
   } catch (e) {
-    showLogin();
+    if (e && e.message === '请先登录') showLogin();
+    else toast((e && e.message) || '页面初始化失败', 'err');
   }
 }
 
@@ -2111,16 +2104,24 @@ el('logoutBtn').onclick = async () => {
   showLogin();
 };
 let panelSwitching = false;
+function fetchT(url, opts, ms) {
+  const o = Object.assign({}, opts || {});
+  if (typeof AbortController === 'undefined') return fetch(url, o);
+  const ac = new AbortController();
+  const tid = setTimeout(() => ac.abort(), ms || 5000);
+  o.signal = ac.signal;
+  return fetch(url, o).finally(() => clearTimeout(tid));
+}
 async function waitAndRedirect(url, matchFn) {
-  const deadline = Date.now() + 12000;
-  await new Promise(r => setTimeout(r, 150));
+  const deadline = Date.now() + 25000;
+  await new Promise(r => setTimeout(r, 140));
   while (Date.now() < deadline) {
     try {
-      const hr = await fetch('/api/health', {cache: 'no-store'});
+      const hr = await fetchT('/api/health', {cache: 'no-store'}, 2500);
       if (hr.ok) {
         const h = await hr.json().catch(() => ({}));
         if (h && h.ok && matchFn(h)) {
-          location.href = url;
+          location.replace(url);
           return true;
         }
       }
@@ -2135,7 +2136,11 @@ async function returnToHub() {
   if (el('returnHubBtn')) el('returnHubBtn').disabled = true;
   if (el('panelSwitcher')) el('panelSwitcher').disabled = true;
   try {
-    await api('/api/hub/return', {method: 'POST', body: {}});
+    try {
+      await api('/api/hub/return', {method: 'POST', body: {}});
+    } catch (se) {
+      if (se && (se.message === '请先登录' || /409|无法原地回切/.test(se.message || ''))) throw se;
+    }
     toast('正在返回 NanoOS…');
     const ok = await waitAndRedirect('/', h => !h.engine || h.engine === 'nano-c');
     if (!ok) throw new Error('返回超时，请刷新页面');
@@ -2153,7 +2158,12 @@ async function switchPanel(mod) {
   if (el('returnHubBtn')) el('returnHubBtn').disabled = true;
   if (el('panelSwitcher')) el('panelSwitcher').disabled = true;
   try {
-    const r = await api('/api/hub/switch', {method: 'POST', body: {module: mod}});
+    let r = null;
+    try {
+      r = await api('/api/hub/switch', {method: 'POST', body: {module: mod}});
+    } catch (se) {
+      if (se && (se.message === '请先登录' || /未安装|不存在|未知模块|无法原地切换|400|403|404|409/.test(se.message || ''))) throw se;
+    }
     toast('正在切换至 ' + mod + '…');
     const targetURL = (r && r.redirect) ? r.redirect : '/';
     const isC = mod === '' || mod === 'hub' || mod === 'sys' || mod === 'files' || mod === 'publish' || mod === 'shell' || mod === 'net';
@@ -2178,7 +2188,7 @@ async function switchPage(p) {
   sec.classList.remove('hidden');
   if (el('mTitle')) el('mTitle').textContent = titles[p] || 'NanoOS';
   renderMobileNav();
-  if (window.innerWidth <= 860) window.scrollTo({top: 0, behavior: 'instant'});
+  if (window.innerWidth <= 860) { try { window.scrollTo(0, 0); } catch (_) {} }
   buildSubTabs(sec);
   try {
     if (p === 'overview') await loadOverview();
@@ -2203,7 +2213,8 @@ window.switchPage = switchPage;
 document.querySelectorAll('.nav-item[data-page]').forEach(b => b.onclick = () => switchPage(b.dataset.page));
 
 async function loadOverview() {
-  const o = await api('/api/overview');
+  const wantRuns = panelMode === 'full' || panelMode === 'tasks';
+  const o = await api(wantRuns ? '/api/overview?with_runs=1' : '/api/overview');
   const maxB = o.cgroup_mem_max > 0 ? o.cgroup_mem_max : 0;
   const curB = o.cgroup_mem_current > 0 ? o.cgroup_mem_current : 0;
   const rssB = o.daemon_rss_bytes > 0 ? o.daemon_rss_bytes : 0;
@@ -2237,9 +2248,13 @@ async function loadOverview() {
   el('mEnvSub').textContent = `${o.env_count} 变量 · ${o.sub_count} 订阅`;
   el('srvTimeText').textContent = fmtTime(o.server_time_ms, true);
 
-  if (panelMode === 'full' || panelMode === 'tasks') {
-    const r = await api('/api/runs?limit=8');
-    renderRunsTable(el('overviewRuns'), r.runs, true);
+  if (wantRuns) {
+    if (Array.isArray(o.recent_runs)) {
+      renderRunsTable(el('overviewRuns'), o.recent_runs.slice(0, 8), true);
+    } else {
+      const r = await api('/api/runs?limit=8');
+      renderRunsTable(el('overviewRuns'), r.runs, true);
+    }
   }
 }
 el('refreshOverviewBtn').onclick = loadOverview;
@@ -2450,12 +2465,16 @@ async function stopRun(runId) {
 }
 window.stopRun = stopRun;
 
-setInterval(() => {
-  if (el('appView').classList.contains('hidden') || document.hidden) return;
-  if (currentPage === 'overview') loadOverview().catch(() => {});
-  if (currentPage === 'runs' && el('runsAuto').checked) loadRuns().catch(() => {});
-  if (currentPage === 'access' && !termRunning) loadTunnelStatus().catch(() => {});
-  if (activeLogRun) pollActiveLog(false);
+let tickBusy = false;
+setInterval(async () => {
+  if (tickBusy || panelSwitching || el('appView').classList.contains('hidden') || document.hidden) return;
+  tickBusy = true;
+  try {
+    if (currentPage === 'overview') await loadOverview().catch(() => {});
+    if (currentPage === 'runs' && el('runsAuto').checked) await loadRuns().catch(() => {});
+    if (currentPage === 'access' && !termRunning) await loadTunnelStatus().catch(() => {});
+    if (activeLogRun) await pollActiveLog(false);
+  } finally { tickBusy = false; }
 }, 5000);
 
 // Environments
@@ -3830,10 +3849,10 @@ async function delPlugin(id) {
 }
 window.delPlugin = delPlugin;
 
-// Bootstrap session check & native Android handoff.
+// Bootstrap session check & native Android handoff (single RTT, zero duplicate /api/session).
 initAndroidBridge();
 (async () => {
-  try { await api('/api/session'); await showApp(); }
+  try { const s = await api('/api/session'); await showApp(s); }
   catch (e) { showLogin(); }
 })();
 </script>

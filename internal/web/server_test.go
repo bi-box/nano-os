@@ -99,6 +99,51 @@ func TestLoginRateLimit(t *testing.T) {
 	}
 }
 
+func TestRootETagAndHubStartAlias(t *testing.T) {
+	ts, _, _ := testServer(t)
+	client := ts.Client()
+
+	resp, err := client.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	etag := resp.Header.Get("ETag")
+	if etag == "" || !strings.HasPrefix(etag, `"go-`) {
+		t.Fatalf("GET / ETag = %q, want \"go-...\"", etag)
+	}
+	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "no-cache") {
+		t.Fatalf("GET / Cache-Control = %q, want no-cache", cc)
+	}
+	req304, _ := http.NewRequest("GET", ts.URL+"/", nil)
+	req304.Header.Set("If-None-Match", etag)
+	resp304, err := client.Do(req304)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp304.Body)
+	resp304.Body.Close()
+	if resp304.StatusCode != http.StatusNotModified {
+		t.Fatalf("GET / with ETag = %d, want 304", resp304.StatusCode)
+	}
+
+	code, _, cookie := doReq(t, client, "POST", ts.URL+"/api/login", `{"password":"test-admin-pass-123"}`, nil, "")
+	if code != http.StatusOK || cookie == nil {
+		t.Fatalf("login failed: code=%d cookie=%v", code, cookie)
+	}
+	_, health, _ := doReq(t, client, "GET", ts.URL+"/api/health", "", nil, "")
+	activeMode, _ := health["mode"].(string)
+	if activeMode == "" {
+		activeMode = "full"
+	}
+	// Requesting the currently active panel mode via /api/hub/start must succeed immediately without 404.
+	code, m, _ := doReq(t, client, "POST", ts.URL+"/api/hub/start", `{"module":"`+activeMode+`"}`, cookie, "")
+	if code != http.StatusOK || m["ok"] != true || m["already"] != true {
+		t.Fatalf("POST /api/hub/start %s = %d %v, want 200 ok+already", activeMode, code, m)
+	}
+}
+
 func mustStore(t *testing.T) *store.Store {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

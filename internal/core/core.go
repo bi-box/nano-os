@@ -11,16 +11,28 @@ import (
 
 const (
 	Name     = "NanoEngine"
-	Version  = "0.4.17"
+	Version  = "0.4.18"
 	Codename = "NanoOS"
 )
 
-// TuneRuntime pins the process to tiny memory footprints on 1-vCPU / 64MB boxes.
+// TuneRuntime tunes GC and concurrency for tiny containers while avoiding GC thrash on larger hosts.
 func TuneRuntime(softMemBytes int64) {
-	runtime.GOMAXPROCS(1)
-	debug.SetGCPercent(10)
 	if softMemBytes <= 0 {
 		softMemBytes = 2 << 20
+	}
+	if softMemBytes >= 16<<20 {
+		procs := runtime.NumCPU()
+		if procs > 2 {
+			procs = 2
+		}
+		if procs < 1 {
+			procs = 1
+		}
+		runtime.GOMAXPROCS(procs)
+		debug.SetGCPercent(50)
+	} else {
+		runtime.GOMAXPROCS(1)
+		debug.SetGCPercent(15)
 	}
 	debug.SetMemoryLimit(softMemBytes)
 	// Fast post-boot convergence: return startup JSON/init scratch heaps to the OS

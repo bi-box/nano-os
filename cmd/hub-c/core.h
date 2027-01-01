@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define NANO_VERSION "0.4.17"
+#define NANO_VERSION "0.4.18"
 #define MAX_HEAD 8192
 #define MAX_BODY 524288 /* 512 KiB max buffered JSON/text body; large uploads stream directly */
 
@@ -15,8 +15,10 @@ typedef struct {
     char host[256];
     char origin[256];
     char cookie[512];
+    char if_none_match[96];
     char ip[64];
     int accept_gzip;
+    int keep_alive;
     char *body;
     size_t body_len;
     int64_t content_length;

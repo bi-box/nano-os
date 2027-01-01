@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +28,11 @@ import (
 
 //go:embed ui/index.html.gz
 var uiGzip []byte
+
+var uiGzipSig = func() string {
+	sum := sha256.Sum256(uiGzip)
+	return hex.EncodeToString(sum[:4])
+}()
 
 type counters interface {
 	ActiveHandlesCount() int
@@ -150,8 +157,15 @@ func (s *Server) routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		etag := fmt.Sprintf(`"go-%s-%s-%s"`, core.Version, s.panelMode(), uiGzipSig)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Vary", "Accept-Encoding")
+		w.Header().Set("ETag", etag)
+		if strings.Contains(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			w.Header().Set("Content-Encoding", "gzip")
 			w.Header().Set("Content-Length", strconv.Itoa(len(uiGzip)))
@@ -187,6 +201,7 @@ func (s *Server) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "returning": true})
 	})
 	mux.HandleFunc("POST /api/hub/switch", s.handleHubSwitch)
+	mux.HandleFunc("POST /api/hub/start", s.handleHubSwitch)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/runs/{id}/log", s.handleRunLog)
 
@@ -247,6 +262,10 @@ func (s *Server) handleHubSwitch(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(in.Module)
 	if key != "" && key != "hub" && !moduleEnabled(key) {
 		writeErr(w, http.StatusForbidden, "该模块未安装，请运行 nano-menu 添加")
+		return
+	}
+	if key != "" && key == s.panelMode() {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": key, "already": true})
 		return
 	}
 	if key == "" || key == "hub" || key == "sys" || key == "files" || key == "publish" || key == "shell" || key == "net" {
@@ -558,6 +577,8 @@ func readLoadAvg() string {
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	taskCount, enabledTasks, envCount, subCount := 0, 0, 0, 0
 	settings := store.DefaultSettings()
+	wantRuns := r.URL.Query().Get("with_runs") == "1"
+	var recentRuns []*store.Run
 	s.store.View(func(d *store.Data) {
 		taskCount = len(d.Tasks)
 		envCount = len(d.Envs)
@@ -568,8 +589,10 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 				enabledTasks++
 			}
 		}
+		if wantRuns && len(d.Runs) > 0 {
+			recentRuns = topRuns(d.Runs, "", 8)
+		}
 	})
-	core.ReclaimCgroupPageCache(false)
 	mo := core.ReadMemOverview()
 	rss := mo.SelfRSS
 	if rss == 0 {
@@ -580,7 +603,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"version":            core.Version,
 		"codename":           core.Codename,
 		"panel_mode":         s.panelMode(),
@@ -606,7 +629,14 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"disk_total_bytes":   diskTotal,
 		"load_avg":           readLoadAvg(),
 		"server_time_ms":     core.NowMS(),
-	})
+	}
+	if wantRuns {
+		if recentRuns == nil {
+			recentRuns = []*store.Run{}
+		}
+		out["recent_runs"] = recentRuns
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // --- Tasks ---

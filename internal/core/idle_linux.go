@@ -125,8 +125,12 @@ func TriggerExec(bin string, args []string, delay time.Duration) bool {
 		if before != nil {
 			before()
 		}
-		// Evict cold page cache before execve so old file cache never stacks into the next role.
-		DropPageCacheDeep(filepath.Dir(bin))
+		// Only evict full binary page cache when returning to C hub; keep nano-full warm when switching Go modes.
+		if filepath.Base(bin) != "nano-full" {
+			DropPageCacheDeep(filepath.Dir(bin))
+		} else {
+			_ = ReclaimCgroupPageCache(false)
+		}
 		debug.FreeOSMemory()
 		env, inheritFile := buildExecEnvWithListener()
 		if err := syscall.Exec(bin, args, env); err != nil {
